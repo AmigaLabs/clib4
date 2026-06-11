@@ -8,7 +8,7 @@
 ##############################################################################
 
 .PHONY : all prepare all-targets all-libs clean \
-	gitver version compile-tests classic-abi install release dpkg
+	gitver version compile-tests classic-abi install release dpkg soft-float-libs
 
 # Determines the Amiga SDK version that CLIB4 is being built with and
 # will only be relevant when building CLIB4 during the building of a
@@ -67,11 +67,16 @@ $(info GCC_MAJOR=$(GCC_MAJOR))
 # will be considered
 #LOG_COMMAND := 2>&1 | tee -a compiler.log
 LOG_COMMAND :=
+MAKEFILE_NAME := $(firstword $(MAKEFILE_LIST))
 LIB_ROOT ?= $(shell pwd)
 LIB_DIR = $(LIB_ROOT)/library
 BUILD_DIR = $(LIB_ROOT)/build
 OUTPUT_LIB = $(BUILD_DIR)/lib
 DPKG_LIB ?= clib4_1.0_amd64
+INSTALL_LIB_DEST = $(INSTALL_PREFIX)/lib
+ifeq ($(if $(SPE),,$(findstring soft-float,$(OUTPUT_LIB))),soft-float)
+INSTALL_LIB_DEST = $(INSTALL_PREFIX)/lib/soft-float
+endif
 
 ##############################################################################
 
@@ -166,6 +171,14 @@ ifdef SPE
 	AFLAGS := $(AFLAGS) -mvrsave -D__SPE__ -mspe -mtune=8540 -mcpu=8540 -mfloat-gprs=double $(CMATH) -Wno-overflow
 endif
 
+ifneq ($(findstring soft-float,$(OUTPUT_LIB)),)
+ifndef SPE
+	CFLAGS := $(CFLAGS) -msoft-float -fno-inline-functions -fno-partial-inlining \
+				-fno-align-functions -fno-align-jumps -fno-align-loops -fno-align-labels -fno-inline-small-functions \
+				-fno-indirect-inlining -Wno-unused-but-set-variable -Wno-uninitialized
+endif
+endif
+
 ifdef PROFILE
 	CFLAGS += -pg -falign-functions=32  -fno-omit-frame-pointer
 	AFLAGS += -fno-omit-frame-pointer
@@ -199,6 +212,13 @@ GIT_HASH = $(shell git rev-parse --short HEAD)
 
 all: gitver prepare all-targets all-libs clib4.library.debug clib4.library
 
+ifndef SPE
+all: soft-float-libs
+
+soft-float-libs: prepare
+	$(MAKE) -f $(MAKEFILE_NAME) OUTPUT_LIB=$(BUILD_DIR)/lib/soft-float all-targets all-libs
+endif
+
 ##############################################################################
 
 # The LIBS variable is updated by each of the included library makefiles.
@@ -224,6 +244,7 @@ prepare:
 	-$(MAKEDIR) $(BUILD_DIR)/shared
 	-$(MAKEDIR) $(INSTALL_PREFIX)/lib
 	-$(MAKEDIR) $(INSTALL_PREFIX)/lib/baserel
+	-$(MAKEDIR) $(INSTALL_PREFIX)/lib/soft-float
 	-$(MAKEDIR) $(INSTALL_PREFIX)/include
 # It may be the case that this makefile is invoked with an explicit CC
 # assingment such as: "gcc -B /someDir/". In fact, this pattern is used within
@@ -473,9 +494,9 @@ endif
 
 install:
 	$(DELETE) $(INSTALL_PREFIX)/include/*
-	$(DELETE) $(INSTALL_PREFIX)/lib/*
+	$(DELETE) $(INSTALL_LIB_DEST)/*
 	$(DELETE) $(INSTALL_PREFIX)/clib4.library*
-	$(COPY) $(OUTPUT_LIB)/* $(INSTALL_PREFIX)/lib/
+	$(COPY) $(OUTPUT_LIB)/* $(INSTALL_LIB_DEST)/
 ifdef SPE
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/soft-float/libamiga.a $(INSTALL_PREFIX)/lib/baserel/libamiga.a
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/soft-float/libc.a $(INSTALL_PREFIX)/lib/baserel/libc.a
@@ -487,6 +508,7 @@ ifdef SPE
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/soft-float/crt0.o $(INSTALL_PREFIX)/lib/baserel/crt0.o
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/soft-float/crtend.o $(INSTALL_PREFIX)/lib/baserel/crtend.o
 else
+ifeq ($(findstring soft-float,$(OUTPUT_LIB)),)
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/libamiga.a $(INSTALL_PREFIX)/lib/baserel/libamiga.a
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/libc.a $(INSTALL_PREFIX)/lib/baserel/libc.a
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/libcrypt.a $(INSTALL_PREFIX)/lib/baserel/libcrypt.a
@@ -497,9 +519,13 @@ else
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/crt0.o $(INSTALL_PREFIX)/lib/baserel/crt0.o
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/crtend.o $(INSTALL_PREFIX)/lib/baserel/crtend.o
 endif
+endif
+# The soft-float pass installs only its libraries, into lib/soft-float.
+ifeq ($(if $(SPE),,$(findstring soft-float,$(OUTPUT_LIB))),)
 	$(COPY) libs/libauto.a $(INSTALL_PREFIX)/lib/
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/libauto.a $(INSTALL_PREFIX)/lib/baserel/libauto.a
 	$(COPY) $(BUILD_DIR)/clib4.library* $(INSTALL_PREFIX)
+endif
 	$(COPY) $(LIB_ROOT)/library/include/* $(INSTALL_PREFIX)/include/
 
 release:
@@ -521,8 +547,8 @@ release:
 	-$(COPY) $(OUTPUT_LIB)/baserel/* clib4/lib/baserel/
 	-$(COPY) $(LIB_ROOT)/library/include/* clib4/include/
 	@lha -ao5i clib4.lha clib4 clib4.info
-	-$(DELETE) clib4
-	-$(DELETE) clib4.info
+# 	-$(DELETE) clib4
+# 	-$(DELETE) clib4.info
 
 dpkg:
 	-$(DELETE) $(DPKG_LIB)
