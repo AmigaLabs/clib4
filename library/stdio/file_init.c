@@ -33,18 +33,22 @@ workbench_exit() {
     }
 
     if (__clib4->restore_streams) {
-        SelectInput(__clib4->old_input);
-    	SetMode(__clib4->old_input, DOSFALSE);
-        __clib4->old_input = BZERO;
-
-        SelectOutput(__clib4->old_output);
-    	SetMode(__clib4->old_output, DOSFALSE);
-        __clib4->old_output = BZERO;
-
-        SelectErrorOutput(__clib4->old_error);
-    	SetMode(__clib4->old_error, DOSFALSE);
-        __clib4->old_error = BZERO;
-
+        if (__clib4->old_input != BZERO) {
+            SelectInput(__clib4->old_input);
+            SetMode(__clib4->old_input, DOSFALSE);
+            __clib4->old_input = BZERO;
+        }
+        if (__clib4->old_output != BZERO) {
+            SelectOutput(__clib4->old_output);
+            SetMode(__clib4->old_output, DOSFALSE);
+            __clib4->old_output = BZERO;
+        }
+        if (__clib4->old_error != BZERO) {
+            SelectErrorOutput(__clib4->old_error);
+            SetMode(__clib4->old_error, DOSFALSE);
+            __clib4->old_error = BZERO;
+        }
+        
         __clib4->restore_streams = FALSE;
     }
 
@@ -151,7 +155,7 @@ out:
     return (result);
 }
 
-FILE_CONSTRUCTOR(stdio_file_init) {
+void stdio_file_init(void) {
     APTR stdio_lock;
     APTR fd_lock;
     BPTR default_file;
@@ -202,6 +206,19 @@ FILE_CONSTRUCTOR(stdio_file_init) {
 		if (default_file != BZERO) {
 			if (IsInteractive(default_file)) {
 				SET_FLAG(fd_flags, FDF_IS_INTERACTIVE);
+			} else {
+				/* A spawned child gets the parent's pipe() ends as its
+				 * Input()/Output()/ErrorOutput(). Mark them FDF_PIPE so they
+				 * take the PIPE: read/write paths: on PIPE: Read() returns -1
+				 * while no data is queued yet, which the generic path would
+				 * report as an error (with a stale IoErr(), usually ENOENT). */
+				TEXT devname[32] = {0};
+				if (DevNameFromFH(default_file, devname, sizeof(devname), DN_DEVICEONLY) &&
+					(devname[0] | 0x20) == 'p' && (devname[1] | 0x20) == 'i' &&
+					(devname[2] | 0x20) == 'p' && (devname[3] | 0x20) == 'e' &&
+					(devname[4] == ':' || devname[4] == '\0')) {
+					SET_FLAG(fd_flags, FDF_PIPE);
+				}
 			}
 		}
 

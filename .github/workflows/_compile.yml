@@ -17,6 +17,9 @@ on:
         required: false
         default: "no"
         type: string
+    secrets:
+      OS4DEPOT_PASSPHRASE:
+        required: true
 
 env:
   archive_name: clib4-${{ inputs.git_tag }}${{ inputs.spe == 'yes' && '_SPE' || '' }}
@@ -80,6 +83,13 @@ jobs:
           asset_path: /opt/code/${{ env.archive_name }}_amd64.deb
           asset_name: ${{ env.archive_name }}_amd64.deb
           asset_content_type: application/vnd.debian.binary-pac
+
+      - name: Upload to OS4Depot
+        uses: ./.github/actions/os4depot-release
+        if: ${{ inputs.spe == 'no' }}
+        with:
+          git_tag: ${{ inputs.git_tag }}
+          passphrase: ${{ secrets.OS4DEPOT_PASSPHRASE }}
 
       - name: Install SSH client
         run: sudo apt-get update && sudo apt-get install -y openssh-client

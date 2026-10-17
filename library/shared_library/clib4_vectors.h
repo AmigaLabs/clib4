@@ -1204,5 +1204,25 @@ static void *clib4Vectors[] = {
         (void *) (mlock2),                                /* 4488 */
 
         (void *) (malloc_usable_size),                    /* 4492 */
+
+        (void *) (malloc_dump),                           /* 4496 */
+
+        /* ucontext.h */
+        (void *) (getcontext),                            /* 4500 */
+        (void *) (setcontext),                            /* 4504 */
+        (void *) (swapcontext),                           /* 4508 */
+        (void *) (makecontext),                           /* 4512 */
+
+        /* wordexp.h */
+        (void *) (wordexp),                               /* 4516 */
+        (void *) (wordfree),                              /* 4520 */
+
+        (void *) (getexecfullname),                       /* 4524 */
+
+        /* posix/uio, unistd */
+        (void *) (preadv),                                /* 4528 */
+        (void *) (pwritev),                               /* 4532 */
+        (void *) (dup3),                                  /* 4536 */
+
         (void *)-1
 };

@@ -50,7 +50,7 @@ extern int __wildcard_expand_init(void);
 /* stdlib_exit.c */
 extern void _exit(int return_code);
 
-extern void reent_init(struct _clib4 *__clib4, BOOL fallback);
+extern BOOL reent_init(struct _clib4 *__clib4, BOOL fallback);
 extern void reent_exit(struct _clib4 *__clib4);
 
 /* signal_checkabort.c */
@@ -108,15 +108,16 @@ extern struct MMUIFace  *__IMMU; /* cached MMU interface from libInit */
 /* Faster __check_abort version used when __clib4 is available in the caller function */
 inline void
 __check_abort_f(struct _clib4 *__clib4) {
-	if (__clib4->__check_abort_enabled && CheckSignal(__clib4->__break_signal_mask)) {
+	if (__clib4->__check_abort_enabled && 
+		(IDOS->CheckSignal)(__clib4->__break_signal_mask)) {
 		/* If we aren't on the main thread, skip it because checking it on ITIMER_TASK etc can run into a deadlock */
-		if( (struct Task *)__clib4->self == FindTask(NULL) ) {
+		if( (struct Task *)__clib4->self == (IExec->FindTask)(NULL) ) {
 			SHOWMSG("Raise SIGINT");
 			raise(SIGINT);
 		}
 		else {
 			SHOWMSG("Signal CTRL-C to main Process");
-			Signal((struct Task *)__clib4->self, SIGBREAKF_CTRL_C);
+			(IExec->Signal)((struct Task *)__clib4->self, SIGBREAKF_CTRL_C);
 		}
 	}
 }

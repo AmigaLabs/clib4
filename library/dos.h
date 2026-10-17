@@ -565,7 +565,7 @@ struct _clib4 {
 	 */
 	BOOL __call_main_executed;
 
-    struct SignalSemaphore *resolv_lock;
+    APTR resolv_lock;                     /* guards resolv_conf and resolv_search */
     struct SignalSemaphore *socket_lock;  /* serialize bsdsocket.library calls across threads */
     void *dns_cache;   //struct dns_cache
     char resolv_search[256];
@@ -621,6 +621,36 @@ struct _clib4 {
      * function pointers into libc.so) has been walked.
      */
     void  *__dl_libc_anchor;
+
+    /*
+     * Per-process wmem allocator. Created in stdlib_memory_init and
+     * destroyed in libClose when the process closes the library. Keeping
+     * the allocator per-process (instead of the old system-wide singleton
+     * stored in Clib4Resource) guarantees that all memory malloc'd and
+     * never freed by a program is returned to the system as soon as that
+     * program exits, instead of staying allocated until the last clib4
+     * process terminates.
+     * pthread threads share the parent's _clib4 (via pr_UID) and therefore
+     * share this allocator, protected by memory_mutex.
+     */
+    void  *__wmem_allocator;
+
+    /* Serialises the lazy OpenLibrary() of usergroup.library. See
+     * __ensure_usergroup_library() in usergroup/init_exit.c. Kept last in the
+     * structure so that no existing field changes offset. */
+    struct SignalSemaphore *usergroup_lock;
+
+    /* Guards dns_cache. A semaphore rather than a mutex because cache lookups
+     * are read-only and take it shared: that is the hot path of getaddrinfo()
+     * and there is no point serialising resolvers that only read. */
+    struct SignalSemaphore *dns_cache_lock;
+
+    /* This process' live mmap() allocations (struct mmap_record list, see
+     * posix/mmap_internal.h). Per process: it used to be a library global,
+     * so the exit-time cleanup of any process freed the mappings of all the
+     * others. pthread threads share it with their parent, like the
+     * allocator, protected by memory_mutex. */
+    void *__mmap_records;
 };
 
 #ifndef __getClib4
