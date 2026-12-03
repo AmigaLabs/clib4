@@ -112,6 +112,12 @@ typedef struct {
 	struct MsgPort timerPort;
 	struct TimeRequest timerIO;
 	BOOL timerOpen;
+
+	/* A caller-given stack: the StackSwap structure, kept here and not on the stack it swaps away from */
+	struct StackSwapStruct swap;
+#if defined(CLIBMUT_SETJMPOUT)
+	volatile int mutJumped;
+#endif
 } ThreadInfo;
 
 struct newThreadMessage {
