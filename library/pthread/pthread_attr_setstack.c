@@ -39,7 +39,8 @@
 
 int
 pthread_attr_setstack(pthread_attr_t *attr, void *stackaddr, size_t stacksize) {
-    if (attr == NULL || (stackaddr != NULL && stacksize == 0))
+    /* A caller-given stack must hold PTHREAD_STACK_MIN: it is used as it is. */
+    if (attr == NULL || (stackaddr != NULL && stacksize < PTHREAD_STACK_MIN))
         return EINVAL;
 
     attr->stackaddr = stackaddr;
