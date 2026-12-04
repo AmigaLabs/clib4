@@ -1405,7 +1405,9 @@ struct Clib4IFace {
  * vector at the interface offset), without a common routine. Only ip is used,
  * so r0-r3, the stack and lr reach the library exactly as the caller left them,
  * and the library returns straight to the caller. ldr takes a 12-bit offset,
- * so vectors at 4096 and above first add 4096 to ip.
+ * so vectors at 4096 and above first add 4096 to ip. The stub's unwind index
+ * entry says "cannot unwind" (it keeps no frame); a walk of a task's frames
+ * that comes back through a call of it reads the branch through ip in it.
  */
 #define Clib4Call2(function, offset)     \
    asm(".arm                            \n\
@@ -1414,6 +1416,8 @@ struct Clib4IFace {
 	    .globl " #function "         \n\
 	    .type	" #function ", %function \n\
 " #function ":                       \n\
+	    .fnstart                     \n\
+	    .cantunwind                  \n\
 	    ldr  ip, 2f                  \n\
 	    ldr  ip, [ip]                \n\
 	    .if " #offset " >= 4096      \n\
@@ -1422,6 +1426,7 @@ struct Clib4IFace {
 	    ldr  pc, [ip, #((" #offset ") & 4095)] \n\
 	    .align 2                     \n\
 2:	    .word IClib4                 \n\
+	    .fnend                       \n\
 	    .size	" #function ", .-" #function)
 #elif defined(__PIC__)
 #define Clib4Call2(function, offset)     \

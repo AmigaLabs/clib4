@@ -14,6 +14,9 @@
  * the C standard requires. __sigsetjmp leaves the signal mask to __sigjmp_save,
  * the C routine that also records __mask_was_saved, and returns its result (0).
  *
+ * Every routine's unwind index entry says "cannot unwind": a walk of a task's
+ * frames that meets one ends there.
+ *
  * No part of this file is derived from any AmigaOS implementation.
  */
 
@@ -24,35 +27,46 @@
 	.globl	setjmp
 	.type	setjmp, %function
 setjmp:
+	.fnstart
+	.cantunwind
 	stmia	r0, {r4-r11}
 	str	sp, [r0, #32]
 	str	lr, [r0, #36]
 	mov	r0, #0
 	bx	lr
+	.fnend
 	.size	setjmp, .-setjmp
 
 	.globl	_setjmp
 	.type	_setjmp, %function
 _setjmp:
+	.fnstart
+	.cantunwind
 	/* No signal mask saved: __sigjmp_save records savemask 0. */
 	mov	r1, #0
 	b	__sigsetjmp
+	.fnend
 	.size	_setjmp, .-_setjmp
 
 	.globl	__sigsetjmp
 	.type	__sigsetjmp, %function
 __sigsetjmp:
+	.fnstart
+	.cantunwind
 	stmia	r0, {r4-r11}
 	str	sp, [r0, #32]
 	str	lr, [r0, #36]
 	/* Tail call: __sigjmp_save(env, savemask) sets __mask_was_saved and
 	 * returns 0, which goes straight back to our caller. */
 	b	__sigjmp_save
+	.fnend
 	.size	__sigsetjmp, .-__sigsetjmp
 
 	.globl	longjmp
 	.type	longjmp, %function
 longjmp:
+	.fnstart
+	.cantunwind
 	ldmia	r0, {r4-r11}
 	ldr	sp, [r0, #32]
 	ldr	lr, [r0, #36]
@@ -60,12 +74,16 @@ longjmp:
 	moveq	r1, #1
 	mov	r0, r1
 	bx	lr
+	.fnend
 	.size	longjmp, .-longjmp
 
 	.globl	_longjmp
 	.type	_longjmp, %function
 _longjmp:
+	.fnstart
+	.cantunwind
 	b	longjmp
+	.fnend
 	.size	_longjmp, .-_longjmp
 
 	.section	.note.GNU-stack,"",%progbits
