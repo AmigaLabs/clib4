@@ -372,12 +372,14 @@ clib4.library.debug: $(OUT_SHARED_LIB)/shared_library/clib4.o $(OUT_SHARED_LIB)/
 endif
 
 ifeq ($(TARGETARCH),arm)
-# ARM: the local symbols no relocation needs go; the rest stays, since the loader resolves
-# the relocations against the symbol table. (--strip-unneeded-rel-relocs, used on PowerPC,
-# fails on this relocatable object with binutils 2.23.)
+# ARM: only the debug sections go. The symbol table stays whole: the loader resolves the
+# relocations against it, a stack walk names local functions such as call_main by it, and
+# the ARM mapping symbols ($a/$d) in it prove the code holds no Thumb instructions.
+# (--strip-unneeded-rel-relocs, used on PowerPC, fails on this relocatable object with
+# binutils 2.23.)
 clib4.library: clib4.library.debug
 	cp $(BUILD_DIR)/$< $(BUILD_DIR)/$@
-	$(STRIP) --strip-unneeded -R .comment $(BUILD_DIR)/$@
+	$(STRIP) --strip-debug -R .comment $(BUILD_DIR)/$@
 else
 clib4.library: clib4.library.debug
 	cp $(BUILD_DIR)/$< $(BUILD_DIR)/$@
