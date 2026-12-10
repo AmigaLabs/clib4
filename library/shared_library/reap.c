@@ -826,7 +826,15 @@ static void __attribute__((noinline)) arena_round(struct ReapMsg *msg, int progr
         __sync_fetch_and_sub(&rp->rp_Jobs, jobs);
     if (ctx == NULL)
         return;
-    /* The report makes one job of the program: this kill goes to the program's last, which tells its heap. */
+    /*
+     * The report makes one job of the program: this kill goes to the program's last, which tells its heap. A kill
+     * whose job says more jobs of it follow is not the last, whatever is counted here yet: the program's own job
+     * comes after its helpers' and has not been counted.
+     */
+#if !defined(CLIB4_TEST_NO_MOREJOBS)
+    if (msg->rm_Flags & RRF_MOREJOBS)
+        jobs++;
+#endif
     ExecExt(IExec)->MemReportNote(IExec, MRN_PROGRAM, victim, ctx, jobs > 0 ? 1 : 0);
     if (jobs > 0)
         return;
