@@ -24,6 +24,26 @@ int msync(void *addr, size_t len, int flags) {
         return -1;
     }
 
+    /* A shared mapping is written through this program's own descriptor. */
+    {
+        struct _clib4 *__clib4 = __CLIB4;
+        struct mmap_record *rec;
+        int fd = -1, ret = 0;
+
+        __memory_lock(__clib4);
+        for (rec = (struct mmap_record *) __mmap_records; rec != NULL; rec = rec->next) {
+            if (rec->shared && rec->user_ptr == addr) {
+                fd = rec->fd;
+                break;
+            }
+        }
+        __memory_unlock(__clib4);
+        if (fd >= 0 && __mmap_shared_sync(addr, len, fd, &ret)) {
+            RETURN(ret);
+            return ret;
+        }
+    }
+
     struct mmap_header *hdr = __mmap_get_header(addr);
     if (hdr) {
         int ret = __mmap_writeback(hdr, addr, len);

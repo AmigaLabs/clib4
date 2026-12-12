@@ -58,6 +58,13 @@ munmap(void *map, size_t length) {
      * is a false positive (file content matching MMAP_MAGIC).
      */
     struct mmap_record *rec = __mmap_record_take(map);
+    if (rec && rec->shared) {
+        __mmap_shared_release(map, rec->fd);
+        close(rec->fd);
+        FreeVec(rec);
+        RETURN(0);
+        return 0;
+    }
     if (rec) {
         /*
          * Still try to use the in-page header for MAP_SHARED write-back
@@ -135,6 +142,14 @@ __mmap_cleanup_all(void)
          * anyway — the record carries everything we need (alloc_base, fd) to
          * release the resources without reading or writing the mapping itself.
          */
+        if (rec->shared) {
+            /* the mapping may still be another program's */
+            __mmap_shared_release(rec->user_ptr, rec->fd);
+            close(rec->fd);
+            FreeVec(rec);
+            continue;
+        }
+
         if (rec->fd >= 0)
             close(rec->fd);
 
