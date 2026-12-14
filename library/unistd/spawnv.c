@@ -140,6 +140,8 @@ spawnv(int mode, const char *file, const char **argv) {
          */
         if (mode == P_NOWAIT) {
             ret = IoErr(); // This is our ProcessID;
+            /* Pipe write ends the child inherited: lets select()/poll() see end-of-file */
+            __note_pipe_writer_child(__clib4, (uint32) ret, -1, -1, -1, TRUE);
         } else {
             if (in)
                 Close(in);
