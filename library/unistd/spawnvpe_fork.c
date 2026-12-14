@@ -399,6 +399,10 @@ spawnvpe_fork(
     /* Success! Get the child PID */
     ret = child_proc->pr_ProcessID;
 
+    /* Pipe write ends the child got as its output (nothing is inherited
+     * here): lets select()/poll() see end-of-file */
+    __note_pipe_writer_child(__clib4, (uint32) ret, fhin, fhout, fherr, FALSE);
+
     /* Register child process in our tracking system (no fd inheritance for fork-style spawn) */
     if (insertSpawnedChildren(ret, getgid(), __clib4->uuid ? __clib4->uuid : "", NULL)) {
         __clib4->__children++;

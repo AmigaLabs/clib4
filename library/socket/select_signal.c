@@ -443,6 +443,120 @@ get_num_descriptors_used(struct _clib4 *__clib4, int num_fds, int *num_socket_us
     (*num_file_used_ptr) = num_file_used;
 }
 
+/* What select()/poll() can find out about a pipe end */
+enum pipe_input {
+    PIPE_INPUT_UNKNOWN,     /* not a pipe made by pipe()/pipe2(), or no answer */
+    PIPE_INPUT_NONE,        /* empty, and a writer is still there */
+    PIPE_INPUT_READY,       /* data is waiting */
+    PIPE_INPUT_NO_WRITER    /* empty, and no writer was found: end-of-file? */
+};
+
+/* How many bytes wait in a file handle (past the read position, where it is
+ * known); -1 if that cannot be found out. *is_file (if given) tells whether
+ * this is a plain file of a file system. */
+static int64
+bytes_waiting(struct fd *fd, BOOL *is_file) {
+    struct ExamineData *fib;
+    BPTR file;
+    int64 size;
+
+    file = __resolve_fd_file(fd);
+    if (file == BZERO)
+        return -1;
+
+    fib = ExamineObjectTags(EX_FileHandleInput, file, TAG_DONE);
+    if (fib == NULL)
+        return -1;
+
+    size = fib->FileSize;
+    if (FLAG_IS_SET(fd->fd_Flags, FDF_CACHE_POSITION))
+        size = (size > fd->fd_Position) ? size - fd->fd_Position : 0;
+    if (is_file != NULL)
+        (*is_file) = EXD_IS_FILE(fib) && FLAG_IS_SET(fd->fd_Flags, FDF_CACHE_POSITION);
+    FreeDosObject(DOS_EXAMINEDATA, fib);
+
+    return size;
+}
+
+/* Is data waiting in this pipe end, and if not, is any writer left?
+ *
+ * DOS cannot tell an empty PIPE: from one at end-of-file without a Read(), so
+ * the writers are looked up: any other end of the same pipe open in this
+ * process, and the children that were given the write end. That is a guess:
+ * a writer can hold the handle in ways not seen here (a grandchild, a handle
+ * passed on by hand). So callers act on PIPE_INPUT_NO_WRITER only where their
+ * old test gave "readable" too: a wrong guess then gives the old answer, never
+ * a worse one. look_for_writers = FALSE skips that search (the answer is then
+ * PIPE_INPUT_NONE for an empty pipe).
+ *
+ * PIPE_INPUT_UNKNOWN for a pipe not made by pipe()/pipe2() (popen(), one
+ * inherited from a parent): the caller keeps its old test. */
+static enum pipe_input
+pipe_input_state(struct _clib4 *__clib4, struct fd *fd, BOOL look_for_writers) {
+#ifdef USE_TEMPFILES
+    /* Pipes are files in T: here, which these tests do not fit */
+    (void) __clib4;
+    (void) fd;
+    (void) look_for_writers;
+    return PIPE_INPUT_UNKNOWN;
+#else
+    struct fd *reader = (fd->fd_Original != NULL) ? fd->fd_Original : fd;
+    uint32 pids[PIPE_WRITER_SLOTS];
+    BOOL writer_alive = FALSE;
+    int64 size;
+    int i, k;
+
+    if (reader->fd_PipeId == 0)
+        return PIPE_INPUT_UNKNOWN;
+
+    size = bytes_waiting(fd, NULL);
+    if (size < 0)
+        return PIPE_INPUT_UNKNOWN;
+    if (size > 0)
+        return PIPE_INPUT_READY;
+    if (!look_for_writers)
+        return PIPE_INPUT_NONE;
+
+    __stdio_lock(__clib4);
+
+    /* Is a write end of this pipe still open in this process? */
+    for (i = 0; i < __clib4->__num_fd && !writer_alive; i++) {
+        struct fd *other = __clib4->__fd[i];
+
+        if (other == NULL || FLAG_IS_CLEAR(other->fd_Flags, FDF_IN_USE))
+            continue;
+        if (other->fd_Original != NULL)
+            other = other->fd_Original;
+        if (other != reader && other->fd_PipeId == reader->fd_PipeId && FLAG_IS_SET(other->fd_Flags, FDF_WRITE))
+            writer_alive = TRUE;
+    }
+
+    for (k = 0; k < PIPE_WRITER_SLOTS; k++)
+        pids[k] = reader->fd_PipeWriterPids[k];
+
+    __stdio_unlock(__clib4);
+
+    /* Or a child that was given the write end and still runs? */
+    for (k = 0; k < PIPE_WRITER_SLOTS && !writer_alive; k++) {
+        if (pids[k] != 0) {
+            struct Hook h = {{NULL, NULL}, (HOOKFUNC) processscan_hook_function, NULL, NULL};
+
+            if (ProcessScan(&h, (CONST_APTR) pids[k], 0) != 0) {
+                writer_alive = TRUE;
+            } else {
+                /* Gone: no need to look again (unless the slot was reused meanwhile) */
+                __stdio_lock(__clib4);
+                if (reader->fd_PipeWriterPids[k] == pids[k])
+                    reader->fd_PipeWriterPids[k] = 0;
+                __stdio_unlock(__clib4);
+            }
+        }
+    }
+
+    return writer_alive ? PIPE_INPUT_NONE : PIPE_INPUT_NO_WRITER;
+#endif
+}
+
 int
 __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, struct timeval *timeout, ULONG *signal_mask_ptr) {
     BOOL cancel_pending = FALSE;
@@ -751,9 +865,44 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                     if (fd != NULL) {
                         if (file_read_fds != NULL && FD_ISSET(i, file_read_fds)) {
                             if (FLAG_IS_SET(fd->fd_Flags, FDF_READ)) {
-                                /* Is this a poll socket? */
-                                if (FLAG_IS_SET(fd->fd_Flags, FDF_POLL)) {
+                                enum pipe_input pipe_state = FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) ?
+                                                             pipe_input_state(__clib4, fd, FLAG_IS_SET(fd->fd_Flags, FDF_POLL)) :
+                                                             PIPE_INPUT_UNKNOWN;
+
+                                /* A pipe made by pipe(): data waiting, or empty with a writer left. */
+                                if (pipe_state == PIPE_INPUT_READY) {
+                                    got_input = TRUE;
+                                }
+                                else if (pipe_state == PIPE_INPUT_NONE) {
+                                    /* Nothing to read yet */
+                                }
+                                /* poll() marks every descriptor it watches with FDF_POLL. Before,
+                                 * all of them were tested with Input(), the process's own stdin,
+                                 * which says nothing about any other descriptor. */
+                                else if (FLAG_IS_SET(fd->fd_Flags, FDF_POLL) && i == STDIN_FILENO &&
+                                         FLAG_IS_SET(fd->fd_Flags, FDF_STDIO)) {
                                     if (WaitForChar(Input(), 1)) {
+                                        got_input = TRUE;
+                                    }
+                                }
+                                /* An interactive one is asked itself. */
+                                else if (FLAG_IS_SET(fd->fd_Flags, FDF_POLL) && FLAG_IS_SET(fd->fd_Flags, FDF_IS_INTERACTIVE)) {
+                                    if (WaitForChar(fd->fd_File, 1))
+                                        got_input = TRUE;
+                                }
+                                else if (FLAG_IS_SET(fd->fd_Flags, FDF_POLL)) {
+                                    BOOL is_file = FALSE;
+                                    int64 waiting = (pipe_state == PIPE_INPUT_NO_WRITER) ? 0 : bytes_waiting(fd, &is_file);
+
+                                    /* A plain file is always readable. Anything else (a pipe, a
+                                     * handle of another handler, no answer) is readable with data
+                                     * waiting; when it is empty, end-of-file cannot be told for
+                                     * sure, so the old test still decides. */
+                                    if (pipe_state == PIPE_INPUT_NO_WRITER || waiting < 0 || !is_file ||
+                                        FLAG_IS_SET(fd->fd_Flags, FDF_PIPE)) {
+                                        if (waiting > 0 || WaitForChar(Input(), 1))
+                                            got_input = TRUE;
+                                    } else {
                                         got_input = TRUE;
                                     }
                                 }
@@ -937,10 +1086,24 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
 #ifdef SOCKET_DEBUG
                             SHOWVALUE(FLAG_IS_SET(fd->fd_Flags, FDF_TERMIOS));
 #endif
+                            /* The tests below count a POLL descriptor, and a NON_BLOCKING
+                             * one that is not TERMIOS, as readable at once. */
+                            BOOL ready_before = FLAG_IS_SET(fd->fd_Flags, FDF_POLL) ||
+                                                (FLAG_IS_SET(fd->fd_Flags, FDF_NON_BLOCKING) && FLAG_IS_CLEAR(fd->fd_Flags, FDF_TERMIOS));
+                            enum pipe_input pipe_state = FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) ?
+                                                         pipe_input_state(__clib4, fd, ready_before) : PIPE_INPUT_UNKNOWN;
+
+                            /* A pipe made by pipe(): readable with data waiting or at
+                             * (likely) end-of-file. Before, every polled pipe counted as
+                             * readable at once, so poll() never waited on an empty pipe. */
+                            if (pipe_state != PIPE_INPUT_UNKNOWN) {
+                                if (pipe_state == PIPE_INPUT_READY || pipe_state == PIPE_INPUT_NO_WRITER)
+                                    got_input = TRUE;
+                            }
                             /* Check first if this is a POLL/TERMIOS FD
                              * In this case don't wait for char
                             */
-                            if (FLAG_IS_SET(fd->fd_Flags, FDF_POLL)) {
+                            else if (FLAG_IS_SET(fd->fd_Flags, FDF_POLL)) {
 #ifdef SOCKET_DEBUG
                                 SHOWVALUE("FLAG_IS_SET(fd->fd_Flags, FDF_POLL)");
 #endif
