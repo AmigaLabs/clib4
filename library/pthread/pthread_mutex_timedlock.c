@@ -67,7 +67,7 @@ pthread_mutex_timedlock(pthread_mutex_t *mutex, const struct timespec *abstime) 
 		// pthread_mutex_trylock returns EBUSY when a deadlock would occur
 		if (result != EBUSY)
 			return result;
-		else if (mutex->kind != PTHREAD_MUTEX_RECURSIVE && MutexIsMine(mutex))
+		else if (MUTEX_KIND(mutex) != PTHREAD_MUTEX_RECURSIVE && MutexIsMine(mutex))
 			return EDEADLK;
 	} else {
 		// Successfully acquired the lock on first try
@@ -119,7 +119,7 @@ pthread_mutex_timedlock(pthread_mutex_t *mutex, const struct timespec *abstime) 
     if (result & sigMask) {
         result = ETIMEDOUT;
     } else {
-        mutex->owner = FindTask(NULL);
+        MutexTaken(mutex, FALSE);
         result = 0;
     }
 

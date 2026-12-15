@@ -58,6 +58,13 @@ int MutexIsMine(pthread_mutex_t *mutex) {
     return (mutex && mutex->owner == me);
 }
 
+void MutexTaken(pthread_mutex_t *mutex, int wasMine) {
+    if (wasMine && MUTEX_KIND(mutex) == PTHREAD_MUTEX_RECURSIVE)
+        mutex->kind += MUTEX_NEST_ONE;
+    else
+        mutex->owner = FindTask(NULL);
+}
+
 ThreadInfo *GetThreadInfo(pthread_t thread) {
     // TODO: more robust error handling?
     if (thread < PTHREAD_THREADS_MAX)

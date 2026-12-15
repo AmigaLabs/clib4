@@ -58,14 +58,16 @@ pthread_mutex_lock(pthread_mutex_t *mutex) {
     }
 
 	// ERRORCHECK mutexes return EDEADLK instead of deadlocking
-	if (mutex->kind == PTHREAD_MUTEX_ERRORCHECK && MutexIsMine(mutex)) {
+	int mine = MutexIsMine(mutex);
+
+	if (MUTEX_KIND(mutex) == PTHREAD_MUTEX_ERRORCHECK && mine) {
 		LEAVE();
 		return EDEADLK;
 	}
 
     SHOWMSG("MutexObtain");
     MutexObtain(mutex->mutex);
-    mutex->owner = FindTask(NULL);
+    MutexTaken(mutex, mine);
     SHOWMSG("Done");
 
     RETURN(0);

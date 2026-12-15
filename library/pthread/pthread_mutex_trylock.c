@@ -48,11 +48,13 @@ pthread_mutex_trylock(pthread_mutex_t *mutex) {
             return EINVAL;
     }
 
-	if (mutex->kind != PTHREAD_MUTEX_RECURSIVE && MutexIsMine(mutex))
+	int mine = MutexIsMine(mutex);
+
+	if (MUTEX_KIND(mutex) != PTHREAD_MUTEX_RECURSIVE && mine)
 		return EBUSY;
 
     if (MutexAttempt(mutex->mutex)) {
-        mutex->owner = FindTask(NULL);
+        MutexTaken(mutex, mine);
         return 0;
     }
 

@@ -78,7 +78,7 @@ _pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr, BOO
     else if (!staticinit)
         mutex->kind = PTHREAD_MUTEX_DEFAULT;
 
-    if (mutex->kind == PTHREAD_MUTEX_RECURSIVE)
+    if (MUTEX_KIND(mutex) == PTHREAD_MUTEX_RECURSIVE)
         recursive = TRUE;
 
     SHOWMSG("Allocating mutex");
