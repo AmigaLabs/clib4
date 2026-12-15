@@ -517,6 +517,14 @@ static ThreadInfo *old_tls = NULL;
  * pthread_exit() ends it, so a pthread_join() waiting for it returns. The
  * main thread, a task this library did not create, and a thread already
  * ending return, and _exit() removes the task as before. */
+/* poll()/select() (dos.h, __thread_cancel_pending_hook): does the calling
+ * thread have a cancellation pending that it would act on? */
+static int __pthread_cancel_pending(void) {
+    ThreadInfo *inf = GetCurrentThreadInfo();
+
+    return inf != NULL && inf->canceled && inf->cancelstate == PTHREAD_CANCEL_ENABLE;
+}
+
 static void __pthread_exit_from_exit(void) {
     ThreadInfo *inf = GetCurrentThreadInfo();
 
@@ -586,6 +594,9 @@ int __pthread_init_func(void) {
 
     /* _exit() on a thread ends that thread through here (dos.h). */
     __CLIB4->__thread_exit_hook = __pthread_exit_from_exit;
+    /* poll() and select() are cancellation points (dos.h). */
+    __CLIB4->__thread_cancel_pending_hook = __pthread_cancel_pending;
+    __CLIB4->__thread_testcancel_hook = pthread_testcancel;
 
     return TRUE;
 }
