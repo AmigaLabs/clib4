@@ -141,6 +141,8 @@ extern int rand_r(unsigned int *seed);
 
 extern char *mktemp(char *name_template);
 extern int mkstemp(char *name_template);
+/* POSIX declares realpath() here (as well as in <unistd.h>, where clib4 has it too) */
+extern char *realpath(const char *file_name, char *resolved_name);
 extern int mkostemp(char *name, int flags);
 extern int mkostemps(char *name, int len, int flags);
 extern int unsetenv(const char *name);
