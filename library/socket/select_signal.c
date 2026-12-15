@@ -484,9 +484,10 @@ bytes_waiting(struct fd *fd, BOOL *is_file) {
  * the writers are looked up: any other end of the same pipe open in this
  * process, and the children that were given the write end. That is a guess:
  * a writer can hold the handle in ways not seen here (a grandchild, a handle
- * passed on by hand). So callers act on PIPE_INPUT_NO_WRITER only where their
- * old test gave "readable" too: a wrong guess then gives the old answer, never
- * a worse one. look_for_writers = FALSE skips that search (the answer is then
+ * passed on by hand). A wrong guess makes the pipe look readable while a
+ * read() then reports EAGAIN (the PIPE: answers ERROR_WOULD_BLOCK, not
+ * ERROR_BROKEN_PIPE), so the caller polls again: a busy wait, never wrong
+ * data. look_for_writers = FALSE skips that search (the answer is then
  * PIPE_INPUT_NONE for an empty pipe).
  *
  * PIPE_INPUT_UNKNOWN for a pipe not made by pipe()/pipe2() (popen(), one
@@ -942,8 +943,12 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                                      * handle of another handler, no answer) is readable with data
                                      * waiting; when it is empty, end-of-file cannot be told for
                                      * sure, so the old test still decides. */
-                                    if (pipe_state == PIPE_INPUT_NO_WRITER || waiting < 0 || !is_file ||
-                                        FLAG_IS_SET(fd->fd_Flags, FDF_PIPE)) {
+                                    /* No writer left: end-of-file, which a read() reports, so
+                                     * this is readable (as in the test without a timeout). */
+                                    if (pipe_state == PIPE_INPUT_NO_WRITER) {
+                                        got_input = TRUE;
+                                    }
+                                    else if (waiting < 0 || !is_file || FLAG_IS_SET(fd->fd_Flags, FDF_PIPE)) {
                                         if (waiting > 0 || WaitForChar(Input(), 1))
                                             got_input = TRUE;
                                     } else {

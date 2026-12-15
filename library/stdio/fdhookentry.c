@@ -96,13 +96,18 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                         D(("PIPE non-blocking read: result=%ld", (long)result));
                         if (result < 0) {
                             /*
-                             * -1 means no data available yet. The writer can be a child
-                             * process, which holds a handle we cannot see, so the local
-                             * other end being closed does not mean EOF. The device
-                             * reports true EOF as Read() == 0, which is handled below.
+                             * -1 with ERROR_WOULD_BLOCK: no data yet, a writer is still
+                             * there (it can be a child process, holding a handle we
+                             * cannot see). -1 with ERROR_BROKEN_PIPE: empty and every
+                             * writer has closed, which a non-blocking PIPE: reports
+                             * this way instead of Read() == 0: end-of-file.
                              */
-                            fam->fam_Error = EAGAIN;
-                            result = EOF;
+                            if (IoErr() == ERROR_BROKEN_PIPE) {
+                                result = 0;
+                            } else {
+                                fam->fam_Error = EAGAIN;
+                                result = EOF;
+                            }
                         }
                         /* result == 0: true EOF (write-end closed) — leave as-is */
                     } else {
@@ -111,6 +116,11 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                             result = (int64_t) Read(file, (APTR)fam->fam_Data, (LONG)fam->fam_Size);
                             D(("PIPE blocking read: result=%ld", (long)result));
                             if (result >= 0) break;   /* data (>0) or EOF (==0) */
+                            /* End-of-file was reported once already: it stays so */
+                            if (IoErr() == ERROR_BROKEN_PIPE) {
+                                result = 0;
+                                break;
+                            }
                             /* result < 0: no data yet — wait 50 ms then retry */
                             WaitForChar(file, 50000);
                         }
