@@ -35,9 +35,16 @@ getaddrinfo(const char *nodename, const char *servname, const struct addrinfo *h
         struct sockaddr_in sockaddr_in;
     };
 
-    if (hints && (hints->ai_flags & ~(AI_CANONNAME | AI_PASSIVE | AI_ADDRCONFIG)))
+    if (hints && (hints->ai_flags & ~(AI_CANONNAME | AI_PASSIVE | AI_ADDRCONFIG | AI_NUMERICSERV | AI_NUMERICHOST)))
         /* FIXME: Support more flags. */
         return EAI_BADFLAGS;
+
+    /* A numeric host is an address as it is written, never a name to look up. */
+    if (hints && (hints->ai_flags & AI_NUMERICHOST) && nodename) {
+        unsigned char addr[sizeof(struct in6_addr)];
+        if (inet_pton(AF_INET, nodename, addr) != 1 && inet_pton(AF_INET6, nodename, addr) != 1)
+            return EAI_NONAME;
+    }
 
     if (hints && !validate_family(hints->ai_family))
         return EAI_FAMILY;
