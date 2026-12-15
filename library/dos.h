@@ -683,6 +683,11 @@ struct _clib4 {
      * ending. Without libpthread both stay NULL. */
     int (*__thread_cancel_pending_hook)(void);
     void (*__thread_testcancel_hook)(void);
+
+    /* Signals another process sent with kill() (1 << signal, as sigmask()), other than
+     * the ones that map to Ctrl-C. The main process raises them at its next
+     * __check_abort_f(): any select()/poll() pass, I/O loop and the like. */
+    volatile uint32 __kill_pending;
 };
 
 #ifndef __getClib4
