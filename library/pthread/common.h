@@ -88,6 +88,7 @@ typedef struct {
     int status;
     struct Process *task;
     void *ret;
+    int errno_value;              /* this thread's errno (dos.h __thread_errno_hook) */
     jmp_buf jmp;
     pthread_attr_t attr;
     void *tlsvalues[PTHREAD_KEYS_MAX];

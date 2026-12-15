@@ -500,6 +500,7 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
     _pthread_clear_threadinfo(inf);
     inf->status = THREAD_STATE_RUNNING; // Prevents another GetThreadId(NULL) from returning this slot
     inf->thread_id = threadnew;  /* Save our pthread_t ID */
+    inf->errno_value = 0;
 
     /* An earlier thread in this slot may still be leaving: its process id
      * must not be lost before that process is gone (see exit). */
