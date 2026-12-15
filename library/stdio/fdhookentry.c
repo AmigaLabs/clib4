@@ -216,7 +216,8 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                         struct fd *other_fd = NULL;
                         if (other_side_fd > 0)
                             other_fd = __get_file_descriptor(__clib4, other_side_fd);
-                        if (other_fd != NULL)
+                        /* A full non-blocking pipe says so, wherever its reader is */
+                        if (ioerr == ERROR_WOULD_BLOCK || other_fd != NULL)
                             fam->fam_Error = EAGAIN;
                         else
                             fam->fam_Error = EPIPE;

@@ -31,9 +31,9 @@ int pipe2(int fd[2], int flags) {
     Delete(pipe_name);
 #else
     if (flags & O_NONBLOCK)
-        snprintf(pipe_name, sizeof(pipe_name), "PIPE:%x%lx%lx/131072/0/NOBLOCK", __clib4->__pipenum++, (unsigned long) getpid(), (unsigned long) time(NULL));
+        snprintf(pipe_name, sizeof(pipe_name), "PIPE:%x%lx%lx/%d/1/NOBLOCK", __clib4->__pipenum++, (unsigned long) getpid(), (unsigned long) time(NULL), PIPE_CAPACITY);
     else
-        snprintf(pipe_name, sizeof(pipe_name), "PIPE:%x%lx%lx/131072/0", __clib4->__pipenum++, (unsigned long) getpid(), (unsigned long) time(NULL));
+        snprintf(pipe_name, sizeof(pipe_name), "PIPE:%x%lx%lx/%d/1", __clib4->__pipenum++, (unsigned long) getpid(), (unsigned long) time(NULL), PIPE_CAPACITY);
 #endif // USE_TEMPFILES
     ReleaseSemaphore(__clib4->__pipe_semaphore);
 

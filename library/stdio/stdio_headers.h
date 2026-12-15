@@ -291,6 +291,11 @@ typedef void (*fd_cleanup_t)(struct _clib4 *__clib4, struct fd * fd);
 /* How many child processes per pipe read end are remembered as writers */
 #define PIPE_WRITER_SLOTS 4
 
+/* What a pipe() holds: one PIPE: buffer of this size. A buffer count of 0 in
+ * the PIPE: name would mean "no limit": writes never block and never fail,
+ * and a writer that fills the pipe until it is full uses up all memory. */
+#define PIPE_CAPACITY 65536
+
 struct fd {
 	int							fd_Version;			/* Version number of this definition
 													   of the 'fd' data structure. */

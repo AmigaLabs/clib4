@@ -557,6 +557,50 @@ pipe_input_state(struct _clib4 *__clib4, struct fd *fd, BOOL look_for_writers) {
 #endif
 }
 
+/* How many bytes still fit in the pipe this write end of a pipe() belongs
+ * to; -1 if that cannot be found out. Only the read end of a PIPE: handle
+ * tells how much it holds, so this needs a read end of the same pipe open in
+ * this process. Without one (the reader is a child, say) the caller keeps
+ * its old answer. */
+static int64
+pipe_output_room(struct _clib4 *__clib4, struct fd *fd) {
+#ifdef USE_TEMPFILES
+    (void) __clib4;
+    (void) fd;
+    return -1;
+#else
+    struct fd *writer = (fd->fd_Original != NULL) ? fd->fd_Original : fd;
+    int64 room = -1;
+    int i;
+
+    if (writer->fd_PipeId == 0)
+        return -1;
+
+    __stdio_lock(__clib4);
+
+    for (i = 0; i < __clib4->__num_fd; i++) {
+        struct fd *other = __clib4->__fd[i];
+
+        if (other == NULL || FLAG_IS_CLEAR(other->fd_Flags, FDF_IN_USE))
+            continue;
+        if (other->fd_Original != NULL)
+            other = other->fd_Original;
+        if (other != writer && other->fd_PipeId == writer->fd_PipeId &&
+            FLAG_IS_SET(other->fd_Flags, FDF_READ) && FLAG_IS_CLEAR(other->fd_Flags, FDF_WRITE)) {
+            int64 waiting = bytes_waiting(other, NULL);
+
+            if (waiting >= 0)
+                room = (waiting < PIPE_CAPACITY) ? PIPE_CAPACITY - waiting : 0;
+            break;
+        }
+    }
+
+    __stdio_unlock(__clib4);
+
+    return room;
+#endif
+}
+
 int
 __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, struct timeval *timeout, ULONG *signal_mask_ptr) {
     BOOL cancel_pending = FALSE;
@@ -948,15 +992,28 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                         }
 
                         if (file_write_fds != NULL && FD_ISSET(i, file_write_fds)) {
+                            int64 room = (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) && FLAG_IS_SET(fd->fd_Flags, FDF_WRITE)) ?
+                                         pipe_output_room(__clib4, fd) : -1;
+
+                            /* A pipe made by pipe(), with its read end here: writable
+                             * while PIPE_BUF bytes still fit. Before, a pipe always
+                             * counted as writable, so "write until poll() says full"
+                             * never stopped. */
+                            if (room >= 0) {
+                                if (room >= PIPE_BUF)
+                                    got_output = TRUE;
+                            }
                             /* If this is a writable stream, assume that we can
                              * write to it. ZZZ AmigaDOS needs a method to check
                              * if the write will block.
                              */
-                            if (FLAG_IS_SET(fd->fd_Flags, FDF_WRITE)) {
-                                got_output = TRUE;
-                            }
-                            if (FLAG_IS_SET(fd->fd_Flags, FDF_POLL)) {
-                                got_output = TRUE;
+                            else {
+                                if (FLAG_IS_SET(fd->fd_Flags, FDF_WRITE)) {
+                                    got_output = TRUE;
+                                }
+                                if (FLAG_IS_SET(fd->fd_Flags, FDF_POLL)) {
+                                    got_output = TRUE;
+                                }
                             }
                         }
                     }
@@ -1156,8 +1213,13 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
 
                     if (file_write_fds != NULL && FD_ISSET(i, file_write_fds)) {
                         if (FLAG_IS_SET(fd->fd_Flags, FDF_WRITE)) {
+                            int64 room = FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) ? pipe_output_room(__clib4, fd) : -1;
+
                             assert(FLAG_IS_CLEAR(fd->fd_Flags, FDF_IS_SOCKET));
-                            got_output = TRUE;
+                            /* A pipe made by pipe(), with its read end here: writable
+                             * while PIPE_BUF bytes still fit (as in the waiting loop) */
+                            if (room < 0 || room >= PIPE_BUF)
+                                got_output = TRUE;
                         }
                     }
                 }

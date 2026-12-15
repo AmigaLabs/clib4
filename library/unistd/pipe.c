@@ -24,7 +24,7 @@ int pipe(int fd[2]) {
     /* The name must be unique across processes and runs: pipenum restarts at 0 in
      * every process and pr_ProcessID is not a unique id, so a PIPE: device left
      * with data by an earlier run could be reopened under the same name. */
-    snprintf(pipe_name, sizeof(pipe_name), "PIPE:%x%lx%lx/131072/0", __clib4->pipenum++, (unsigned long) getpid(), (unsigned long) time(NULL));
+    snprintf(pipe_name, sizeof(pipe_name), "PIPE:%x%lx%lx/%d/1", __clib4->pipenum++, (unsigned long) getpid(), (unsigned long) time(NULL), PIPE_CAPACITY);
 #endif // USE_TEMPFILES
 
     fd[1] = open(pipe_name, O_WRONLY | O_CREAT);
