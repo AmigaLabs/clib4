@@ -375,7 +375,21 @@ swapped_back:
 
     D(("StarterFunc[%s]: Acquired thread_sem for exit\n", inf->name));
 
-    if (!inf->detached) {
+    /* A thread that detached itself while ending (GLib's thread cleanup
+     * detaches a GThread nobody joined) may already have a joiner waiting:
+     * exit() joins every thread it saw as joinable. That joiner must still
+     * be woken, and the slot left for it to clear, or it waits forever. */
+    BOOL has_joiner = FALSE;
+    if (inf->detached) {
+        struct Node *jn;
+        for (jn = (struct Node *)join_list.mlh_Head; jn->ln_Succ != NULL; jn = jn->ln_Succ) {
+            ThreadInfo *j = (ThreadInfo *)((char *)jn - offsetof(ThreadInfo, join_node));
+            if (j->join_thread_id == inf->thread_id)
+                has_joiner = TRUE;
+        }
+    }
+
+    if (!inf->detached || has_joiner) {
         // tell the parent thread that we are done
         D(("StarterFunc: thread %s not detached, looking for joiner\n", inf->name));
         inf->status = THREAD_STATE_DESTRUCT;
@@ -429,8 +443,8 @@ swapped_back:
         /* We DO NOT remove ourselves from threads array or free resources yet */
     }
 
-    /* Detached threads need self cleanup */
-    if (inf->detached) {
+    /* Detached threads need self cleanup, unless a joiner (above) does it */
+    if (inf->detached && !has_joiner) {
         _pthread_clear_threadinfo(inf);
     }
     /* NOTE: Joinable threads do NOT cleanup themselves!
