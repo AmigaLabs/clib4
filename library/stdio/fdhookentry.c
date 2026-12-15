@@ -254,6 +254,10 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                 }
 
                 fd->fd_Position += (int64_t) result;
+
+                /* Data for a thread of ours waiting on this pipe */
+                if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) && result > 0)
+                    __pipe_ring(__clib4, (fd->fd_Original != NULL ? fd->fd_Original : fd)->fd_PipeId);
             } else
                 fam->fam_Error = EBADF;
 
@@ -325,6 +329,11 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
 
                         if (fd->fd_File)
                             fd->fd_File = BZERO;
+
+                        /* The write end of a pipe is gone: a waiting reader may
+                         * now be at end-of-file. */
+                        if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) && FLAG_IS_SET(fd->fd_Flags, FDF_WRITE))
+                            __pipe_ring(__clib4, fd->fd_PipeId);
 
                         if (__clib4->__unix_path_semantics) {
                             DECLARE_UTILITYBASE();

@@ -402,6 +402,10 @@ extern int __fputs_r(struct _clib4 *__clib4, const char *s, FILE *stream);
 extern int __fputc_r(struct _clib4 *__clib4, int c, FILE *stream);
 extern size_t __fread_internal(void *ptr, size_t element_size, size_t count, FILE *stream);
 
+/* Wake the threads waiting in select()/poll() for input on this pipe()
+ * (fd_PipeId), after a write to it or the close of a write end. */
+extern void __pipe_ring(struct _clib4 *__clib4, uint32 pipe_id);
+
 #define __stdin_r(x)  (FILE *)((x)->__sf[0])
 #define __stdout_r(x) (FILE *)((x)->__sf[1])
 #define __stderr_r(x) (FILE *)((x)->__sf[2])

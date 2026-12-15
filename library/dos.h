@@ -683,6 +683,12 @@ struct _clib4 {
      * ending. Without libpthread both stay NULL. */
     int (*__thread_cancel_pending_hook)(void);
     void (*__thread_testcancel_hook)(void);
+
+    /* Threads waiting in select()/poll() for input on a pipe() of this
+     * process (struct pipe_waiter, guarded by __pipe_semaphore). A write to
+     * such a pipe, or closing its write end, signals the ones that wait on
+     * it (__pipe_ring()), so they need not poll for it tick by tick. */
+    struct MinList __pipe_waiters;
 };
 
 #ifndef __getClib4

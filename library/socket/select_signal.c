@@ -602,6 +602,191 @@ pipe_output_room(struct _clib4 *__clib4, struct fd *fd) {
 #endif
 }
 
+/* Pipe doorbell. Waiting for input on a pipe used to mean checking it once
+ * a tick (Delay(1), 20 ms): GLib's main loop, woken through a pipe by its
+ * other threads, lost up to a tick on every wakeup. A select()/poll() that
+ * waits on pipe() read ends of this process now registers those pipes with
+ * a signal of its own, and waits for that signal or the tick, whichever
+ * comes first; a write to one of them, or the close of its write end, rings
+ * it (__pipe_ring()). The tick stays as the fallback for everything else
+ * (another program writing to the pipe, files, timeouts). */
+
+extern struct TimeRequest *TimeReq;
+
+#define PIPE_WAITER_IDS 8
+
+struct pipe_waiter {
+    struct MinNode node;
+    struct Task *task;
+    ULONG mask;
+    int count;                      /* -1: any pipe of this process */
+    uint32 ids[PIPE_WAITER_IDS];
+};
+
+struct select_waiter {
+    struct pipe_waiter pw;
+    BYTE signal;                    /* -1: not registered, Delay(1) */
+    BOOL tried;                     /* registration attempted */
+    struct MsgPort *port;
+    struct TimeRequest *tr;
+};
+
+void
+__pipe_ring(struct _clib4 *__clib4, uint32 pipe_id) {
+    struct pipe_waiter *pw;
+
+    if (pipe_id == 0)
+        return;
+
+    /* Whatever was written is in the pipe before a waiter is looked for;
+     * a waiter registers before it looks at its pipes. */
+    __sync_synchronize();
+    if (IsMinListEmpty(&__clib4->__pipe_waiters))
+        return;
+
+    ObtainSemaphore(__clib4->__pipe_semaphore);
+    for (pw = (struct pipe_waiter *) __clib4->__pipe_waiters.mlh_Head;
+         pw->node.mln_Succ != NULL;
+         pw = (struct pipe_waiter *) pw->node.mln_Succ) {
+        BOOL hit = (pw->count < 0);
+        int j;
+
+        for (j = 0; !hit && j < pw->count; j++)
+            hit = (pw->ids[j] == pipe_id);
+        if (hit)
+            Signal(pw->task, pw->mask);
+    }
+    ReleaseSemaphore(__clib4->__pipe_semaphore);
+}
+
+static void
+select_waiter_start(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *file_read_fds, int total_file_fd) {
+    int i;
+
+    if (sw->signal != -1 || file_read_fds == NULL)
+        return;
+
+    sw->pw.count = 0;
+    for (i = 0; i < total_file_fd; i++) {
+        struct fd *fd;
+
+        if (!FD_ISSET(i, file_read_fds))
+            continue;
+        fd = get_file_descriptor(__clib4, i);
+        if (fd == NULL)
+            continue;
+        if (fd->fd_Original != NULL)
+            fd = fd->fd_Original;
+        if (FLAG_IS_CLEAR(fd->fd_Flags, FDF_PIPE) || FLAG_IS_CLEAR(fd->fd_Flags, FDF_READ) || fd->fd_PipeId == 0)
+            continue;
+        if (sw->pw.count < 0)
+            break;
+        if (sw->pw.count == PIPE_WAITER_IDS)
+            sw->pw.count = -1;
+        else
+            sw->pw.ids[sw->pw.count++] = fd->fd_PipeId;
+    }
+    if (sw->pw.count == 0)
+        return;
+
+    sw->port = AllocSysObjectTags(ASOT_PORT, TAG_DONE);
+    if (sw->port != NULL)
+        sw->tr = AllocSysObjectTags(ASOT_IOREQUEST,
+                                    ASOIOR_Duplicate, TimeReq,
+                                    ASOIOR_Size, sizeof(struct TimeRequest),
+                                    ASOIOR_ReplyPort, sw->port,
+                                    TAG_END);
+    if (sw->tr != NULL)
+        sw->signal = AllocSignal(-1);
+    if (sw->signal == -1) {
+        if (sw->tr != NULL)
+            FreeSysObject(ASOT_IOREQUEST, sw->tr);
+        if (sw->port != NULL)
+            FreeSysObject(ASOT_PORT, sw->port);
+        sw->tr = NULL;
+        sw->port = NULL;
+        return;
+    }
+
+    sw->pw.task = FindTask(NULL);
+    sw->pw.mask = 1UL << sw->signal;
+    SetSignal(0, sw->pw.mask);
+
+    ObtainSemaphore(__clib4->__pipe_semaphore);
+    AddTail((struct List *) &__clib4->__pipe_waiters, (struct Node *) &sw->pw.node);
+    ReleaseSemaphore(__clib4->__pipe_semaphore);
+}
+
+/* One tick, or less when one of our pipes rings. The waiter registers only
+ * when a select()/poll() is about to wait for the first time, and then
+ * returns at once for one more look at the pipes, so no write is missed;
+ * calls that never wait (a zero timeout, data at once) cost nothing. */
+static void
+select_waiter_wait(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *file_read_fds, int total_file_fd) {
+    ULONG timer_mask;
+
+    if (!sw->tried) {
+        sw->tried = TRUE;
+        select_waiter_start(__clib4, sw, file_read_fds, total_file_fd);
+        if (sw->signal != -1)
+            return;
+    }
+
+    if (sw->signal == -1) {
+        Delay(1);
+        return;
+    }
+
+    timer_mask = 1UL << sw->port->mp_SigBit;
+    sw->tr->Request.io_Command = TR_ADDREQUEST;
+    sw->tr->Time.Seconds = 0;
+    sw->tr->Time.Microseconds = 1000000 / TICKS_PER_SECOND;
+    SendIO((struct IORequest *) sw->tr);
+
+    Wait(sw->pw.mask | timer_mask);
+
+    if (!CheckIO((struct IORequest *) sw->tr))
+        AbortIO((struct IORequest *) sw->tr);
+    WaitIO((struct IORequest *) sw->tr);
+    SetSignal(0, timer_mask);
+}
+
+static void
+select_waiter_end(struct _clib4 *__clib4, struct select_waiter *sw) {
+    if (sw->signal == -1)
+        return;
+
+    ObtainSemaphore(__clib4->__pipe_semaphore);
+    Remove((struct Node *) &sw->pw.node);
+    ReleaseSemaphore(__clib4->__pipe_semaphore);
+
+    /* A ring after the last Wait() leaves the bit set: clear it */
+    SetSignal(0, sw->pw.mask);
+    FreeSignal(sw->signal);
+    FreeSysObject(ASOT_IOREQUEST, sw->tr);
+    FreeSysObject(ASOT_PORT, sw->port);
+    sw->tr = NULL;
+    sw->port = NULL;
+    sw->signal = -1;
+}
+
+/* __check_abort_f() may leave __select() without returning: _exit() for a
+ * break or an exit requested by another thread, or a signal handler that
+ * longjmp()s. The waiter lives on this stack, so it leaves the list first
+ * whenever such a check can act, and comes back if the check returns. */
+static void
+select_check_abort(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *file_read_fds, int total_file_fd) {
+    if (sw->signal != -1 &&
+        (__clib4->__exit_requested ||
+         (__clib4->__check_abort_enabled && (SetSignal(0, 0) & __clib4->__break_signal_mask) != 0))) {
+        select_waiter_end(__clib4, sw);
+        __check_abort_f(__clib4);
+        select_waiter_start(__clib4, sw, file_read_fds, total_file_fd);
+        return;
+    }
+    __check_abort_f(__clib4);
+}
+
 int
 __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, struct timeval *timeout, ULONG *signal_mask_ptr) {
     BOOL cancel_pending = FALSE;
@@ -629,6 +814,8 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
     int num_socket_used;
     int num_file_used;
     int i;
+
+    struct select_waiter sw = {.signal = -1};
 
     struct _clib4 *__clib4 = __CLIB4;
 
@@ -842,9 +1029,10 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                 memset(&stop_when, 0, sizeof(stop_when));
             }
 
+
             while (TRUE) {
                 /* Check for break signal. */
-                __check_abort_f(__clib4);
+                select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
 
                 /* A cancellation point: leave, free the sets, then act on it. */
                 if (__clib4->__thread_cancel_pending_hook != NULL && __clib4->__thread_cancel_pending_hook()) {
@@ -879,7 +1067,7 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                 /* Stop if a break signal arrives. */
                 if ((result < 0 && __get_errno() == EINTR) || FLAG_IS_SET(break_mask, __clib4->__break_signal_mask)) {
                     SetSignal(__clib4->__break_signal_mask, __clib4->__break_signal_mask);
-                    __check_abort_f(__clib4);
+                    select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
                 }
 
                 if (0 == result && signal_mask_ptr) {
@@ -1060,8 +1248,9 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                 /* No I/O ready yet. Delay a tick to avoid busy-waiting, restore
                  * the sets and retry. Delay is placed here rather than at the top
                  * of the loop so that data available on the very first iteration
-                 * is returned without an unnecessary 1-tick wait. */
-                Delay(1);
+                 * is returned without an unnecessary 1-tick wait. A pipe of
+                 * ours that gets data or loses its writer ends the wait early. */
+                select_waiter_wait(__clib4, &sw, backup_file_read_fds, total_file_fd);
 
                 copy_fd_set(socket_read_fds, backup_socket_read_fds, num_socket_used);
                 copy_fd_set(socket_write_fds, backup_socket_write_fds, num_socket_used);
@@ -1081,7 +1270,7 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
             result = __WaitSelect(total_socket_fd, socket_read_fds, socket_write_fds, socket_except_fds, (struct timeval *) timeout, &break_mask);
             if ((result < 0 && __get_errno() == EINTR) || FLAG_IS_SET(break_mask, __clib4->__break_signal_mask)) {
                 SetSignal(__clib4->__break_signal_mask, __clib4->__break_signal_mask);
-                __check_abort_f(__clib4);
+                select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
             }
 
             if (signal_mask_ptr != NULL && (break_mask & signal_mask) != 0)
@@ -1125,8 +1314,9 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
             memset(&stop_when, 0, sizeof(stop_when));
         }
 
+
         while (TRUE) {
-            __check_abort_f(__clib4);
+            select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
 
             /* A cancellation point: leave, free the sets, then act on it. */
             if (__clib4->__thread_cancel_pending_hook != NULL && __clib4->__thread_cancel_pending_hook()) {
@@ -1269,8 +1459,9 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
             }
 
             /* Delay a tick to avoid busy-waiting. Placed at the end so that
-             * data available on the first iteration is returned immediately. */
-            Delay(1);
+             * data available on the first iteration is returned immediately.
+             * A pipe of ours that gets data or loses its writer ends it early. */
+            select_waiter_wait(__clib4, &sw, backup_file_read_fds, total_file_fd);
 
             copy_fd_set(file_read_fds, backup_file_read_fds, num_file_used);
             copy_fd_set(file_write_fds, backup_file_write_fds, num_file_used);
@@ -1305,6 +1496,8 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
     }
 
 out:
+
+    select_waiter_end(__clib4, &sw);
 
     free_fd_set(__clib4, socket_read_fds);
     free_fd_set(__clib4, socket_write_fds);
