@@ -141,6 +141,15 @@ extern struct MsgPort *timedTimerPort;
 int SemaphoreIsInvalid(struct SignalSemaphore *sem);
 int SemaphoreIsMine(struct SignalSemaphore *sem);
 int MutexIsMine(pthread_mutex_t *mutex);
+/*
+ * A recursive mutex counts the locks its owner holds beyond the first in the bits of kind
+ * above the type, so pthread_mutex_t keeps its layout and its static initializers. Only the
+ * owner changes the count. MutexTaken records a lock just obtained; wasMine is what
+ * MutexIsMine said before obtaining it.
+ */
+#define MUTEX_KIND(m)   ((m)->kind & 0xff)
+#define MUTEX_NEST_ONE  0x100
+void MutexTaken(pthread_mutex_t *mutex, int wasMine);
 ThreadInfo *GetThreadInfo(pthread_t thread);
 ThreadInfo *GetCurrentThreadInfo();
 pthread_t GetThreadId(struct Task *task);

@@ -48,10 +48,14 @@ pthread_mutex_unlock(pthread_mutex_t *mutex) {
             return EINVAL;
     }
 
-	if (mutex->kind != PTHREAD_MUTEX_NORMAL && !MutexIsMine(mutex))
+	if (MUTEX_KIND(mutex) != PTHREAD_MUTEX_NORMAL && !MutexIsMine(mutex))
 		return EPERM;
 
-	mutex->owner = NULL;
+	/* A recursive mutex locked again by its owner stays the owner's until the last unlock. */
+	if (MUTEX_KIND(mutex) == PTHREAD_MUTEX_RECURSIVE && mutex->kind >= MUTEX_NEST_ONE)
+		mutex->kind -= MUTEX_NEST_ONE;
+	else
+		mutex->owner = NULL;
 	MutexRelease(mutex->mutex);
 
     return 0;
