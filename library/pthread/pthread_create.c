@@ -294,6 +294,12 @@ StarterFunc() {
      * NULL, causing GetThreadId to fail or match a stale slot. */
     inf->task = startedTask;
 
+    /* Started by another thread: no DOS child of the main process, so exit
+     * waits for this process by its id. Recorded before the reply, so the
+     * id is in place before pthread_create() returns. */
+    if (inf->parent != threads[0].task)
+        __pthread_unparented_pids[inf - threads] = startedTask->pr_ProcessID;
+
     // set task TLS register
     set_tls_register(inf);
 
@@ -481,6 +487,13 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
     inf->status = THREAD_STATE_RUNNING; // Prevents another GetThreadId(NULL) from returning this slot
     inf->thread_id = threadnew;  /* Save our pthread_t ID */
 
+    /* An earlier thread in this slot may still be leaving: its process id
+     * must not be lost before that process is gone (see exit). */
+    if (__pthread_unparented_pids[threadnew] != 0) {
+        __pthread_process_gone(__pthread_unparented_pids[threadnew], 2 * TICKS_PER_SECOND);
+        __pthread_unparented_pids[threadnew] = 0;
+    }
+
     D(("pthread_create: slot %d reserved (task %p)\n", threadnew, inf->task));
     inf->start = start;
     inf->arg = arg;
@@ -555,7 +568,12 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
             NP_UserData,             inf,
             inf->attr.stacksize == 0 ? TAG_IGNORE : NP_StackSize, inf->attr.stacksize,
             NP_Name,                 name,
-            NP_Child,                TRUE,
+            /* A DOS child of the thread that starts it: when that thread is
+             * not the main process and ends first, DOS stops it in its exit
+             * ("Parent process has tried to exit before all children have")
+             * or the child crashes in its own exit. Only the main process
+             * keeps its threads as children; exit waits for the others. */
+            NP_Child,                (thisTask == (struct Task *) threads[0].task),
             NP_Input,			     fileIn,
             NP_CloseInput,		     TRUE,
             NP_Output,			     fileOut,
