@@ -153,10 +153,14 @@ static void timespec_sub(struct timespec *ts1, const struct timespec *ts2, const
 static void CondWaitCleanupHandler(void *arg) {
     CondWaitCleanup *ctx = (CondWaitCleanup *) arg;
 
-    /* Remove the waiter node from the condvar's list */
-    ObtainSemaphore(ctx->cond->semaphore);
-    Remove((struct Node *) ctx->waiter);
-    ReleaseSemaphore(ctx->cond->semaphore);
+    /* Remove the waiter node from the condvar's list, unless a signal
+       already did: then the condition may be destroyed by now. */
+    if (!ctx->waiter->signalled) {
+        ObtainSemaphore(ctx->cond->semaphore);
+        if (!ctx->waiter->signalled)
+            Remove((struct Node *) ctx->waiter);
+        ReleaseSemaphore(ctx->cond->semaphore);
+    }
 
     /* Free the signal bit */
     if (ctx->waiter->sigbit != SIGB_COND_FALLBACK)
@@ -385,6 +389,7 @@ _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const stru
     }
     // prepare a waiter node
     waiter.task = task;
+    waiter.signalled = FALSE;
     signal = AllocSignal(-1);
     if (signal == -1) {
         signal = SIGB_COND_FALLBACK;
@@ -440,10 +445,15 @@ _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const stru
 
     pthread_mutex_lock(mutex);
     mutex->incond--;
-    // remove the node from the list
-    ObtainSemaphore(cond->semaphore);
-    Remove((struct Node *) &waiter);
-    ReleaseSemaphore(cond->semaphore);
+    /* Remove the node from the list, unless a signal already did: then the
+       condition may already be destroyed (allowed after a broadcast), so it
+       is not touched again. */
+    if (!waiter.signalled) {
+        ObtainSemaphore(cond->semaphore);
+        if (!waiter.signalled)
+            Remove((struct Node *) &waiter);
+        ReleaseSemaphore(cond->semaphore);
+    }
 
     if (waiter.sigbit != SIGB_COND_FALLBACK)
         FreeSignal(waiter.sigbit);
@@ -462,7 +472,9 @@ _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const stru
             timerIO->Request.io_Flags |= IOF_QUICK;
         }
 
-        if (timedOut)
+        /* A signal that took this waiter off the list must not be lost to
+           a timeout that arrived at the same time. */
+        if (timedOut && !waiter.signalled)
             return ETIMEDOUT;
         else if (sigs & (SIGBREAKF_CTRL_C | (inf != NULL ? inf->cancel_signal_mask : 0))) {
             pthread_testcancel();
@@ -493,9 +505,13 @@ _pthread_cond_broadcast(pthread_cond_t *cond, BOOL onlyfirst) {
     if (SemaphoreIsInvalid(cond->semaphore))
         _pthread_cond_lazy_init(cond);
 
-    // signal the waiting threads
+    /* Wake the waiting threads, taking each one off the list. A waiter
+       stays on the list until it has the mutex again, so leaving it there
+       would send every further signal to the same, already woken waiter
+       while the others sleep on: a lost wakeup. */
     ObtainSemaphore(cond->semaphore);
-    ForeachNode(cond->waiters, waiter) {
+    while ((waiter = (CondWaiter *) RemHead((struct List *) cond->waiters)) != NULL) {
+        waiter->signalled = TRUE;
         Signal(waiter->task, 1 << waiter->sigbit);
         if (onlyfirst) break;
     }
