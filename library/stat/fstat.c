@@ -56,6 +56,8 @@ fstat(int file_descriptor, struct stat *buffer) {
     }
 
     __convert_file_info_to_stat(fam.fam_FileSystem, fam.fam_FileInfo, buffer);
+    if (FLAG_IS_CLEAR(fd->fd_Flags, FDF_IS_SOCKET))
+        __stat_fallback_ino(buffer, BZERO, fd->fd_File);
 
     if(fam.fam_FileInfo->Type != ST_NIL) {
         if (fam.fam_FileInfo->Type != ST_CONSOLE) {

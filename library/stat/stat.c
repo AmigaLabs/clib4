@@ -99,6 +99,7 @@ stat(const char *path_name, struct stat *st) {
     fl = BADDR(file_lock);
 
     __convert_file_info_to_stat(fl->fl_Port, fib, st);
+    __stat_fallback_ino(st, file_lock, BZERO);
 
     result = OK;
 
