@@ -22,6 +22,7 @@ extern mode_t __current_umask;
 /****************************************************************************/
 
 extern void __convert_file_info_to_stat(const struct MsgPort *file_system, const struct ExamineData *fib, struct stat *st);
+extern void __stat_fallback_ino(struct stat *st, BPTR lock, BPTR file);
 extern BPTR __lock(const char *name, const int mode, int *link_length, char *real_name, size_t real_name_size);
 
 /****************************************************************************/

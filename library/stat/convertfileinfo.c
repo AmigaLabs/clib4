@@ -131,3 +131,41 @@ void __convert_file_info_to_stat(
 	LEAVE();
 #endif
 }
+
+/*
+ * An identity for a file whose filesystem gives none.
+ *
+ * A handler that reports no object identifier leaves st_ino at zero for
+ * every file on the volume. Code that tells files apart by (st_dev,
+ * st_ino) then takes them all for one file: SQLite shares one lock and
+ * shared-memory record between every database in a directory, keeps
+ * descriptors open that it believes another connection still needs, and
+ * a later Delete() of the database fails with "object in use". The full
+ * path names the file on its volume, so a hash of it stands in.
+ */
+void __stat_fallback_ino(struct stat *st, BPTR lock, BPTR file)
+{
+	char name[1024];
+	uint32 h = 2166136261UL;
+	const unsigned char *p;
+	BOOL ok;
+
+	if (st->st_ino != 0)
+		return;
+
+	if (lock != BZERO)
+		ok = NameFromLock(lock, name, sizeof(name));
+	else if (file != BZERO)
+		ok = NameFromFH(file, name, sizeof(name));
+	else
+		ok = FALSE;
+	if (!ok)
+		return;
+
+	/* FNV-1a over the name, letters folded: the volume's names are not case sensitive. */
+	for (p = (const unsigned char *)name; *p != '\0'; p++) {
+		h ^= (uint32)((*p >= 'A' && *p <= 'Z') ? *p + 32 : *p);
+		h *= 16777619UL;
+	}
+	st->st_ino = (h != 0) ? (ino_t)h : 1;
+}
