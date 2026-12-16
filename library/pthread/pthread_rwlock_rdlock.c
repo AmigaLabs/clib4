@@ -46,7 +46,7 @@ pthread_rwlock_rdlock(pthread_rwlock_t *lock) {
 
     // initialize static rwlocks
     if (SemaphoreIsInvalid(lock->semaphore))
-        pthread_rwlock_init(lock, NULL);
+        _pthread_rwlock_lazy_init(lock);
 
     // "Results are undefined if the calling thread holds a write lock on rwlock at the time the call is made."
     /*

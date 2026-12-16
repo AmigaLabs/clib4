@@ -49,17 +49,23 @@ pthread_cond_init(pthread_cond_t *cond, const pthread_condattr_t *attr) {
     else
         cond->condattr = c;
 
-    cond->semaphore = AllocSysObjectTags(ASOT_SEMAPHORE,TAG_END);
-	if (!cond->semaphore)
+    APTR sem = AllocSysObjectTags(ASOT_SEMAPHORE,TAG_END);
+	if (!sem)
 		return ENOMEM;
 
-	cond->waiters = malloc(sizeof(struct MinList));
-	if(!cond->waiters) {
-		FreeSysObject(ASOT_SEMAPHORE,cond->semaphore);
+	struct MinList *waiters = malloc(sizeof(struct MinList));
+	if(!waiters) {
+		FreeSysObject(ASOT_SEMAPHORE,sem);
 
 		return ENOMEM;
 	}
-    NewMinList(cond->waiters);
+    NewMinList(waiters);
+
+    /* The semaphore goes in last: a thread that finds a valid one there
+     * takes the condition as made and uses the waiter list. */
+    cond->waiters = waiters;
+    __sync_synchronize();
+    cond->semaphore = sem;
 
     return 0;
 }

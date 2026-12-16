@@ -158,6 +158,9 @@ void CloseTimerDevice(struct IORequest *io);
 
 // Private functions
 void _pthread_clear_threadinfo(ThreadInfo *inf);
+int _pthread_mutex_lazy_init(pthread_mutex_t *mutex);
+void _pthread_cond_lazy_init(pthread_cond_t *cond);
+void _pthread_rwlock_lazy_init(pthread_rwlock_t *lock);
 int _pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr, BOOL staticinit);
 int _pthread_obtain_sema_timed(struct SignalSemaphore *sema, const struct timespec *abstime, int shared);
 int _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *abstime, BOOL relative);
