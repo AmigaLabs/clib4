@@ -39,6 +39,20 @@
 #include "../shared_library/reap.h"
 
 extern struct DOSIFace *_IDOS;
+extern struct Interface *IClib4;      /* clib4.library's main interface, as the stubs use it */
+
+/* The first clib4.library that starts a program's threads itself (__reap_start_thread, interface offset 4540). */
+#define START_THREAD_VERSION    2
+#define START_THREAD_REVISION   6
+
+/* An older clib4.library has no vector there: the call would jump through what follows its vector table. */
+static BOOL
+library_starts_threads(void) {
+    const struct Library *lib = IClib4 != NULL ? (const struct Library *) IClib4->Data.LibBase : NULL;
+
+    return lib != NULL && (lib->lib_Version > START_THREAD_VERSION ||
+                           (lib->lib_Version == START_THREAD_VERSION && lib->lib_Revision >= START_THREAD_REVISION));
+}
 
 static APTR
 hook_function(struct Hook *hook, APTR userdata, struct Process *process) {
@@ -601,7 +615,11 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
             { TAG_DONE,       0 }
         };
 
-        inf->task = (struct Process *)__reap_start_thread((APTR)StarterFunc, tags);
+        /* An older library: started here, in no thread group; that library's own search still finds the thread. */
+        if (library_starts_threads())
+            inf->task = (struct Process *)__reap_start_thread((APTR)StarterFunc, tags);
+        else
+            inf->task = CreateNewProcTagList(tags);
     }
 
 out:
