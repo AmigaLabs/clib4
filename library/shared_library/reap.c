@@ -61,9 +61,20 @@
 extern struct ExecIFace *IExec;
 extern struct DOSIFace *IDOS;
 
-/* The toolchain's headers may not have this one. */
+/* The toolchain's headers may not have these. */
 #ifndef TASKATTR_TASKID
 #define TASKATTR_TASKID (TAG_USER + 0x630)
+#endif
+#ifndef TASKATTR_GROUPID
+#define TASKATTR_GROUPID (TAG_USER + 0x63D)
+#endif
+#ifndef MRN_THREADLIB
+#define MRN_THREADLIB   27UL
+#define MRN_THREADNEXT  28UL
+#define MRN_THREADSDONE 29UL
+#endif
+#ifndef RRF_THREADGROUP
+#define RRF_THREADGROUP (1UL << 9)
 #endif
 
 #define REAP_PROGRAMS       256
@@ -121,6 +132,7 @@ struct ReapProgram {
     volatile LONG           rp_Jobs;        /* kills of members not at their last round */
     volatile ULONG          rp_Flags;       /* REAP_GROUP_FLAGS of all of them so far */
     volatile ULONG          rp_Killed[REAP_KILLED];
+    volatile ULONG          rp_Group;       /* the kernel's thread group of this run, 0 until a thread is started */
 };
 
 static struct ReapProgram reapPrograms[REAP_PROGRAMS];
@@ -142,6 +154,85 @@ static ULONG reap_task_id(struct Task *task)
     return id;
 }
 
+/* The task's thread group, 0 for none, and on a kernel that keeps none. */
+static ULONG reap_task_group(struct Task *task)
+{
+    ULONG group = 0;
+    struct TagItem tags[] = {
+        { TASKATTR_GROUPID, (ULONG)&group },
+        { TAG_DONE,         0 }
+    };
+
+    IExec->GetTaskAttrs(task, tags);
+    return group;
+}
+
+/*
+ * The kernel is told from this library's own code only: it takes these notes from no other. Each call has code after
+ * it, so that the call is made from here and not jumped to.
+ */
+static void __attribute__((noinline)) thread_note(ULONG what, APTR entry)
+{
+    if (!ExecExtAvailable(IExec))
+        return;
+    ExecExt(IExec)->MemReportNote(IExec, what, NULL, entry, 0);
+    __asm__ volatile("" : : : "memory");
+}
+
+/*
+ * The next process this task starts runs a thread of its program, at entry: the kernel puts it in the program's thread
+ * group, and the program's row learns the group now, before the thread can run.
+ */
+void __reap_thread_next(struct _clib4 *__clib4, APTR entry)
+{
+    ULONG group;
+    int i;
+
+#if defined(CLIB4_TEST_NO_GROUP_NOTE)
+    /* Test kit: no thread is declared to the kernel. */
+    (void)__clib4; (void)entry; (void)group; (void)i;
+    return;
+#else
+    thread_note(MRN_THREADNEXT, entry);
+    group = reap_task_group(IExec->FindTask(NULL));
+    if (group == 0 || __clib4 == NULL)
+        return;
+    for (i = 0; i < REAP_PROGRAMS; i++)
+        if (reapPrograms[i].rp_Ctx == __clib4 && reapPrograms[i].rp_Task != NULL) {
+            __sync_bool_compare_and_swap(&reapPrograms[i].rp_Group, 0, group);
+            return;
+        }
+#endif
+}
+
+/*
+ * Starts a thread of the calling program: the process the tags describe, running entry. The kernel is told first, so
+ * that the thread is in the program's group before it can run; the start is made from this library's code, which is
+ * the code the kernel takes thread starts from. The thread functions linked into programs call this.
+ */
+APTR __reap_start_thread(APTR entry, const struct TagItem *tags)
+{
+    struct Process *p;
+
+    __reap_thread_next(__getClib4(), entry);
+    p = IDOS->CreateNewProcTagList(tags);
+    __asm__ volatile("" : "+r"(p) : : "memory");
+    __reap_thread_started();
+    return p;
+}
+
+/* The start was made or failed: the word goes, so that no later start of this task is taken for a thread. */
+void __reap_thread_started(void)
+{
+    thread_note(MRN_THREADNEXT, NULL);
+}
+
+/* The program run on this task has ended: the task is in no thread group from now on. */
+void __reap_threads_done(void)
+{
+    thread_note(MRN_THREADSDONE, NULL);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Programs coming and going                                                   */
 /* -------------------------------------------------------------------------- */
@@ -150,6 +241,7 @@ static void program_clear(struct ReapProgram *rp)
 {
     rp->rp_Task = NULL;
     __sync_synchronize();
+    rp->rp_Group = 0;
     rp->rp_Ctx = NULL;
 }
 
@@ -158,6 +250,9 @@ void __reap_program_add(struct _clib4 *__clib4)
     struct Task *me = IExec->FindTask(NULL);
     ULONG id = reap_task_id(me);
     int i;
+
+    /* A new run on this task: whatever group an earlier run on it left it in, it is in none now. */
+    __reap_threads_done();
 
     /* Anything under this task or context now is an earlier one that went without saying. */
     for (i = 0; i < REAP_PROGRAMS; i++) {
@@ -176,6 +271,7 @@ void __reap_program_add(struct _clib4 *__clib4)
             rp->rp_Finished = 0;
             rp->rp_Jobs = 0;
             rp->rp_Flags = 0;
+            rp->rp_Group = 0;
             for (k = 0; k < REAP_KILLED; k++)
                 rp->rp_Killed[k] = 0;
             __sync_synchronize();
@@ -258,6 +354,18 @@ static int program_of(struct Task *victim)
                 gotID = TRUE;
             }
             if (rp->rp_TaskID == 0 || id == 0 || rp->rp_TaskID == id)
+                return i;
+        }
+    }
+
+    /* A thread the kernel knows as one of a program's, whatever its name now. */
+    {
+        ULONG group = reap_task_group(victim);
+
+        for (i = 0; group != 0 && i < REAP_PROGRAMS; i++) {
+            struct ReapProgram *rp = &reapPrograms[i];
+
+            if (rp->rp_Group == group && rp->rp_Ctx != NULL && rp->rp_Task != NULL)
                 return i;
         }
     }
@@ -419,6 +527,30 @@ static void count_kill(struct ReapProgram *rp, struct ReapMsg *msg)
     __sync_fetch_and_add(&rp->rp_Jobs, 1);
 }
 
+/* The program's timer processes are told to end; its timer stops raising signals in its name. */
+static void end_timers(struct ReapProgram *rp, struct _clib4 *ctx)
+{
+    struct ExecTaskInfo *rows;
+    struct ExecTaskListInfo info;
+    ULONG i, n;
+
+    IExec->Forbid();
+    if (rp->rp_Ctx == ctx && rp->rp_Task != NULL)
+        ctx->__signals_blocked |= sigmask(SIGALRM);
+    IExec->Permit();
+    rows = IExec->AllocVecTags(REAP_LIST_ROWS * sizeof(*rows), AVT_Type, MEMF_SHARED, TAG_DONE);
+    if (rows == NULL)
+        return;
+    IExec->Forbid();
+    n = ExecExt(IExec)->GetTaskList(IExec, rows, REAP_LIST_ROWS, &info);
+    for (i = 0; i < n; i++)
+        if (rows[i].eti_Type == NT_PROCESS && strcmp(rows[i].eti_Name, REAP_TIMER_NAME) == 0 &&
+            (struct _clib4 *)((struct Process *)rows[i].eti_Task)->pr_UID == ctx)
+            IExec->Signal(rows[i].eti_Task, SIGBREAKF_CTRL_F);
+    IExec->Permit();
+    free_rows(rows);
+}
+
 /*
  * Its timers stop raising signals in its name, and every other member is closed too: they
  * would run on what was left half done. A member that holds a lock in a library is asked
@@ -439,6 +571,14 @@ static BOOL __attribute__((noinline)) stop_members(struct ReapMsg *msg, struct R
 
     if (ctx == NULL)
         return FALSE;
+#if !defined(CLIB4_TEST_GROUP_STOP_AGAIN)
+    /* The kernel stopped the program's threads with this one, or says which runs on: only the timers are left. */
+    if (msg->rm_Flags & RRF_THREADGROUP) {
+        end_timers(rp, ctx);
+        return FALSE;
+    }
+#endif
+    IExec->DebugPrintF("clib4: '%s': looking for the threads of its program itself\n", name);
     rows = IExec->AllocVecTags(REAP_LIST_ROWS * sizeof(*rows), AVT_Type, MEMF_SHARED, TAG_DONE);
     if (rows == NULL) {
         IExec->DebugPrintF("clib4: '%s': no memory to look for its threads\n", name);
@@ -971,6 +1111,8 @@ void __reap_init(void)
     reapClient.rc_Refuse = reap_refuse;
     reapClient.rc_Rounds = (1UL << REAP_ROUND_UNHOOK) | (1UL << REAP_ROUND_LIBC) | (1UL << REAP_ROUND_ARENA);
     ExecExt(IExec)->AddReapClient(IExec, &reapClient);
+    /* This library starts programs' threads: the kernel closes them as one with their program. */
+    thread_note(MRN_THREADLIB, NULL);
 }
 
 /* FALSE while a helper is still at it: the library stays, and the client with it. */

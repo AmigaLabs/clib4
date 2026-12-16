@@ -36,6 +36,7 @@
 
 #include "common.h"
 #include "pthread.h"
+#include "../shared_library/reap.h"
 
 extern struct DOSIFace *_IDOS;
 
@@ -582,21 +583,26 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
     if ((Input() && !fileIn) || (Output() && !fileOut) || (ErrorOutput() && !fileErr))
         goto out;
 
-    // start the child thread
-    inf->task = CreateNewProcTags(
-            NP_Start,                StarterFunc,
-            NP_UserData,             inf,
-            inf->attr.stacksize == 0 ? TAG_IGNORE : NP_StackSize, inf->attr.stacksize,
-            NP_Name,                 name,
-            NP_Child,                TRUE,
-            NP_Input,			     fileIn,
-            NP_CloseInput,		     TRUE,
-            NP_Output,			     fileOut,
-            NP_CloseOutput,		     TRUE,
-            NP_Error,			     fileErr,
-            NP_CloseError,		     TRUE,
-            NP_EntryData,			 newThreadMessage,
-            TAG_DONE);
+    // start the child thread: clib4.library starts it, as a thread of this program's thread group
+    {
+        struct TagItem tags[] = {
+            { NP_Start,       (ULONG)StarterFunc },
+            { NP_UserData,    (ULONG)inf },
+            { inf->attr.stacksize == 0 ? TAG_IGNORE : NP_StackSize, (ULONG)inf->attr.stacksize },
+            { NP_Name,        (ULONG)name },
+            { NP_Child,       TRUE },
+            { NP_Input,       (ULONG)fileIn },
+            { NP_CloseInput,  TRUE },
+            { NP_Output,      (ULONG)fileOut },
+            { NP_CloseOutput, TRUE },
+            { NP_Error,       (ULONG)fileErr },
+            { NP_CloseError,  TRUE },
+            { NP_EntryData,   (ULONG)newThreadMessage },
+            { TAG_DONE,       0 }
+        };
+
+        inf->task = (struct Process *)__reap_start_thread((APTR)StarterFunc, tags);
+    }
 
 out:
     if (0 == inf->task) {

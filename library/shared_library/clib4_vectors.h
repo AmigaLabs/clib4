@@ -1224,5 +1224,8 @@ static void *clib4Vectors[] = {
         (void *) (pwritev),                               /* 4532 */
         (void *) (dup3),                                  /* 4536 */
 
+        /* a program's thread, started as one of its thread group */
+        (void *) (__reap_start_thread),                   /* 4540 */
+
         (void *)-1
 };

@@ -908,6 +908,9 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
         clib4_exit();
         SHOWMSG("Done. All clib4 exit functions called");
 
+        /* Its threads are done with: the task is in no thread group, and the shell that ran it is no thread of it. */
+        __reap_threads_done();
+
         /* Now safe to restore task priority and deallocate resources */
         /* Restore the task priority. */
         IExec->SetTaskPri((struct Task *) me, res->oldPriority);
