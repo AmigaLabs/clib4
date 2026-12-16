@@ -49,7 +49,7 @@ pthread_mutex_lock(pthread_mutex_t *mutex) {
 
     if (mutex->mutex == NULL) {
         SHOWMSG("mutex was not initalized. Initialize it");
-        int ret = _pthread_mutex_init(mutex, NULL, TRUE);
+        int ret = _pthread_mutex_lazy_init(mutex);
         if (ret != 0) {
             SHOWMSG("Cannot initialize mutex");
             LEAVE();

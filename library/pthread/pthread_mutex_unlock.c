@@ -43,7 +43,7 @@ pthread_mutex_unlock(pthread_mutex_t *mutex) {
         return EINVAL;
 
     if (mutex->mutex == NULL) {
-        int ret = _pthread_mutex_init(mutex, NULL, TRUE);
+        int ret = _pthread_mutex_lazy_init(mutex);
         if (ret != 0)
             return EINVAL;
     }
