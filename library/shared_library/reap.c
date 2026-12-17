@@ -430,7 +430,9 @@ static BOOL look_at_members(struct ReapProgram *rp, struct _clib4 *ctx, struct T
             if (strncmp(rows[i].eti_Name, REAP_THREAD_NAME, sizeof(REAP_THREAD_NAME) - 1) == 0)
                 member = is_thread_of(task, ctx);
             else if (endTimers && strcmp(rows[i].eti_Name, REAP_TIMER_NAME) == 0 &&
-                     (struct _clib4 *)((struct Process *)task)->pr_UID == ctx)
+                     (struct _clib4 *)((struct Process *)task)->pr_UID == ctx &&
+                     (skipGroup == 0 || reap_task_group(task) != skipGroup))
+                /* A timer of the group the kernel closed is stopped with it; any other is told to end. */
                 IExec->Signal(task, SIGBREAKF_CTRL_F);
         }
         /* A thread of the group the kernel closed: stopped with it, or counted by it as running on. */
