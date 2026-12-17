@@ -219,6 +219,14 @@ typedef struct _wmem_block_allocator_t {
     uint32_t os_count;
     bool os_lost;                   /* one had no room, and the table no longer names them all */
     wmem_os_block_t os_blocks[WMEM_OS_BLOCKS];
+    /* Every block of block_list again, sorted by address, so that free() and
+     * realloc() can tell their own chunks by a binary search instead of a
+     * walk of the whole list. Should it fail to grow, sorted_lost is set
+     * and the ownership test goes back to walking block_list. */
+    wmem_block_hdr_t **sorted;
+    uint32_t sorted_count;
+    uint32_t sorted_size;
+    bool sorted_lost;
 } wmem_block_allocator_t;
 
 static void
@@ -241,6 +249,65 @@ wmem_block_os_remove(wmem_block_allocator_t *allocator, void *addr) {
             allocator->os_blocks[i] = allocator->os_blocks[--allocator->os_count];
             return;
         }
+}
+
+/* Index of the first sorted block above 'addr'. */
+static uint32_t
+wmem_block_sorted_upper(const wmem_block_allocator_t *allocator, uintptr_t addr) {
+    uint32_t lo = 0, hi = allocator->sorted_count;
+
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+
+        if ((uintptr_t) allocator->sorted[mid] <= addr)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+static void
+wmem_block_sorted_insert(wmem_block_allocator_t *allocator, wmem_block_hdr_t *block) {
+    uint32_t at;
+
+    if (allocator->sorted_lost)
+        return;
+    if (allocator->sorted_count == allocator->sorted_size) {
+        uint32_t size = allocator->sorted_size ? allocator->sorted_size * 2 : 64;
+        wmem_block_hdr_t **grown = (wmem_block_hdr_t **) wmem_alloc(NULL, size * sizeof(*grown));
+
+        if (grown == NULL) {
+            allocator->sorted_lost = true;
+            return;
+        }
+        if (allocator->sorted != NULL) {
+            memcpy(grown, allocator->sorted, allocator->sorted_count * sizeof(*grown));
+            wmem_free(NULL, allocator->sorted);
+        }
+        allocator->sorted = grown;
+        allocator->sorted_size = size;
+    }
+    at = wmem_block_sorted_upper(allocator, (uintptr_t) block);
+    memmove(&allocator->sorted[at + 1], &allocator->sorted[at],
+            (allocator->sorted_count - at) * sizeof(*allocator->sorted));
+    allocator->sorted[at] = block;
+    allocator->sorted_count++;
+}
+
+static void
+wmem_block_sorted_remove(wmem_block_allocator_t *allocator, wmem_block_hdr_t *block) {
+    uint32_t at;
+
+    if (allocator->sorted_lost)
+        return;
+    at = wmem_block_sorted_upper(allocator, (uintptr_t) block);
+    if (at == 0 || allocator->sorted[at - 1] != block)
+        return;
+    at--;
+    memmove(&allocator->sorted[at], &allocator->sorted[at + 1],
+            (allocator->sorted_count - at - 1) * sizeof(*allocator->sorted));
+    allocator->sorted_count--;
 }
 
 /* DEBUG AND TEST */
@@ -484,11 +551,31 @@ wmem_block_remove_from_recycler(wmem_block_allocator_t *allocator,
     }
 }
 
-/* Returns true if chunk belongs to one of this allocator's OS blocks. */
+/* Does this block of ours hold chunk? A jumbo block holds only its first. */
+static bool
+wmem_block_holds_chunk(wmem_block_hdr_t *block, wmem_block_chunk_t *chunk) {
+    wmem_block_chunk_t *first = WMEM_BLOCK_TO_CHUNK(block);
+    uint8_t *cur = (uint8_t *) chunk;
+
+    if (first->jumbo)
+        return chunk == first;
+    return cur >= (uint8_t *) first && cur < ((uint8_t *) block) + WMEM_BLOCK_SIZE;
+}
+
+/* Returns true if chunk belongs to one of this allocator's OS blocks. Called
+ * on every free and realloc: the block is found by address in the sorted
+ * table, not by walking a list that grows with the heap (with a few hundred
+ * blocks that walk was most of a busy program's time). */
 static bool
 wmem_block_owns_chunk(wmem_block_allocator_t *allocator,
                       wmem_block_chunk_t *chunk) {
     wmem_block_hdr_t *block;
+
+    if (!allocator->sorted_lost) {
+        uint32_t at = wmem_block_sorted_upper(allocator, (uintptr_t) chunk);
+
+        return at != 0 && wmem_block_holds_chunk(allocator->sorted[at - 1], chunk);
+    }
 
     for (block = allocator->block_list; block != NULL; block = block->next) {
         wmem_block_chunk_t *first = WMEM_BLOCK_TO_CHUNK(block);
@@ -793,6 +880,7 @@ wmem_block_add_to_block_list(wmem_block_allocator_t *allocator,
         block->next->prev = block;
     }
     allocator->block_list = block;
+    wmem_block_sorted_insert(allocator, block);
 }
 
 /* Remove a block from the allocator's embedded doubly-linked list of OS-level
@@ -809,6 +897,7 @@ wmem_block_remove_from_block_list(wmem_block_allocator_t *allocator,
     if (block->next) {
         block->next->prev = block->prev;
     }
+    wmem_block_sorted_remove(allocator, block);
 }
 
 /* Initializes a single unused chunk at the beginning of the block, and
@@ -1177,6 +1266,7 @@ wmem_block_gc(void *private_data) {
      * completely destroying unused blocks. */
     cur = allocator->block_list;
     allocator->block_list = NULL;
+    allocator->sorted_count = 0;        /* the kept blocks are added back */
     ENTER();
     while (cur) {
         SHOWMSG("found block");
@@ -1285,6 +1375,8 @@ wmem_block_allocator_cleanup(void *private_data) {
     wmem_block_gc(private_data);
 
     /* then just free the allocator structs */
+    if (((wmem_block_allocator_t *) private_data)->sorted != NULL)
+        wmem_free(NULL, ((wmem_block_allocator_t *) private_data)->sorted);
     wmem_free(NULL, private_data);
 }
 
@@ -1311,6 +1403,10 @@ wmem_block_allocator_init(wmem_allocator_t *allocator) {
     block_allocator->recycler_head = NULL;
     block_allocator->os_count = 0;
     block_allocator->os_lost = false;
+    block_allocator->sorted = NULL;
+    block_allocator->sorted_count = 0;
+    block_allocator->sorted_size = 0;
+    block_allocator->sorted_lost = false;
 }
 
 int
