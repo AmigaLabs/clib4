@@ -161,6 +161,7 @@ C_POSIX := \
 	posix/dirname.o \
 	posix/memalign.o \
 	posix/mmap.o \
+	posix/mmap_shared.o \
 	posix/munmap.o \
 	posix/msync.o \
 	posix/mprotect.o \
