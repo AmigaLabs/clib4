@@ -82,20 +82,59 @@ _pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr, BOO
         recursive = TRUE;
 
     SHOWMSG("Allocating mutex");
-    mutex->mutex = AllocSysObjectTags(ASOT_MUTEX, ASOMUTEX_Recursive, recursive, TAG_DONE);
-    SHOWPOINTER(mutex->mutex);
+    APTR mx = AllocSysObjectTags(ASOT_MUTEX, ASOMUTEX_Recursive, recursive, TAG_DONE);
+    SHOWPOINTER(mx);
     /* Check for allocation failure — NULL return on OOM would crash on
      * subsequent MutexObtain(NULL). */
-    if (mutex->mutex == NULL) {
+    if (mx == NULL) {
         LEAVE();
         return ENOMEM;
     }
 
 	mutex->owner = NULL;
     mutex->incond = 0;
+    /* The exec mutex goes in last: a thread that finds it there uses the
+     * fields above. */
+    __sync_synchronize();
+    mutex->mutex = mx;
 
     LEAVE();
     return 0;
+}
+
+/*
+ * A mutex, condition or rwlock set up by its static initializer is made
+ * on first use. Two threads using it for the first time at once must
+ * both end up with the same one: each would otherwise make its own, and
+ * a mutex made twice excludes nobody, a condition made twice loses the
+ * waiters queued on the first. So the making is done under thread_sem,
+ * by whichever thread gets there first, and the others use it.
+ */
+int
+_pthread_mutex_lazy_init(pthread_mutex_t *mutex) {
+    int ret = 0;
+
+    MutexObtain(thread_sem);
+    if (mutex->mutex == NULL)
+        ret = _pthread_mutex_init(mutex, NULL, TRUE);
+    MutexRelease(thread_sem);
+    return ret;
+}
+
+void
+_pthread_cond_lazy_init(pthread_cond_t *cond) {
+    MutexObtain(thread_sem);
+    if (SemaphoreIsInvalid(cond->semaphore))
+        pthread_cond_init(cond, NULL);
+    MutexRelease(thread_sem);
+}
+
+void
+_pthread_rwlock_lazy_init(pthread_rwlock_t *lock) {
+    MutexObtain(thread_sem);
+    if (SemaphoreIsInvalid(lock->semaphore))
+        pthread_rwlock_init(lock, NULL);
+    MutexRelease(thread_sem);
 }
 
 static void timespec_sub(struct timespec *ts1, const struct timespec *ts2, const struct timespec *ts3) {
@@ -251,11 +290,8 @@ _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const stru
     }
 
     // initialize static conditions
-    if (SemaphoreIsInvalid(cond->semaphore)) {
-        MutexObtain(thread_sem);
-        pthread_cond_init(cond, NULL);
-        MutexRelease(thread_sem);
-    }
+    if (SemaphoreIsInvalid(cond->semaphore))
+        _pthread_cond_lazy_init(cond);
 
     task = FindTask(NULL);
     inf = GetCurrentThreadInfo();
@@ -454,11 +490,8 @@ _pthread_cond_broadcast(pthread_cond_t *cond, BOOL onlyfirst) {
         return EINVAL;
 
     // initialize static conditions
-    if (SemaphoreIsInvalid(cond->semaphore)) {
-        MutexObtain(thread_sem);
-        pthread_cond_init(cond, NULL);
-        MutexRelease(thread_sem);
-    }
+    if (SemaphoreIsInvalid(cond->semaphore))
+        _pthread_cond_lazy_init(cond);
 
     // signal the waiting threads
     ObtainSemaphore(cond->semaphore);
