@@ -46,7 +46,7 @@ pthread_rwlock_tryrdlock(pthread_rwlock_t *lock) {
 
     // initialize static rwlocks
     if (SemaphoreIsInvalid(lock->semaphore))
-        pthread_rwlock_init(lock, NULL);
+        _pthread_rwlock_lazy_init(lock);
 
     ret = AttemptSemaphoreShared(lock->semaphore);
 

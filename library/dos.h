@@ -14,6 +14,7 @@
 #include "include/sys/syslimits.h"
 #include "include/wchar.h"
 #include "include/setjmp.h"
+#include "include/time.h"
 #include "include/resolv.h"
 
 #include "wmem_allocator.h"
@@ -651,6 +652,25 @@ struct _clib4 {
      * others. pthread threads share it with their parent, like the
      * allocator, protected by memory_mutex. */
     void *__mmap_records;
+
+    /* Ending the process from a thread other than the main one (exit(),
+     * _exit(), abort() on a pthread). _exit() there records the exit value,
+     * sets __exit_requested and calls __thread_exit_hook, which libpthread
+     * sets at its start (__pthread_exit_from_exit): it wakes the main thread
+     * it recorded with SIGBREAKF_CTRL_C and ends the calling thread as
+     * pthread_exit() does, so its joiner is released. The main process
+     * leaves through its own exit path at its next __check_abort_f() or
+     * pthread_join(). Without libpthread, _exit() wakes `self` and removes
+     * the task as before. Kept last so that no existing field changes
+     * offset. */
+    void (*__thread_exit_hook)(void);
+    volatile int __exit_requested;
+
+    /* The results of localtime() and gmtime(), one of each per program.
+     * localtime()'s tm_zone names this program's own zone string, so the
+     * structure that holds it must go away with the program. */
+    struct tm __localtime_tm;
+    struct tm __gmtime_tm;
 };
 
 #ifndef __getClib4

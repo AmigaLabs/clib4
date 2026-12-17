@@ -112,6 +112,12 @@ typedef struct {
 	struct MsgPort timerPort;
 	struct TimeRequest timerIO;
 	BOOL timerOpen;
+
+	/* A caller-given stack: the StackSwap structure, kept here and not on the stack it swaps away from */
+	struct StackSwapStruct swap;
+#if defined(CLIBMUT_SETJMPOUT)
+	volatile int mutJumped;
+#endif
 } ThreadInfo;
 
 struct newThreadMessage {
@@ -141,6 +147,15 @@ extern struct MsgPort *timedTimerPort;
 int SemaphoreIsInvalid(struct SignalSemaphore *sem);
 int SemaphoreIsMine(struct SignalSemaphore *sem);
 int MutexIsMine(pthread_mutex_t *mutex);
+/*
+ * A recursive mutex counts the locks its owner holds beyond the first in the bits of kind
+ * above the type, so pthread_mutex_t keeps its layout and its static initializers. Only the
+ * owner changes the count. MutexTaken records a lock just obtained; wasMine is what
+ * MutexIsMine said before obtaining it.
+ */
+#define MUTEX_KIND(m)   ((m)->kind & 0xff)
+#define MUTEX_NEST_ONE  0x100
+void MutexTaken(pthread_mutex_t *mutex, int wasMine);
 ThreadInfo *GetThreadInfo(pthread_t thread);
 ThreadInfo *GetCurrentThreadInfo();
 pthread_t GetThreadId(struct Task *task);
@@ -149,6 +164,9 @@ void CloseTimerDevice(struct IORequest *io);
 
 // Private functions
 void _pthread_clear_threadinfo(ThreadInfo *inf);
+int _pthread_mutex_lazy_init(pthread_mutex_t *mutex);
+void _pthread_cond_lazy_init(pthread_cond_t *cond);
+void _pthread_rwlock_lazy_init(pthread_rwlock_t *lock);
 int _pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr, BOOL staticinit);
 int _pthread_obtain_sema_timed(struct SignalSemaphore *sema, const struct timespec *abstime, int shared);
 int _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *abstime, BOOL relative);

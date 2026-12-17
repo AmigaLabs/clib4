@@ -56,14 +56,17 @@ fstat(int file_descriptor, struct stat *buffer) {
     }
 
     __convert_file_info_to_stat(fam.fam_FileSystem, fam.fam_FileInfo, buffer);
+    if (FLAG_IS_CLEAR(fd->fd_Flags, FDF_IS_SOCKET))
+        __stat_fallback_ino(buffer, BZERO, fd->fd_File);
 
     if(fam.fam_FileInfo->Type != ST_NIL) {
-        if (fam.fam_FileInfo->Type != ST_CONSOLE) {
+        if (fam.fam_FileInfo->Type != ST_CONSOLE && fam.fam_FileInfo->Type != ST_SOCKET) {
             /* Close ExamineObjectTag object created when fd->fd_Action is executed  */
             FreeDosObject(DOS_EXAMINEDATA, fam.fam_FileInfo);
         }
         else {
-            /* If ExamineObjectTag was failed we have to free the dummy ExamineData structure created */
+            /* A console (ExamineObjectTags() failed) or a socket: the hook made up
+               this ExamineData with __malloc_r(), so it is not a DOS object */
             __free_r(__clib4, fam.fam_FileInfo);
         }
     }

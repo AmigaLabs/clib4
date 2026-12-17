@@ -6,6 +6,8 @@
 #include "unistd_headers.h"
 #endif /* _UNISTD_HEADERS_H */
 
+#include "../posix/mmap_internal.h"
+
 int ftruncate(int file_descriptor, off_t length) {
     struct ExamineData *fib = NULL;
     int result = ERROR;
@@ -94,6 +96,10 @@ out:
         __fd_unlock(fd);
 
     __stdio_unlock(__clib4);
+
+    /* A shared mapping of the file loses what is past the new end. */
+    if (result == OK)
+        __mmap_shared_truncated(file_descriptor, length);
 
     RETURN(result);
     return (result);

@@ -48,9 +48,76 @@ struct LockedRegionNode {
     _off64_t lrn_Length;        /* Original length requested */
     pid_t lrn_Owner;            /* Which process owns the region */
     BOOL lrn_Shared;            /* Whether or not this region has been locked for shared access. */
+
+    /* Fields below were added later. Older versions of this library allocate
+     * shorter nodes, so only read them in nodes whose lrn_Owner is this process.
+     */
+    APTR lrn_Key;               /* fd_Lock of the dup() chain that set the lock */
 };
 
 static struct FileLockSemaphore *FileLockSemaphore;
+
+/* A lock with length 0 reaches to the end of the file, however far it grows. */
+#define LOCK_EOF ((_off64_t) 0x7fffffffffffffffLL)
+
+/* Locks belong to the program, as POSIX has it: every thread of a program
+ * is the same owner, so one thread may release what another one took. */
+static pid_t
+lock_owner(struct _clib4 *__clib4) {
+    return __clib4->processId != 0 ? (pid_t) __clib4->processId : getpid();
+}
+
+static _off64_t
+region_length(_off64_t start, _off64_t stop) {
+    return stop == LOCK_EOF ? 0 : stop - start + 1;
+}
+
+/* Take [start, stop] out of the owner's regions on a file: regions inside it
+ * go, regions that overlap one end are cut, a region around it is split in
+ * two. The owner's regions never overlap each other, so at most one is
+ * split. */
+static void
+clear_owner_range(struct FileLockNode *fln, pid_t owner, _off64_t start, _off64_t stop) {
+    struct LockedRegionNode *lrn;
+    struct LockedRegionNode *lrn_next;
+
+    for (lrn = (struct LockedRegionNode *) fln->fln_LockedRegionList.mlh_Head;
+         (lrn_next = (struct LockedRegionNode *) lrn->lrn_MinNode.mln_Succ) != NULL;
+         lrn = lrn_next) {
+        if (lrn->lrn_Owner != owner || lrn->lrn_Stop < start || stop < lrn->lrn_Start)
+            continue;
+
+        if (start <= lrn->lrn_Start && lrn->lrn_Stop <= stop) {
+            Remove((struct Node *) lrn);
+            FreeVec(lrn);
+        } else if (lrn->lrn_Start < start && stop < lrn->lrn_Stop) {
+            struct LockedRegionNode *tail;
+
+            tail = (struct LockedRegionNode *) AllocVecTags(sizeof(*tail),
+                                                            AVT_Type, MEMF_SHARED,
+                                                            AVT_ClearWithValue, 0,
+                                                            TAG_END);
+            if (tail != NULL) {
+                tail->lrn_Start = stop + 1;
+                tail->lrn_Stop = lrn->lrn_Stop;
+                tail->lrn_Length = region_length(tail->lrn_Start, tail->lrn_Stop);
+                tail->lrn_Owner = owner;
+                tail->lrn_Shared = lrn->lrn_Shared;
+                tail->lrn_Key = lrn->lrn_Key;
+                AddTail((struct List *) &fln->fln_LockedRegionList, (struct Node *) tail);
+            }
+
+            lrn->lrn_Stop = start - 1;
+            lrn->lrn_Length = region_length(lrn->lrn_Start, lrn->lrn_Stop);
+        } else if (lrn->lrn_Start < start) {
+            lrn->lrn_Stop = start - 1;
+            lrn->lrn_Length = region_length(lrn->lrn_Start, lrn->lrn_Stop);
+        } else {
+            lrn->lrn_Start = stop + 1;
+            lrn->lrn_Length = region_length(lrn->lrn_Start, lrn->lrn_Stop);
+        }
+    }
+}
 static void release_file_lock_semaphore(struct FileLockSemaphore *fls);
 static struct FileLockSemaphore *obtain_file_lock_semaphore(struct _clib4 *__clib4, BOOL shared);
 static void remove_locked_region_node(struct _clib4 *__clib4, struct FileLockSemaphore *fls, struct fd *fd, _off64_t start, _off64_t stop, _off64_t original_length);
@@ -60,8 +127,85 @@ static void delete_file_lock_node(struct _clib4 *__clib4, struct FileLockNode *f
 static long create_file_lock_node(struct _clib4 *__clib4, struct fd *fd, struct FileLockNode **result_ptr);
 static long find_file_lock_node_by_file_handle(struct FileLockSemaphore *fls, BPTR file_handle, struct FileLockNode **result_ptr);
 static long find_file_lock_node_by_drawer_and_name(struct FileLockSemaphore *fls, BPTR dir_lock, STRPTR file_name, struct FileLockNode **result_ptr);
-static struct LockedRegionNode *find_colliding_region(struct FileLockNode *fln, _off64_t start, _off64_t stop, BOOL shared);
+static struct LockedRegionNode *find_colliding_region(struct FileLockNode *fln, _off64_t start, _off64_t stop, BOOL shared, pid_t owner);
 static void cleanup_locked_records(struct _clib4 *__clib4, struct fd *fd);
+
+/* The descriptor that carries the lock state of a dup() chain. */
+static struct fd *
+chain_original(struct fd *fd) {
+    return (fd->fd_Original != NULL) ? fd->fd_Original : fd;
+}
+
+/* Does the given process still hold a region on this file? A key of NULL
+ * matches any region of that process.
+ */
+static BOOL
+holds_region(struct FileLockNode *fln, pid_t owner, APTR key) {
+    struct LockedRegionNode *lrn;
+
+    for (lrn = (struct LockedRegionNode *) fln->fln_LockedRegionList.mlh_Head;
+         lrn->lrn_MinNode.mln_Succ != NULL;
+         lrn = (struct LockedRegionNode *) lrn->lrn_MinNode.mln_Succ) {
+        if (lrn->lrn_Owner == owner && (key == NULL || lrn->lrn_Key == key))
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+/* Mark the whole dup() chain as locked and remember its lock node. */
+static void
+set_locked_state(struct fd *fd, struct FileLockNode *fln) {
+    fd = chain_original(fd);
+
+    fd->fd_LockNode = fln;
+
+    do {
+        SET_FLAG(fd->fd_Flags, FDF_IS_LOCKED);
+    } while ((fd = fd->fd_NextAlias) != NULL);
+}
+
+static void
+clear_locked_state(struct fd *fd) {
+    fd = chain_original(fd);
+
+    fd->fd_LockNode = NULL;
+
+    do {
+        CLEAR_FLAG(fd->fd_Flags, FDF_IS_LOCKED);
+    } while ((fd = fd->fd_NextAlias) != NULL);
+}
+
+/* Find the lock node of the file this descriptor refers to. The node
+ * remembered when the lock was set is used if it is still in the list and
+ * still holds a region this dup() chain set; that needs no dos.library call.
+ * The check also catches a node that was freed and whose memory now holds
+ * another file's node. Otherwise look the file up through its handle.
+ */
+static long
+find_file_lock_node_by_fd(struct FileLockSemaphore *fls, struct fd *fd, pid_t owner, struct FileLockNode **result_ptr) {
+    struct fd *original = chain_original(fd);
+    struct FileLockNode *fln;
+
+    if (original->fd_LockNode != NULL && original->fd_Lock != NULL) {
+        for (fln = (struct FileLockNode *) fls->fls_LockList.mlh_Head;
+             fln->fln_MinNode.mln_Succ != NULL;
+             fln = (struct FileLockNode *) fln->fln_MinNode.mln_Succ) {
+            if (fln == original->fd_LockNode) {
+                if (holds_region(fln, owner, original->fd_Lock)) {
+                    (*result_ptr) = fln;
+                    return OK;
+                }
+
+                break;
+            }
+        }
+
+        original->fd_LockNode = NULL;
+    }
+
+    return find_file_lock_node_by_file_handle(fls, fd->fd_File, result_ptr);
+}
 
 static void release_file_lock_semaphore(struct FileLockSemaphore *fls) {
     ENTER();
@@ -169,59 +313,36 @@ obtain_file_lock_semaphore(struct _clib4 *__clib4, BOOL shared) {
 }
 
 static void
-remove_locked_region_node(struct _clib4 *__clib4, struct FileLockSemaphore *fls, struct fd *fd, _off64_t start, _off64_t UNUSED stop, _off64_t original_length) {
+remove_locked_region_node(struct _clib4 *__clib4, struct FileLockSemaphore *fls, struct fd *fd, _off64_t start, _off64_t stop, _off64_t UNUSED original_length) {
+    struct FileLockNode *which_lock = NULL;
+    pid_t owner = lock_owner(__clib4);
+
     ENTER();
 
     assert(fls != NULL && fd != NULL);
 
-    if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_LOCKED)) {
-        struct FileLockNode *which_lock = NULL;
+    /* The region may have been locked through another descriptor of the
+     * same file: the lock belongs to the program, not to the descriptor. */
+    if (find_file_lock_node_by_fd(fls, fd, owner, &which_lock) == OK) {
+        assert(which_lock != NULL);
 
-        SHOWMSG("found a locked file");
+        D(("unlocking the region %ld..%ld", start, stop));
 
-        /* Find the locked file this descriptor
-         * buffer belongs to.
+        clear_owner_range(which_lock, owner, start, stop);
+
+        /* Once this program holds no region on the file, mark the file as
+         * unlocked, even if other programs still hold some: the node is
+         * theirs to free, and must not be used from here.
          */
-        if (find_file_lock_node_by_file_handle(fls, fd->fd_File, &which_lock) == OK) {
-            struct LockedRegionNode *lrn;
-            struct LockedRegionNode *lrn_next;
-            pid_t this_task = getpid();
+        if (NOT holds_region(which_lock, owner, NULL))
+            clear_locked_state(fd);
 
-            assert(which_lock != NULL);
+        /* Check if there are any locked regions left. */
+        if (IsMinListEmpty(&which_lock->fln_LockedRegionList)) {
+            SHOWMSG("no more regions are locked; removing the file lock node");
 
-            D(("trying to unlock the region %ld..%ld", start, stop));
-
-            /* Find the region to unlock and remove it. */
-            for (lrn = (struct LockedRegionNode *) which_lock->fln_LockedRegionList.mlh_Head;
-                 (lrn_next = (struct LockedRegionNode *) lrn->lrn_MinNode.mln_Succ) != NULL;
-                 lrn = lrn_next) {
-                if (lrn->lrn_Owner == this_task &&
-                    lrn->lrn_Start == start &&
-                    lrn->lrn_Length == original_length) {
-                    SHOWMSG("unlocking all regions on this file");
-
-                    Remove((struct Node *) lrn);
-                    delete_locked_region_node(__clib4, lrn);
-                }
-            }
-
-            /* Check if there are any locked regions left.
-             * If not, mark the entire file as unlocked.
-             */
-            if (IsMinListEmpty(&which_lock->fln_LockedRegionList)) {
-                SHOWMSG("no more regions are locked; removing the file lock node");
-
-                Remove((struct Node *) which_lock);
-                delete_file_lock_node(__clib4, which_lock);
-
-                /* If this is an alias, move up to the real thing. */
-                if (fd->fd_Original != NULL)
-                    fd = fd->fd_Original;
-
-                do {
-                    CLEAR_FLAG(fd->fd_Flags, FDF_IS_LOCKED);
-                } while ((fd = fd->fd_NextAlias) != NULL);
-            }
+            Remove((struct Node *) which_lock);
+            delete_file_lock_node(__clib4, which_lock);
         }
     }
 
@@ -265,7 +386,7 @@ create_locked_region_node(struct _clib4 *__clib4, struct LockedRegionNode **resu
         goto out;
     }
 
-    lrn->lrn_Owner = getpid();
+    lrn->lrn_Owner = lock_owner(__clib4);
 
 out:
 
@@ -379,12 +500,16 @@ find_file_lock_node_by_drawer_and_name(struct FileLockSemaphore *fls, BPTR dir_l
 
     error = ERROR_OBJECT_NOT_FOUND;
 
+    /* The list holds every file locked anywhere in the system. Compare the
+     * names first: that costs no dos.library call, and SameLock() is then
+     * only needed for the few nodes whose name matches.
+     */
     for (fln = (struct FileLockNode *) fls->fls_LockList.mlh_Head;
          fln->fln_MinNode.mln_Succ != NULL;
          fln = (struct FileLockNode *) fln->fln_MinNode.mln_Succ) {
-        status = SameLock(fln->fln_FileParentDir, dir_lock);
-        if (status == LOCK_SAME) {
-            if (Stricmp((STRPTR) fln->fln_FileName, file_name) == SAME) {
+        if (Stricmp((STRPTR) fln->fln_FileName, file_name) == SAME) {
+            status = SameLock(fln->fln_FileParentDir, dir_lock);
+            if (status == LOCK_SAME) {
                 error = OK;
 
                 result = fln;
@@ -453,10 +578,9 @@ out:
 }
 
 static struct LockedRegionNode *
-find_colliding_region(struct FileLockNode *fln, _off64_t start, _off64_t stop, BOOL shared) {
+find_colliding_region(struct FileLockNode *fln, _off64_t start, _off64_t stop, BOOL shared, pid_t this_task) {
     struct LockedRegionNode *result = NULL;
     struct LockedRegionNode *lrn;
-    pid_t this_task = getpid();
 
     ENTER();
 
@@ -519,12 +643,11 @@ cleanup_locked_records(struct _clib4 *__clib4, struct fd *fd) {
 
         fls = obtain_file_lock_semaphore(__clib4, FALSE);
         if (fls != NULL) {
-            BPTR file_handle = fd->fd_File;
             struct FileLockNode *which_lock = NULL;
-            pid_t this_task = getpid();
+            pid_t this_task = lock_owner(__clib4);
             LONG error;
 
-            error = find_file_lock_node_by_file_handle(fls, file_handle, &which_lock);
+            error = find_file_lock_node_by_fd(fls, fd, this_task, &which_lock);
             if (error == OK) {
                 struct LockedRegionNode *lrn_this;
                 struct LockedRegionNode *lrn_next;
@@ -552,15 +675,8 @@ cleanup_locked_records(struct _clib4 *__clib4, struct fd *fd) {
                 }
             }
 
-            if (error == OK || error == ERROR_OBJECT_NOT_FOUND) {
-                /* If this is an alias, move up to the real thing. */
-                if (fd->fd_Original != NULL)
-                    fd = fd->fd_Original;
-
-                do {
-                    CLEAR_FLAG(fd->fd_Flags, FDF_IS_LOCKED);
-                } while ((fd = fd->fd_NextAlias) != NULL);
-            }
+            if (error == OK || error == ERROR_OBJECT_NOT_FOUND)
+                clear_locked_state(fd);
 
             release_file_lock_semaphore(fls);
         }
@@ -576,8 +692,6 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
     struct LockedRegionNode *lrn = NULL;
     struct FileLockNode *fln = NULL;
     struct ExamineData *fib = NULL;
-    BOOL fib_is_valid = FALSE;
-    BPTR parent_dir = BZERO;
     _off64_t seek_position;
     _off64_t current_position;
     int result = ERROR;
@@ -589,13 +703,11 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
 
     ENTER();
 
-    /* This routine implements advisory file segment locking
-     * similar to 4.4BSD, but not quite the same. The functionality
-     * is a subset, somewhat similar to the functionality offered
-     * by the AmigaDOS LockRecord() and UnlockRecord() functions.
-     * This means for example that every unlock request must
-     * match the size and position of the corresponding locking
-     * request.
+    /* This routine implements POSIX advisory record locking: the
+     * locks belong to the program, a lock replaces what the program
+     * held on its range (a shared lock becomes exclusive and back), an
+     * unlock may cover any part of what is locked, and a length of 0
+     * reaches to the end of the file however far it grows.
      *
      * This implementation was chosen because not every Amiga
      * filing system implements record locking and Samba
@@ -607,8 +719,14 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
     assert(error_ptr != NULL);
     assert(FLAG_IS_CLEAR(fd->fd_Flags, FDF_STDIO));
 
-    /* Remember to unlock any records before closing the file. */
-    fd->fd_Cleanup = cleanup_locked_records;
+    /* Remember to unlock any records before closing the file. Only the
+     * original of a dup() chain runs its cleanup function when the last
+     * descriptor is closed, so that is where it goes.
+     */
+    if (fd->fd_Original != NULL)
+        fd->fd_Original->fd_Cleanup = cleanup_locked_records;
+    else
+        fd->fd_Cleanup = cleanup_locked_records;
 
     if ((cmd == F_SETLK || cmd == F_SETLKW) && (l->l_type == F_WRLCK || l->l_type == F_RDLCK)) {
         SHOWMSG("this is a lock request");
@@ -624,6 +742,8 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
             SHOWMSG("could not create region node");
             goto out;
         }
+
+        lrn->lrn_Key = chain_original(fd)->fd_Lock;
     }
     else if (l->l_type == F_UNLCK) {
         SHOWMSG("this is an unlock request");
@@ -649,7 +769,7 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
             start = l->l_start;
 
             if (l->l_len == 0)
-                len = LONG_MAX;
+                len = LOCK_EOF;
             else
                 len = l->l_len;
 
@@ -675,7 +795,7 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
             start = current_position + l->l_start;
 
             if (l->l_len == 0)
-                len = LONG_MAX;
+                len = LOCK_EOF;
             else
                 len = l->l_len;
 
@@ -695,12 +815,10 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
                 goto out;
             }
 
-            fib_is_valid = TRUE;
-
             start = (_off64_t) fib->FileSize + l->l_start;
 
             if (l->l_len == 0)
-                len = LONG_MAX;
+                len = LOCK_EOF;
             else
                 len = l->l_len;
 
@@ -730,12 +848,10 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
         }
 
         stop = start - len - 1;
-        if (stop < start)
-            stop = LONG_MAX;
+    } else if (len == LOCK_EOF || len > LOCK_EOF - start) {
+        stop = LOCK_EOF;
     } else {
         stop = start - 1 + len;
-        if (stop < start - 1) /* Check for overflow */
-            stop = LONG_MAX;
     }
 
     if (l->l_type == F_UNLCK) {
@@ -753,28 +869,13 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
         remove_locked_region_node(__clib4, fls, fd, start, stop, original_len);
     } else if (cmd == F_SETLKW) {
         struct FileLockNode *existing_fln;
+        struct FileLockNode *locked_fln = NULL;
         BOOL locked;
         BOOL shared;
 
         SHOWMSG("F_SETLKW");
 
         D(("  locking %ld..%ld", start, stop));
-        fib = ExamineObjectTags(EX_FileHandleInput, file_handle, TAG_DONE);
-        if (NOT fib_is_valid && fib == NULL)
-        {
-            SHOWMSG("couldn't read this file's name");
-
-            error = IoErr();
-            goto out;
-        }
-
-        parent_dir = ParentOfFH(file_handle);
-        if (parent_dir == BZERO) {
-            SHOWMSG("couldn't get a lock on the file's parent directory");
-
-            error = IoErr();
-            goto out;
-        }
 
         shared = (BOOL)(l->l_type == F_RDLCK);
 
@@ -795,7 +896,7 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
 
         lrn->lrn_Start = start;
         lrn->lrn_Stop = stop;
-        lrn->lrn_Length = original_len;
+        lrn->lrn_Length = region_length(start, stop);
         lrn->lrn_Shared = shared;
 
         /* Retry until we manage to lock the record. */
@@ -809,15 +910,22 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
                 goto out;
             }
 
-            if (find_file_lock_node_by_drawer_and_name(fls, parent_dir, fib->Name, &existing_fln) == OK) {
+            /* The new lock node already holds the file's parent directory
+             * and name, so there is no need to ask dos.library again.
+             */
+            if (find_file_lock_node_by_drawer_and_name(fls, fln->fln_FileParentDir, fln->fln_FileName, &existing_fln) == OK) {
                 SHOWMSG("that file is already locked by someone");
 
-                if (find_colliding_region(existing_fln, start, stop, shared) == NULL) {
+                if (find_colliding_region(existing_fln, start, stop, shared, lock_owner(__clib4)) == NULL) {
                     SHOWMSG("but the locks don't collide");
 
+                    /* A new lock replaces what the program held on the
+                     * range: shared becomes exclusive and back. */
+                    clear_owner_range(existing_fln, lock_owner(__clib4), start, stop);
                     AddTail((struct List *) &existing_fln->fln_LockedRegionList, (struct Node *) lrn);
                     lrn = NULL;
 
+                    locked_fln = existing_fln;
                     locked = TRUE;
                 } else {
                     (*error_ptr) = EWOULDBLOCK;
@@ -829,6 +937,7 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
                 AddTail((struct List *) &fls->fls_LockList, (struct Node *) fln);
                 AddTail((struct List *) &fln->fln_LockedRegionList, (struct Node *) lrn);
 
+                locked_fln = fln;
                 fln = NULL;
                 lrn = NULL;
 
@@ -850,10 +959,6 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
 
                     delete_locked_region_node(__clib4, lrn);
                     lrn = NULL;
-
-                    UnLock(parent_dir);
-
-                    parent_dir = BZERO;
 
                     (*error_ptr) = EINTR;
 
@@ -882,13 +987,7 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
 
         SHOWMSG("the file now has a lock set");
 
-        /* If this is an alias, move up to the real thing. */
-        if (fd->fd_Original != NULL)
-            fd = fd->fd_Original;
-
-        do {
-            SET_FLAG(fd->fd_Flags, FDF_IS_LOCKED);
-        } while ((fd = fd->fd_NextAlias) != NULL);
+        set_locked_state(fd, locked_fln);
     } else if (cmd == F_SETLK) {
         BOOL shared = (BOOL)(l->l_type == F_RDLCK);
         struct FileLockNode *existing_fln = NULL;
@@ -912,7 +1011,7 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
 
         lrn->lrn_Start = start;
         lrn->lrn_Stop = stop;
-        lrn->lrn_Length = original_len;
+        lrn->lrn_Length = region_length(start, stop);
         lrn->lrn_Shared = shared;
 
         fls = obtain_file_lock_semaphore(__clib4, FALSE);
@@ -922,21 +1021,26 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
             goto out;
         }
 
-        error = find_file_lock_node_by_file_handle(fls, file_handle, &existing_fln);
+        error = find_file_lock_node_by_drawer_and_name(fls, fln->fln_FileParentDir, fln->fln_FileName, &existing_fln);
         if (error == OK) {
             SHOWMSG("that file is already locked by someone else");
 
-            if (find_colliding_region(existing_fln, start, stop, shared) != NULL) {
+            if (find_colliding_region(existing_fln, start, stop, shared, lock_owner(__clib4)) != NULL) {
                 SHOWMSG("and the locks collide");
 
-                (*error_ptr) = EACCES;
+                (*error_ptr) = EAGAIN;
                 goto out;
             }
 
             SHOWMSG("but the locks don't collide");
 
+            /* A new lock replaces what the program held on the range:
+             * shared becomes exclusive and back. */
+            clear_owner_range(existing_fln, lock_owner(__clib4), start, stop);
             AddTail((struct List *) &existing_fln->fln_LockedRegionList, (struct Node *) lrn);
             lrn = NULL;
+
+            set_locked_state(fd, existing_fln);
         } else {
             if (error != ERROR_OBJECT_NOT_FOUND)
                 goto out;
@@ -946,19 +1050,13 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
             AddTail((struct List *) &fls->fls_LockList, (struct Node *) fln);
             AddTail((struct List *) &fln->fln_LockedRegionList, (struct Node *) lrn);
 
+            set_locked_state(fd, fln);
+
             fln = NULL;
             lrn = NULL;
         }
 
         SHOWMSG("the file now has a lock set");
-
-        /* If this is an alias, move up to the real thing. */
-        if (fd->fd_Original != NULL)
-            fd = fd->fd_Original;
-
-        do {
-            SET_FLAG(fd->fd_Flags, FDF_IS_LOCKED);
-        } while ((fd = fd->fd_NextAlias) != NULL);
     } else if (cmd == F_GETLK) {
         struct FileLockNode *fln_found = NULL;
 
@@ -973,14 +1071,14 @@ __handle_record_locking(struct _clib4 *__clib4, int cmd, struct flock *l, struct
 
         SHOWMSG("checking for possible lock collision");
 
-        error = find_file_lock_node_by_file_handle(fls, file_handle, &fln_found);
+        error = find_file_lock_node_by_fd(fls, fd, lock_owner(__clib4), &fln_found);
         if (error == OK) {
             BOOL shared = (BOOL)(l->l_type == F_RDLCK);
             struct LockedRegionNode *lrn_found;
 
             SHOWMSG("somebody has locked this file");
 
-            lrn_found = find_colliding_region(fln_found, start, stop, shared);
+            lrn_found = find_colliding_region(fln_found, start, stop, shared, lock_owner(__clib4));
             if (lrn_found != NULL) {
                 SHOWMSG("there is a possible lock collision");
 
@@ -1020,7 +1118,6 @@ out:
     release_file_lock_semaphore(fls);
 
     FreeDosObject(DOS_EXAMINEDATA, fib);
-    UnLock(parent_dir);
 
     if (result != 0 && error != OK) {
         SetIoErr(error);

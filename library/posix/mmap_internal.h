@@ -49,6 +49,7 @@ struct mmap_record {
     void               *alloc_base; /* original memalign / AllocVecTags   */
     int                 exec_alloc; /* non-zero → free with FreeVec()     */
     int                 fd;         /* dup()'d file descriptor, or -1     */
+    int                 shared;     /* in the system-wide shared list     */
     struct mmap_record *next;
 };
 
@@ -111,5 +112,12 @@ __mmap_writeback(struct mmap_header *hdr, void *user_ptr, size_t len) {
  * Called once from the process exit path (call_main out: label in main.c).
  * Safe to call even if no mappings exist (__mmap_records == NULL).        */
 extern void __mmap_cleanup_all(void);
+
+/* MAP_SHARED mappings of files, the same memory for every program
+ * (mmap_shared.c). */
+extern void *__mmap_shared(int dfd, off_t offset, size_t length, int prot);
+extern int __mmap_shared_release(void *data, int fd);
+extern int __mmap_shared_sync(void *data, size_t length, int fd, int *result);
+extern void __mmap_shared_truncated(int fd, off_t size);
 
 #endif /* _MMAP_INTERNAL_H */

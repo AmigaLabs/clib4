@@ -14,32 +14,56 @@
 #include "uuid.h"
 #include "map.h"
 
+/* The program's own undo record for set id. The map lock is held only to look and to link:
+ * never across an allocation, which may wait. */
+static struct UndoInfo *
+FindUndo(struct Clib4Node *c2n, int id) {
+    struct UndoInfo *ui;
+
+    for (ui = c2n != NULL ? c2n->undo : NULL; ui != NULL; ui = ui->Next)
+        if (ui->Id == id)
+            break;
+    return ui;
+}
+
 struct UndoInfo *
 GetUndo(struct Clib4Resource *res, int id, int create) {
     struct _clib4 *__clib4 = __CLIB4;
-    struct UndoInfo *ui = NULL;
+    struct UndoInfo *ui, *made;
+    struct semid_ds *si;
     struct Clib4Node key;
+    struct Clib4Node *c2n;
     memset(&key, 0, sizeof(struct Clib4Node));
     strncpy(key.uuid, __clib4->uuid, UUID4_LEN);
-    struct Clib4Node *c2n = (struct Clib4Node *) hashmap_get(res->children, &key);
-    if (c2n != NULL && c2n->undo != NULL) {
-        ui = c2n->undo;
-        while (ui) {
-            if (ui->Id == id) {
-                break;
-            }
-        }
-    }
-    if (create && !ui) {
-        struct semid_ds *si;
-        si = GetIPCById(&res->semcx.keymap, id);
-        ui = __calloc_r(__clib4, 1, sizeof(struct UndoInfo) + sizeof(int32) * si->sem_nsems);
-        ui->Id = id;
-        ui->Next = c2n->undo;
-        c2n->undo = ui;
-        hashmap_set(res->children, c2n);
-    }
 
+    ObtainSemaphore(&res->mapLock);
+    ui = FindUndo((struct Clib4Node *) hashmap_get(res->children, &key), id);
+    ReleaseSemaphore(&res->mapLock);
+    if (ui != NULL || !create)
+        return ui;
+
+    si = GetIPCById(&res->semcx.keymap, id);
+    if (si == NULL)
+        return NULL;
+    made = __calloc_r(__clib4, 1, sizeof(struct UndoInfo) + sizeof(int32) * si->sem_nsems);
+    if (made == NULL)
+        return NULL;
+    made->Id = id;
+
+    ObtainSemaphore(&res->mapLock);
+    c2n = (struct Clib4Node *) hashmap_get(res->children, &key);
+    ui = FindUndo(c2n, id);
+    if (ui == NULL && c2n != NULL) {
+        made->Next = c2n->undo;
+        c2n->undo = made;
+        hashmap_set(res->children, c2n);
+        ui = made;
+        made = NULL;
+    }
+    ReleaseSemaphore(&res->mapLock);
+
+    if (made != NULL)
+        __free_r(__clib4, made);
     return ui;
 }
 
@@ -195,6 +219,13 @@ IPCids(struct IPCIdKeyMap *m, int32 *idbuf, uint32 idblen, uint32 *idcnt) {
     return (0);
 }
 
+/*
+ * How many ticks a waiter that reads as crashed gets before it counts as dead. A task
+ * being looked at by whoever may close it reads the same for a moment and then goes on,
+ * and it would stay suspended for ever if it were passed over.
+ */
+#define WAKE_CRASHED_TICKS 5
+
 /* Support for waiting on an empty/full queue. {{{*/
 void
 WakeList(struct MinList *ml) {
@@ -204,10 +235,19 @@ WakeList(struct MinList *ml) {
     wp = (struct WProc *) RemHead((struct List *) ml);
     if (wp) {
         while (wp) {
-            while (wp->T->tc_State != TS_SUSPENDED) {
+            int crashed = 0;
+
+            /* A waiter that will never suspend is not waited for, or this would spin with the lock held. */
+            while (wp->T->tc_State != TS_SUSPENDED && wp->T->tc_State != TS_REMOVED && crashed <= WAKE_CRASHED_TICKS) {
+                if (wp->T->tc_State == TS_CRASHED) {
+                    crashed++;
+                    Delay(1);
+                    continue;
+                }
                 Reschedule();
             }
-            RestartTask(wp->T, 0);
+            if (wp->T->tc_State == TS_SUSPENDED)
+                RestartTask(wp->T, 0);
             /* Do not free nodes here. They are freed by the tasks which allocated then. */
             wp = (struct WProc *) RemHead((struct List *) ml);
         }

@@ -14,6 +14,10 @@
 
 #include <wctype.h>
 
+#ifdef __SPE__
+#include "shared_library/classic_abi.h"
+#endif
+
 static void out_putwc(wchar_t wc, FOut *_out);
 static int out_printf(struct _clib4 *__clib4, FOut *_out, const char *format, ...);
 static int getint(wchar_t **s);
@@ -130,14 +134,19 @@ out_printf(struct _clib4 *__clib4, FOut *_out, const char *format, ...) {
         size_t mb_len, wide_len;
         char *mb_buffer;
         wchar_t *wide_buffer;
+        va_list args2;
 
+        /* The first vsnprintf() uses up args */
+        va_copy(args2, args);
         if (
-                (!(mb_len = (size_t) vsnprintf(NULL, 0, format, args))) ||
+                (!(mb_len = (size_t) vsnprintf(NULL, 0, format, args2))) ||
                 ((mb_buffer = __malloc_r(__clib4, (mb_len + 1))) == NULL)) {
+            va_end(args2);
             va_end(args);
             RETURN(0);
             return 0;
         }
+        va_end(args2);
 
         (void) vsnprintf(mb_buffer, (mb_len + 1), format, args);
 
@@ -206,6 +215,12 @@ static const char sizeprefix['y' - 'a'] =
         };
 
 static void pop_arg(union arg *arg, int type, va_list *ap) {
+#ifdef __SPE__
+    if ((type == _DBL || type == _LDBL) && CLASSIC_VA_LIST(*ap)) {
+        arg->f = classic_va_arg_double(*ap);
+        return;
+    }
+#endif
     switch (type) {
                case _PTR:	    arg->p = va_arg(*ap, void *);
         break; case _INT:	    arg->i = va_arg(*ap, int);
@@ -400,7 +415,7 @@ wprintf_core(struct _clib4 *__clib4, FOut *f, const wchar_t *fmt, va_list *ap, u
                     out_printf(__clib4, f, "%*s", (w - 1), "");
                 }
                 out_putwc(btowc((int) arg.i), f);
-                if (w > 1 && !(fl & LEFT_ADJ)) {
+                if (w > 1 && (fl & LEFT_ADJ)) {
                     out_printf(__clib4, f, "%*s", (w - 1), "");
                 }
                 l = w;
@@ -523,8 +538,8 @@ wprintf_core(struct _clib4 *__clib4, FOut *f, const wchar_t *fmt, va_list *ap, u
 int
 vfwprintf(FILE *f, const wchar_t *format, va_list ap) {
     va_list ap2;
-    int ret, nl_type[NL_ARGMAX] = {0};
-    union arg nl_arg[NL_ARGMAX];
+    int ret, nl_type[NL_ARGMAX + 1] = {0};
+    union arg nl_arg[NL_ARGMAX + 1];
     FOut _out[1];
     out_init_file(_out, f);
     va_copy(ap2, ap);

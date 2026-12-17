@@ -78,24 +78,63 @@ _pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr, BOO
     else if (!staticinit)
         mutex->kind = PTHREAD_MUTEX_DEFAULT;
 
-    if (mutex->kind == PTHREAD_MUTEX_RECURSIVE)
+    if (MUTEX_KIND(mutex) == PTHREAD_MUTEX_RECURSIVE)
         recursive = TRUE;
 
     SHOWMSG("Allocating mutex");
-    mutex->mutex = AllocSysObjectTags(ASOT_MUTEX, ASOMUTEX_Recursive, recursive, TAG_DONE);
-    SHOWPOINTER(mutex->mutex);
+    APTR mx = AllocSysObjectTags(ASOT_MUTEX, ASOMUTEX_Recursive, recursive, TAG_DONE);
+    SHOWPOINTER(mx);
     /* Check for allocation failure — NULL return on OOM would crash on
      * subsequent MutexObtain(NULL). */
-    if (mutex->mutex == NULL) {
+    if (mx == NULL) {
         LEAVE();
         return ENOMEM;
     }
 
 	mutex->owner = NULL;
     mutex->incond = 0;
+    /* The exec mutex goes in last: a thread that finds it there uses the
+     * fields above. */
+    __sync_synchronize();
+    mutex->mutex = mx;
 
     LEAVE();
     return 0;
+}
+
+/*
+ * A mutex, condition or rwlock set up by its static initializer is made
+ * on first use. Two threads using it for the first time at once must
+ * both end up with the same one: each would otherwise make its own, and
+ * a mutex made twice excludes nobody, a condition made twice loses the
+ * waiters queued on the first. So the making is done under thread_sem,
+ * by whichever thread gets there first, and the others use it.
+ */
+int
+_pthread_mutex_lazy_init(pthread_mutex_t *mutex) {
+    int ret = 0;
+
+    MutexObtain(thread_sem);
+    if (mutex->mutex == NULL)
+        ret = _pthread_mutex_init(mutex, NULL, TRUE);
+    MutexRelease(thread_sem);
+    return ret;
+}
+
+void
+_pthread_cond_lazy_init(pthread_cond_t *cond) {
+    MutexObtain(thread_sem);
+    if (SemaphoreIsInvalid(cond->semaphore))
+        pthread_cond_init(cond, NULL);
+    MutexRelease(thread_sem);
+}
+
+void
+_pthread_rwlock_lazy_init(pthread_rwlock_t *lock) {
+    MutexObtain(thread_sem);
+    if (SemaphoreIsInvalid(lock->semaphore))
+        pthread_rwlock_init(lock, NULL);
+    MutexRelease(thread_sem);
 }
 
 static void timespec_sub(struct timespec *ts1, const struct timespec *ts2, const struct timespec *ts3) {
@@ -251,11 +290,8 @@ _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const stru
     }
 
     // initialize static conditions
-    if (SemaphoreIsInvalid(cond->semaphore)) {
-        MutexObtain(thread_sem);
-        pthread_cond_init(cond, NULL);
-        MutexRelease(thread_sem);
-    }
+    if (SemaphoreIsInvalid(cond->semaphore))
+        _pthread_cond_lazy_init(cond);
 
     task = FindTask(NULL);
     inf = GetCurrentThreadInfo();
@@ -454,11 +490,8 @@ _pthread_cond_broadcast(pthread_cond_t *cond, BOOL onlyfirst) {
         return EINVAL;
 
     // initialize static conditions
-    if (SemaphoreIsInvalid(cond->semaphore)) {
-        MutexObtain(thread_sem);
-        pthread_cond_init(cond, NULL);
-        MutexRelease(thread_sem);
-    }
+    if (SemaphoreIsInvalid(cond->semaphore))
+        _pthread_cond_lazy_init(cond);
 
     // signal the waiting threads
     ObtainSemaphore(cond->semaphore);
@@ -476,6 +509,24 @@ _pthread_cond_broadcast(pthread_cond_t *cond, BOOL onlyfirst) {
 //
 // Store the previous value (before pthread runtime takes over)
 static ThreadInfo *old_tls = NULL;
+
+/* _exit() on a thread other than the main one (struct _clib4's
+ * __thread_exit_hook). The main thread is woken with a break, from the
+ * task this library recorded for it at its start, so the wake does not
+ * depend on the process identity in struct _clib4. The thread then ends as
+ * pthread_exit() ends it, so a pthread_join() waiting for it returns. The
+ * main thread, a task this library did not create, and a thread already
+ * ending return, and _exit() removes the task as before. */
+static void __pthread_exit_from_exit(void) {
+    ThreadInfo *inf = GetCurrentThreadInfo();
+
+    if (threads[0].task != NULL)
+        Signal((struct Task *) threads[0].task, SIGBREAKF_CTRL_C);
+    if (inf == NULL || inf == &threads[0] ||
+        inf->status == THREAD_STATE_TERMINATING || inf->status == THREAD_STATE_DESTRUCT)
+        return;
+    pthread_exit(NULL);
+}
 
 int __pthread_init_func(void) {
     pthread_t i;
@@ -533,6 +584,8 @@ int __pthread_init_func(void) {
         inf->join_thread_id = 0;
     }
 
+    /* _exit() on a thread ends that thread through here (dos.h). */
+    __CLIB4->__thread_exit_hook = __pthread_exit_from_exit;
 
     return TRUE;
 }
@@ -542,6 +595,11 @@ void __pthread_exit_func(void) {
     ThreadInfo *inf;
     struct DOSIFace *IDOS = _IDOS;
     SHOWMSG("[__pthread_exit_func :] Pthread __pthread_exit_func called.\n");
+    
+    if (IDOS == NULL) {
+        SHOWMSG("[__pthread_exit_func :] _IDOS is NULL, skipping cleanup. Most probably called when clib4 version is lower than required.\n");
+        return;
+    }
 
     /* A thread that never exits by itself (a daemon-style worker parked
      * in pthread_cond_wait / sem_wait) would wedge the join/wait loop

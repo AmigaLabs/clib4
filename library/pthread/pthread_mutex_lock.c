@@ -49,7 +49,7 @@ pthread_mutex_lock(pthread_mutex_t *mutex) {
 
     if (mutex->mutex == NULL) {
         SHOWMSG("mutex was not initalized. Initialize it");
-        int ret = _pthread_mutex_init(mutex, NULL, TRUE);
+        int ret = _pthread_mutex_lazy_init(mutex);
         if (ret != 0) {
             SHOWMSG("Cannot initialize mutex");
             LEAVE();
@@ -58,14 +58,16 @@ pthread_mutex_lock(pthread_mutex_t *mutex) {
     }
 
 	// ERRORCHECK mutexes return EDEADLK instead of deadlocking
-	if (mutex->kind == PTHREAD_MUTEX_ERRORCHECK && MutexIsMine(mutex)) {
+	int mine = MutexIsMine(mutex);
+
+	if (MUTEX_KIND(mutex) == PTHREAD_MUTEX_ERRORCHECK && mine) {
 		LEAVE();
 		return EDEADLK;
 	}
 
     SHOWMSG("MutexObtain");
     MutexObtain(mutex->mutex);
-    mutex->owner = FindTask(NULL);
+    MutexTaken(mutex, mine);
     SHOWMSG("Done");
 
     RETURN(0);
