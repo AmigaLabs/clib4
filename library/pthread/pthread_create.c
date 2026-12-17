@@ -93,43 +93,99 @@ static void killitimer_by_thread(uint32 threadID) {
     }
 }
 
+/*
+ * __clib4_swapcall(self, swapfn, sss, body, arg): swapfn(self, sss), the
+ * exec StackSwap; then body(arg) on the stack it moved to; then swapfn(self,
+ * sss) again with the same structure, and body's result. Between the swaps
+ * only callee-saved registers are used: no local of the caller's frame is
+ * read or written while sp is on the other stack.
+ */
+uint32 __clib4_swapcall(APTR self, APTR swapfn, struct StackSwapStruct *sss, uint32 (*body)(ThreadInfo *),
+                        ThreadInfo *arg);
+#if defined(__arm__)
+__asm__(
+    "    .text\n"
+    "    .arm\n"
+    "    .align  2\n"
+    "    .globl  __clib4_swapcall\n"
+    "    .type   __clib4_swapcall, %function\n"
+    "__clib4_swapcall:\n"
+    "    .fnstart\n"
+    "    .cantunwind\n"
+    "    push    {r4-r8, lr}\n"
+    "    mov     r4, r0\n"
+    "    mov     r5, r1\n"
+    "    mov     r6, r2\n"
+    "    mov     r7, r3\n"
+    "    ldr     r8, [sp, #24]\n"
+    "    mov     r1, r6\n"
+    "    blx     r5\n"
+    "    mov     r0, r8\n"
+    "    blx     r7\n"
+    "    mov     r8, r0\n"
+    "    mov     r0, r4\n"
+    "    mov     r1, r6\n"
+    "    blx     r5\n"
+    "    mov     r0, r8\n"
+    "    pop     {r4-r8, pc}\n"
+    "    .fnend\n"
+    "    .size   __clib4_swapcall, . - __clib4_swapcall\n"
+);
+#else
+__asm__(
+    "    .text\n"
+    "    .align  2\n"
+    "    .globl  __clib4_swapcall\n"
+    "    .type   __clib4_swapcall, @function\n"
+    "__clib4_swapcall:\n"
+    "    stwu    1, -48(1)\n"
+    "    mflr    0\n"
+    "    stw     0, 52(1)\n"
+    "    stw     27, 28(1)\n"
+    "    stw     28, 32(1)\n"
+    "    stw     29, 36(1)\n"
+    "    stw     30, 40(1)\n"
+    "    stw     31, 44(1)\n"
+    "    mr      27, 3\n"
+    "    mr      28, 4\n"
+    "    mr      29, 5\n"
+    "    mr      30, 6\n"
+    "    mr      31, 7\n"
+    "    mtctr   28\n"
+    "    mr      4, 29\n"
+    "    bctrl\n"
+    "    mtctr   30\n"
+    "    mr      3, 31\n"
+    "    bctrl\n"
+    "    mr      31, 3\n"
+    "    mtctr   28\n"
+    "    mr      3, 27\n"
+    "    mr      4, 29\n"
+    "    bctrl\n"
+    "    mr      3, 31\n"
+    "    lwz     0, 52(1)\n"
+    "    mtlr    0\n"
+    "    lwz     27, 28(1)\n"
+    "    lwz     28, 32(1)\n"
+    "    lwz     29, 36(1)\n"
+    "    lwz     30, 40(1)\n"
+    "    lwz     31, 44(1)\n"
+    "    addi    1, 1, 48\n"
+    "    blr\n"
+    "    .size   __clib4_swapcall, . - __clib4_swapcall\n"
+);
+#endif
+
+/*
+ * The thread from its start-up reply to its timer kill: on the caller-given
+ * stack when there is one, so that pthread_exit's longjmp lands here, before
+ * the swap back.
+ */
 static uint32
-StarterFunc() {
-    volatile int keyFound = TRUE;
-    struct StackSwapStruct stack;
-    volatile BOOL stackSwapped = FALSE;
-	DECLARE_UTILITYBASE();
-
+ThreadBody(ThreadInfo *inf) {
     struct Process *startedTask = (struct Process *) FindTask(NULL);
-    ThreadInfo *inf = (ThreadInfo *) startedTask->pr_Task.tc_UserData;
 	struct newThreadMessage *newThreadMessage = (struct newThreadMessage *) startedTask->pr_EntryData;
-
-    D(("StarterFunc: thread %s STARTING (task=%p inf=%p)\n", inf->name, startedTask, inf));
-
-    /* Set task pointer immediately so that pthread_self() and
-     * GetCurrentThreadInfo() work before the parent's pthread_create
-     * has returned and assigned inf->task.  Without this, a fast child
-     * can call pthread_self()/pthread_join() while inf->task is still
-     * NULL, causing GetThreadId to fail or match a stale slot. */
-    inf->task = startedTask;
-
-    // set task TLS register
-    set_tls_register(inf);
-
-    struct _clib4 *__clib4 = (struct _clib4 *) startedTask->pr_UID; // GetEntryData();
-
-    // we have to set the priority here to avoid race conditions
-    SetTaskPri((struct Task *) startedTask, inf->attr.param.sched_priority);
-
-    // custom stack requires special handling
-    if (inf->attr.stackaddr != NULL && inf->attr.stacksize > 0) {
-        stack.stk_Lower = inf->attr.stackaddr;
-        stack.stk_Upper = (ULONG)((APTR) stack.stk_Lower) + inf->attr.stacksize;
-        stack.stk_Pointer = (APTR) stack.stk_Upper;
-
-        StackSwap(&stack);
-        stackSwapped = TRUE;
-    }
+    struct _clib4 *__clib4 = (struct _clib4 *) startedTask->pr_UID;
 
 	ReplyMsg(&newThreadMessage->message);
 
@@ -159,8 +215,12 @@ StarterFunc() {
 
     D(("StarterFunc: thread %s about to call start function\n", inf->name));
 
-    // set a jump point for pthread_exit
+    // set a jump point for pthread_exit, on the stack the start function runs on
+#if defined(CLIBMUT_SETJMPOUT)
+    if (!inf->mutJumped) {
+#else
     if (!setjmp(inf->jmp)) {
+#endif
         inf->status = THREAD_STATE_RUNNING;
         D(("StarterFunc: thread %s calling start function NOW\n", inf->name));
         inf->ret = inf->start(inf->arg);
@@ -170,6 +230,8 @@ StarterFunc() {
     /* Don't acquire thread_sem here - let pthread_join register first if it's waiting */
 
     D(("StarterFunc: thread %s returned from start function\n", inf->name));
+
+    volatile int keyFound = TRUE;
 
     // destroy all non-NULL TLS key values
     // since the destructors can set the keys themselves, we have to do multiple iterations
@@ -209,9 +271,76 @@ StarterFunc() {
         D(("StarterFunc: thread %s timers killed\n", inf->name));
     }
 
-    /* If we had swapped the stack, restore it */
+    return 0;
+}
+
+static uint32
+StarterFunc() {
+#if defined(CLIBMUT_SWAPLOCAL)
+    struct StackSwapStruct stack;
+    volatile BOOL stackSwapped = FALSE;
+#endif
+	DECLARE_UTILITYBASE();
+
+    struct Process *startedTask = (struct Process *) FindTask(NULL);
+    ThreadInfo *inf = (ThreadInfo *) startedTask->pr_Task.tc_UserData;
+
+    D(("StarterFunc: thread %s STARTING (task=%p inf=%p)\n", inf->name, startedTask, inf));
+
+    /* Set task pointer immediately so that pthread_self() and
+     * GetCurrentThreadInfo() work before the parent's pthread_create
+     * has returned and assigned inf->task.  Without this, a fast child
+     * can call pthread_self()/pthread_join() while inf->task is still
+     * NULL, causing GetThreadId to fail or match a stale slot. */
+    inf->task = startedTask;
+
+    // set task TLS register
+    set_tls_register(inf);
+
+    // we have to set the priority here to avoid race conditions
+    SetTaskPri((struct Task *) startedTask, inf->attr.param.sched_priority);
+
+#if defined(CLIBMUT_SETJMPOUT)
+    /* the mutation: the jump point set here, on the process's own stack */
+    inf->mutJumped = setjmp(inf->jmp);
+    if (inf->mutJumped)
+        goto swapped_back;
+#endif
+#if defined(CLIBMUT_SWAPLOCAL)
+    /* the mutation: the structure and the flag on this frame, read across the swap */
+    if (inf->attr.stackaddr != NULL && inf->attr.stacksize > 0) {
+        stack.stk_Lower = inf->attr.stackaddr;
+        stack.stk_Upper = (ULONG)((APTR) stack.stk_Lower) + inf->attr.stacksize;
+        stack.stk_Pointer = (APTR) stack.stk_Upper;
+
+        StackSwap(&stack);
+        stackSwapped = TRUE;
+    }
+    ThreadBody(inf);
     if (stackSwapped)
         StackSwap(&stack);
+#else
+    /*
+     * A caller-given stack: exactly the caller's buffer. The structure lives
+     * in the ThreadInfo, not on this stack; stk_Pointer is the top rounded
+     * down to 16, minus 16, with a zero word there (a PowerPC callee stores
+     * its lr at 4(r1) of its caller's frame).
+     */
+    if (inf->attr.stackaddr != NULL && inf->attr.stacksize > 0) {
+        ULONG top = (((ULONG) inf->attr.stackaddr + inf->attr.stacksize) & ~15UL) - 16;
+
+        *(volatile ULONG *) top = 0;
+        inf->swap.stk_Lower = inf->attr.stackaddr;
+        inf->swap.stk_Upper = (ULONG) inf->attr.stackaddr + inf->attr.stacksize;
+        inf->swap.stk_Pointer = (APTR) top;
+        __clib4_swapcall(IExec, (APTR) IExec->StackSwap, &inf->swap, ThreadBody, inf);
+    } else
+        ThreadBody(inf);
+#endif
+#if defined(CLIBMUT_SETJMPOUT)
+swapped_back:
+#endif
+
 
 
     /* Free our allocated signals in our own task context (before exit).
@@ -394,13 +523,17 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
     }
 
 
-    /* Check minimum stack size */
-    if (inf->attr.stacksize != 0 && inf->attr.stacksize < PTHREAD_STACK_MIN)
-        inf->attr.stacksize = PTHREAD_STACK_MIN;
+    /* A caller-given stack is exactly the caller's buffer: no minimum raise and
+     * no guard added (POSIX ignores the guard size for it). */
+    if (inf->attr.stackaddr == NULL) {
+        /* Check minimum stack size */
+        if (inf->attr.stacksize != 0 && inf->attr.stacksize < PTHREAD_STACK_MIN)
+            inf->attr.stacksize = PTHREAD_STACK_MIN;
 
-    // Check if we have a guardsize
-    if (inf->attr.guardsize > 0)
-        inf->attr.stacksize += inf->attr.guardsize;
+        // Check if we have a guardsize
+        if (inf->attr.guardsize > 0)
+            inf->attr.stacksize += inf->attr.guardsize;
+    }
 
     // let's trick CreateNewProc into allocating a larger buffer for the name
     snprintf(name, sizeof(name), "pthread id #%d", threadnew);
