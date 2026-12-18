@@ -1017,6 +1017,47 @@ wmem_block_size(void *private_data, const void *ptr) {
     return chunk->len - ((uintptr_t)ptr - (uintptr_t)chunk);
 }
 
+/* A chunk for a request aligned beyond WMEM_ALIGN_AMOUNT is cut with room for
+ * the worst padding, a whole alignment, though only part of it comes before
+ * the data and the rest is left after it. JavaScriptCore asks for each of its
+ * 16 KB blocks at 16 KB alignment, so each one cost 32 KB: seven to a 256 KB
+ * block instead of fifteen.
+ *
+ * This gives the part before the data back as a free chunk of its own and
+ * returns the chunk the data now lies in, its header just below the data;
+ * the caller then gives back what is left after the data with
+ * wmem_block_split_used_chunk(). A part before the data too small to be a
+ * free chunk on the lists stays in the chunk. */
+static wmem_block_chunk_t *
+wmem_block_trim_aligned(wmem_block_allocator_t *allocator,
+                        wmem_block_chunk_t *chunk, void *data) {
+    wmem_block_chunk_t *used;
+    size_t lead;
+
+    /* Chunk lengths are multiples of WMEM_ALIGN_AMOUNT, counted from the chunk. */
+    lead = ((uintptr_t) data - sizeof(wmem_block_pre_t) - WMEM_CHUNK_HEADER_SIZE - (uintptr_t) chunk) &
+           ~(uintptr_t) (WMEM_ALIGN_AMOUNT - 1);
+    if (lead < WMEM_ALIGN_SIZE(WMEM_CHUNK_HEADER_SIZE + sizeof(wmem_block_free_t)))
+        return chunk;
+
+    used = (wmem_block_chunk_t *) ((uint8_t *) chunk + lead);
+    used->len = chunk->len - (uint32_t) lead;
+    used->last = chunk->last;
+    used->prev = (uint32_t) lead;
+    used->used = true;
+    used->jumbo = false;
+    if (!used->last)
+        WMEM_CHUNK_NEXT(used)->prev = used->len;
+
+    /* 'chunk' keeps its own prev; it is on no list, since it was being handed out. */
+    chunk->len = (uint32_t) lead;
+    chunk->last = false;
+    chunk->used = false;
+    wmem_block_merge_free(allocator, chunk);
+
+    return used;
+}
+
 static void *
 wmem_block_alloc(void *private_data, const size_t size, int32_t alignment) {
     wmem_block_allocator_t *allocator = (wmem_block_allocator_t *) private_data;
@@ -1067,8 +1108,14 @@ wmem_block_alloc(void *private_data, const size_t size, int32_t alignment) {
     chunk->used = true;
     void *data = (void*)align_address((uintptr_t)chunk + WMEM_CHUNK_HEADER_SIZE + sizeof(wmem_block_pre_t), alignment);
 
+    if (alignment > (int32_t) WMEM_ALIGN_AMOUNT)
+        chunk = wmem_block_trim_aligned(allocator, chunk, data);
+
     wmem_block_pre_t *pre = WMEM_DATA_TO_PRE(data);
     pre->chunk = chunk;
+
+    if (alignment > (int32_t) WMEM_ALIGN_AMOUNT)
+        wmem_block_split_used_chunk(allocator, data, size, alignment);
 
     /* and return the data pointer */
     return data; //WMEM_CHUNK_TO_DATA(chunk);
