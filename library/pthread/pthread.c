@@ -570,9 +570,33 @@ int __pthread_init_func(void) {
     return TRUE;
 }
 
+/* How long the exit waits for the cancelled threads before it names those still there. */
+#define EXIT_REPORT_TICKS (3 * TICKS_PER_SECOND)
+
+/* Each thread still there: its slot, its name, and the signals it waits for. */
+static void
+exit_report_threads(void) {
+    pthread_t i;
+
+    for (i = PTHREAD_FIRST_THREAD_ID; i < PTHREAD_THREADS_MAX; i++) {
+        struct Task *task = (struct Task *) threads[i].task;
+
+        if (task == NULL)
+            continue;
+        DebugPrintF("[clib4] exit: thread %ld '%s' (task %08lx, %s) has not ended %lu s after the cancel: "
+                    "state %lu, waits for %08lx, has %08lx, cancel %08lx\n",
+                    (long) i, threads[i].name, (unsigned long) task,
+                    threads[i].detached ? "detached" : "joinable",
+                    (unsigned long) (EXIT_REPORT_TICKS / TICKS_PER_SECOND),
+                    (unsigned long) task->tc_State, (unsigned long) task->tc_SigWait,
+                    (unsigned long) task->tc_SigRecvd, (unsigned long) threads[i].cancel_signal_mask);
+    }
+}
+
 void __pthread_exit_func(void) {
     pthread_t i;
     ThreadInfo *inf;
+    ULONG waited = 0;
     struct DOSIFace *IDOS = _IDOS;
     SHOWMSG("[__pthread_exit_func :] Pthread __pthread_exit_func called.\n");
 
@@ -589,6 +613,23 @@ void __pthread_exit_func(void) {
         if (inf->status != THREAD_STATE_IDLE && inf->task != NULL)
             pthread_cancel(i);
     }
+
+    /* A thread the cancel does not reach (one waiting in WaitSelect(), Wait(),
+     * Delay() or a lock, or one that left through exit() without clearing its
+     * slot) keeps the wait below going for ever, and the process with all its
+     * memory: Odyssey, stopped by a failed allocation, sat there with 2.6 GB.
+     * It cannot simply be left behind, as its code is unloaded when this
+     * process ends. So that it can at least be told which one it is and what
+     * it waits for, the threads still there after EXIT_REPORT_TICKS are named
+     * on the debug output, once, before the wait goes on. */
+    for (i = PTHREAD_FIRST_THREAD_ID; i < PTHREAD_THREADS_MAX && waited < EXIT_REPORT_TICKS; i++) {
+        while (threads[i].task != NULL && waited < EXIT_REPORT_TICKS) {
+            Delay(1);
+            waited++;
+        }
+    }
+    if (waited >= EXIT_REPORT_TICKS)
+        exit_report_threads();
 
     // if we don't do this we can easily end up with unloaded code being executed
     for (i = PTHREAD_FIRST_THREAD_ID; i < PTHREAD_THREADS_MAX; i++) {
