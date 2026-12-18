@@ -244,12 +244,7 @@ WakeList(struct MinList *ml) {
                     Delay(1);
                     continue;
                 }
-#if defined(__arm__)
-                /* The ARM SDK does not declare Reschedule(): give up the CPU for a tick. */
-                Delay(1);
-#else
                 Reschedule();
-#endif
             }
             if (wp->T->tc_State == TS_SUSPENDED)
                 RestartTask(wp->T, 0);

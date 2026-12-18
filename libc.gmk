@@ -1065,8 +1065,7 @@ SOURCES_STATIC = $(addprefix $(OUT_STATIC)/, $(C_LIB))
 #   string/strcat, string/strcmp -> the C versions (cpu/generic is PowerPC asm)
 #   ucontext/*        -> arch/arm/ucontext.c (ENOSYS until the ARM switch exists)
 #   profile, cpu/*    -> not yet on ARM (architecture phase)
-#   posix/sysv_*    -> on ARM too: the one Reschedule() call (WakeList) becomes
-#       Delay(1), since the packed SDK does not declare Reschedule()
+#   posix/sysv_*    -> on ARM too (WakeList's Reschedule() is exec vector 49 there as well)
 ifeq ($(TARGETARCH),arm)
 ARM_PPC_ONLY := $(filter cpu/% ucontext/% profile/% \
 	setjmp/setjmp.o setjmp/_longjmp.o setjmp/longjmp.o setjmp/sigsetjmp.o \
