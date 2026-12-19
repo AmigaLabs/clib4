@@ -43,18 +43,20 @@ clock_nanosleep(clockid_t clock_id, int flags, const struct timespec *request, s
                 return -1;
             }
 
+            // With TIMER_ABSTIME, return immediately if the deadline is
+            // at or before the current time.
+            if (request->tv_sec < ts_now.tv_sec ||
+                (request->tv_sec == ts_now.tv_sec && request->tv_nsec <= ts_now.tv_nsec)) {
+                RETURN(0);
+                return 0;
+            }
+
             // Calculate relative timespec
             ts_rel.tv_sec  = request->tv_sec  - ts_now.tv_sec;
             ts_rel.tv_nsec = request->tv_nsec - ts_now.tv_nsec;
             if (ts_rel.tv_nsec < 0) {
                 ts_rel.tv_sec  -= 1;
                 ts_rel.tv_nsec += NSEC_PER_SEC;
-            }
-
-            // Check if time already elapsed
-            if (ts_rel.tv_sec == 0 && ts_rel.tv_nsec == 0) {
-                RETURN(0);
-                return 0;
             }
 
             // "The absolute clock_nanosleep() function has no effect on the
