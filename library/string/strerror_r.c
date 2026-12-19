@@ -103,9 +103,9 @@ static const char *error_table[ENOTSUP - EPERM + 1] =
                 "Not supported"
         };
 
+/* Return zero on success or a positive error number on failure. */
 int
 strerror_r(int number, char *buffer, size_t buffer_size) {
-    int result = -1;
     const char *str;
     size_t len;
 
@@ -115,7 +115,7 @@ strerror_r(int number, char *buffer, size_t buffer_size) {
     }
     else if (number < EPERM || number > ENOTSUP) {
         __set_errno(EINVAL);
-        goto out;
+        return EINVAL;
     }
     else {
         str = error_table[number - EPERM];
@@ -124,14 +124,9 @@ strerror_r(int number, char *buffer, size_t buffer_size) {
     len = strlen(str);
     if (len >= buffer_size) {
         __set_errno(ERANGE);
-        goto out;
+        return ERANGE;
     }
 
     strcpy(buffer, str);
-
-    result = 0;
-
-out:
-
-    return (result);
+    return 0;
 }
