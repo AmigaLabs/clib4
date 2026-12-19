@@ -288,6 +288,9 @@ typedef void (*fd_cleanup_t)(struct _clib4 *__clib4, struct fd * fd);
 
 /****************************************************************************/
 
+/* How many child processes per pipe read end are remembered as writers */
+#define PIPE_WRITER_SLOTS 4
+
 struct fd {
 	int							fd_Version;			/* Version number of this definition
 													   of the 'fd' data structure. */
@@ -320,6 +323,11 @@ struct fd {
 	struct FileLockNode *		fd_LockNode;		/* Record locking: this file's node in
 													   the global lock list, as found when
 													   the lock was set; only a hint */
+	uint32						fd_PipeId;			/* Both ends of a pipe() share this
+													   non-zero id; 0 for anything else */
+	uint32						fd_PipeWriterPids[PIPE_WRITER_SLOTS];	/* Pipe read end: children that were
+													   given the write end; lets select()
+													   and poll() see end-of-file */
 };
 
 /****************************************************************************/

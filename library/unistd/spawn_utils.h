@@ -23,6 +23,16 @@ char *build_fd_inherit_spec(struct _clib4 *__clib4, int fhin, int fhout, int fhe
  */
 void close_fd_inherit_spec_handles(char *spec);
 
+/* A new non-zero id shared by the two ends of a pipe() */
+uint32 __new_pipe_id(void);
+
+/*
+ * Remember child pid as a possible writer of the pipes whose write ends it
+ * got (fhout/fherr, and with inherits the descriptors build_fd_inherit_spec()
+ * passes on), so that select()/poll() can tell when a pipe reached end-of-file.
+ */
+void __note_pipe_writer_child(struct _clib4 *__clib4, uint32 pid, int fhin, int fhout, int fherr, BOOL inherits);
+
 /*
  * Return a malloc'd copy of the calling process' DOS local variable "name",
  * or NULL if it has none. Used to restore the caller's local variables after

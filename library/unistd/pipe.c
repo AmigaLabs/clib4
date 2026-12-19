@@ -8,6 +8,8 @@
 
 #include <time.h>
 
+#include "spawn_utils.h"
+
 int pipe(int fd[2]) {
     ENTER();
     DECLARE_UTILITYBASE();
@@ -54,6 +56,13 @@ int pipe(int fd[2]) {
         SET_FLAG(fd2->fd_Flags, FDF_PIPE);
         SET_FLAG(fd2->fd_Flags, FDF_CLOEXEC);
     }
+
+    /* One id for both ends: select()/poll() use it to find the writers */
+    uint32 pipe_id = __new_pipe_id();
+    if (fd1 != NULL)
+        fd1->fd_PipeId = pipe_id;
+    if (fd2 != NULL)
+        fd2->fd_PipeId = pipe_id;
 
     RETURN(0);
     return 0;
