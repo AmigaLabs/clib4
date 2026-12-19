@@ -710,9 +710,13 @@ fd_hook_once(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *
                         (*fd->fd_Cleanup)(__clib4, fd);
                 }
             } else {
-                is_aliased = FALSE;
-
-                if (fd->fd_DefaultFile != BZERO) {
+                /* Like a file handle, the directory lock and the descriptor
+                   mutex are shared with every dup() of this descriptor; only
+                   the last one of them releases both. */
+                is_aliased = __fd_is_aliased(fd);
+                if (is_aliased) {
+                    __remove_fd_alias(__clib4, fd);
+                } else if (fd->fd_DefaultFile != BZERO) {
 #ifdef ARIAOS4
                     if (FLAG_IS_SET(fd->fd_Flags, FDF_IN_LEDGER))
                         __reap_untracked(__clib4);
