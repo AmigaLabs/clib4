@@ -18,6 +18,7 @@ fcntl(int file_descriptor, int cmd, ... /* int arg */) {
     int flags;
     int fdbase;
     int i;
+    BOOL stdio_locked = FALSE;
     struct _clib4 *__clib4 = __CLIB4;
 
     ENTER();
@@ -35,8 +36,10 @@ fcntl(int file_descriptor, int cmd, ... /* int arg */) {
     /* F_DUPFD will need to modify the file descriptor table, which is why
        the stdio lock needs to be obtained here, before the individual
        file descriptor lock is held. */
-    if (cmd == F_DUPFD)
+    if (cmd == F_DUPFD) {
         __stdio_lock(__clib4);
+        stdio_locked = TRUE;
+    }
 
     fd = __get_file_descriptor(__clib4, file_descriptor);
     if (fd == NULL) {
@@ -283,7 +286,9 @@ out:
     if (fd != NULL)
         __fd_unlock(fd);
 
-    if (cmd == F_DUPFD)
+    /* A descriptor that is not open is rejected before F_DUPFD takes
+       the stdio lock, so release it only if it was taken. */
+    if (stdio_locked)
         __stdio_unlock(__clib4);
 
     __check_abort_f(__clib4);
