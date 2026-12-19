@@ -6,7 +6,7 @@
 #include "math_headers.h"
 #endif /* _MATH_HEADERS_H */
 
-#if defined(__arm__)
+#if defined(__arm__) || defined(__aarch64__)
 /* ARM: the compiler's own fabs, a bit operation on the sign. No asm needed. */
 double
 fabs(double x) {

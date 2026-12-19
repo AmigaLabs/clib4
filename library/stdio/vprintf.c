@@ -16,7 +16,7 @@ vprintf(const char *format, va_list arg) {
     SHOWSTRING(format);
     SHOWPOINTER(arg);
 
-#if defined(__arm__)
+#if defined(__arm__) || defined(__aarch64__)
     assert(format != NULL);
 #else
     assert(format != NULL && arg != NULL);

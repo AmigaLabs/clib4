@@ -17,8 +17,9 @@
 #endif
 
 
-#if defined(__arm__)
-/* ARM VFP (Raspberry Pi 2). The floating point environment is the FPSCR
+#if defined(__arm__) || defined(__aarch64__)
+/* ARM VFP (Raspberry Pi 2), and AArch64 (Raspberry Pi 5) with the same bits
+ * split over FPCR and FPSR. The floating point environment is the FPSCR
  * register, a 32-bit word: fenv_t is that word. The flag and enable bits are
  * laid out as in the ARM architecture; the operations live in
  * library/arch/arm/fenv_arm.c. The PowerPC branch below is unchanged. */
@@ -56,7 +57,7 @@ extern int fesetround(int round);
 
 __END_DECLS
 
-#else /* !__arm__: the PowerPC floating point environment */
+#else /* !__arm__ && !__aarch64__: the PowerPC floating point environment */
 
 #if defined __NO_FPRS__ && !defined _SOFT_FLOAT /* E500 */
 
@@ -418,6 +419,6 @@ fegetexcept(void)
 
 __END_DECLS
 
-#endif /* !__arm__ */
+#endif /* !__arm__ && !__aarch64__ */
 
 #endif /* _FENV_H */

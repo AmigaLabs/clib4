@@ -1066,13 +1066,17 @@ SOURCES_STATIC = $(addprefix $(OUT_STATIC)/, $(C_LIB))
 #   ucontext/*        -> arch/arm/ucontext.c (ENOSYS until the ARM switch exists)
 #   profile, cpu/*    -> not yet on ARM (architecture phase)
 #   posix/sysv_*    -> on ARM too (WakeList's Reschedule() is exec vector 49 there as well)
-ifeq ($(TARGETARCH),arm)
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
 ARM_PPC_ONLY := $(filter cpu/% ucontext/% profile/% \
 	setjmp/setjmp.o setjmp/_longjmp.o setjmp/longjmp.o setjmp/sigsetjmp.o \
 	byteswap/bswap% byteswap/swab% stdlib/getsp.o debug/backtrace.o \
 	stdlib/divsi3.o stdlib/modsi3.o stdlib/mulsi3.o stdlib/udivsi3.o stdlib/udivsi4.o stdlib/umodsi3.o,$(C_LIBRARY))
 ARM_ARCH_OBJS := arch/arm/setjmp.o arch/arm/byteswap.o arch/arm/swab.o arch/arm/getsp.o arch/arm/backtrace.o \
 	arch/arm/ucontext.o
+# AArch64: its own setjmp (AAPCS64); the other arch/arm files are C for both.
+ifeq ($(TARGETARCH),arm64)
+ARM_ARCH_OBJS := $(subst arch/arm/setjmp.o,arch/arm64/setjmp.o,$(ARM_ARCH_OBJS))
+endif
 ARM_C_EXTRA := string/strcat.o string/strcmp.o
 ARM_LIB_OBJS := $(sort $(filter-out $(ARM_PPC_ONLY),$(C_LIBRARY)) $(ARM_ARCH_OBJS) $(ARM_C_EXTRA))
 OBJ_C_LIB += $(addprefix $(OUT_SHARED_LIB)/, $(ARM_LIB_OBJS))

@@ -24,7 +24,7 @@ __isnormalf(float f) {
 
 int
 __isnormall(long double e) {
-#if defined(__arm__)
+#if defined(__arm__) || defined(__aarch64__)
     /* On ARM long double is the 64-bit double: nothing to read from 80 bits. */
     return __isnormal((double) e);
 #else

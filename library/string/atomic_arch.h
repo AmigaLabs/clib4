@@ -4,7 +4,7 @@
  * against them. No load-linked/store-conditional pair is exposed; atomic.h
  * builds everything else from a_cas, a_barrier and a_clz_32.
  */
-#if defined(__arm__)
+#if defined(__arm__) || defined(__aarch64__)
 #define a_cas a_cas
 static inline int a_cas(volatile int *p, int t, int s) {
     return __sync_val_compare_and_swap(p, t, s);

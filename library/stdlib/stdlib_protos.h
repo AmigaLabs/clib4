@@ -107,7 +107,7 @@ extern struct MMUIFace  *__IMMU; /* cached MMU interface from libInit */
 
 /* ARM is built with -Os, where a plain C99 inline is not always inlined, and the call then
  * needs an external definition that nothing provides. static makes each use local. */
-#if defined(__arm__)
+#if defined(__arm__) || defined(__aarch64__)
 #define CLIB4_INLINE static inline
 #else
 #define CLIB4_INLINE inline

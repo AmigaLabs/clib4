@@ -1,5 +1,6 @@
 /*
- * fenv_arm.c - the floating point environment on ARM VFP (Raspberry Pi 2).
+ * fenv_arm.c - the floating point environment on ARM VFP (Raspberry Pi 2) and
+ * AArch64 (Raspberry Pi 5).
  *
  * The environment is the FPSCR register. Its layout, as the ARM architecture
  * defines it:
@@ -28,6 +29,31 @@
 
 const fenv_t __fe_dfl_env = FE_TONEAREST;
 
+#if defined(__aarch64__)
+/*
+ * AArch64 splits the word in two registers with the same bit numbers: FPSR has
+ * the flags (bits 4..0, and 7, 27), FPCR the trap enables and the rounding
+ * mode (bits 12..8, 15, 19, 26..22). The two never use the same bit, so the
+ * environment is still one word, FPCR | FPSR.
+ */
+#define FPSR_BITS           0x0800009fU
+#define FPCR_BITS           0x07c89f00U
+
+static inline fenv_t get_fpscr(void)
+{
+    unsigned long long cr, sr;
+    __asm__ __volatile__("mrs %0, fpcr" : "=r"(cr));
+    __asm__ __volatile__("mrs %0, fpsr" : "=r"(sr));
+    return (fenv_t)((cr & FPCR_BITS) | (sr & FPSR_BITS));
+}
+
+static inline void set_fpscr(fenv_t v)
+{
+    unsigned long long cr = v & FPCR_BITS, sr = v & FPSR_BITS;
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(cr) : "memory");
+    __asm__ __volatile__("msr fpsr, %0" : : "r"(sr) : "memory");
+}
+#else
 static inline fenv_t get_fpscr(void)
 {
     fenv_t v;
@@ -39,6 +65,7 @@ static inline void set_fpscr(fenv_t v)
 {
     __asm__ __volatile__(".fpu vfpv3-d16\n\tvmsr fpscr, %0\n\t.fpu softvfp" : : "r"(v) : "memory");
 }
+#endif
 
 int
 fegetenv(fenv_t *envp)

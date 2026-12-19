@@ -534,7 +534,7 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
         IExec->ReleaseSemaphore(&res->mapLock);
 
         D(bug("(libOpen) Enabling clib4 optimizations\n"));
-#if !defined(__arm__)
+#if !defined(__arm__) && !defined(__aarch64__)
         /* PowerPC only: the CPU-family vectors (AltiVec, SPE, 4xx). ARM keeps the generic ones. */
         switch (res->cpufamily) {
 #ifdef __SPE__
@@ -1027,7 +1027,7 @@ uint32 clib4Release(struct Clib4IFace *Self) {
 /* These are generic. Replace if you need more fancy stuff */
 static uint32 _manager_Obtain(struct LibraryManagerInterface *Self) {
     uint32 res;
-#if defined(__arm__)
+#if defined(__arm__) || defined(__aarch64__)
     /* ARM: the compiler's atomic (ldrex/strex); the PowerPC lwarx loop is below */
     res = __atomic_add_fetch(&Self->Data.RefCount, 1, __ATOMIC_SEQ_CST);
 #else
@@ -1046,7 +1046,7 @@ static uint32 _manager_Obtain(struct LibraryManagerInterface *Self) {
 
 static uint32 _manager_Release(struct LibraryManagerInterface *Self) {
     uint32 res;
-#if defined(__arm__)
+#if defined(__arm__) || defined(__aarch64__)
     res = __atomic_sub_fetch(&Self->Data.RefCount, 1, __ATOMIC_SEQ_CST);
 #else
     __asm__ __volatile__(

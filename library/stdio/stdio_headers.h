@@ -11,7 +11,7 @@
  * handed to these routines is always present, so the test is dropped there.
  * On PowerPC the macros expand to exactly the comparison they replace.
  */
-#if defined(__arm__)
+#if defined(__arm__) || defined(__aarch64__)
 #define VA_LIST_IS_NULL(ap)     (0)
 #define VA_ASSERT_NOT_NULL(ap)  ((void)0)
 #else

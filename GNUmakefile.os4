@@ -58,6 +58,20 @@ LD     := arm-amigaos-ld
 RANLIB := arm-amigaos-ranlib
 STRIP  := arm-amigaos-strip
 endif
+# AArch64 (TARGETARCH=arm64, Raspberry Pi 5): the same library for AArch64 with
+# 32-bit pointers (-mabi=ilp32), from the aarch64-amigaos cross toolchain.
+ifeq ($(TARGETARCH),arm64)
+CC     := aarch64-amigaos-gcc
+AR     := aarch64-amigaos-ar -q
+LD     := aarch64-amigaos-ld
+RANLIB := aarch64-amigaos-ranlib
+STRIP  := aarch64-amigaos-strip
+# The OS4 SDK headers come from the PowerPC cross SDK, as for ARM; the AArch64
+# toolchain lives in a different prefix, so the path is found from ppc-amigaos-gcc.
+ifeq ($(origin SDK_INCLUDE),file)
+SDK_INCLUDE := $(abspath $(dir $(shell which ppc-amigaos-gcc))../ppc-amigaos/SDK/include)/
+endif
+endif
 
 # On AmigaOS use native commands
 ifeq ($(UNAME), AmigaOS)
@@ -182,6 +196,25 @@ SDKROOT        ?= $(abspath ../../sdk)
 INCLUDES       := -I$(SDKROOT)/include $(INCLUDES)
 endif
 
+# AArch64 (TARGETARCH=arm64): as ARM, in build/arm64. The library runs in tasks
+# only, so it uses the FP/SIMD registers (the kernel saves them per task). No
+# EHABI index on AArch64: frames are walked by the frame pointer. Strict
+# alignment as the rest of the system: a 2-packed structure is common here.
+ifeq ($(TARGETARCH),arm64)
+BUILD_DIR      := $(LIB_ROOT)/build/arm64
+SHARED         := no
+STATIC         := yes
+ARCH_FLAGS     := -mabi=ilp32 -march=armv8-a -mtune=cortex-a76 -mstrict-align -fno-omit-frame-pointer
+ARM_EXIDX_LD   :=
+OPTIMIZE       := -Os $(ARCH_FLAGS)
+OPTIONS        := $(filter-out -Wa%,$(OPTIONS))
+WARNINGS       := $(filter-out -Werror,$(WARNINGS))
+INSTALL_PREFIX := $(BUILD_DIR)/sdk
+ARM_LIBGCC     := $(shell $(CC) -print-libgcc-file-name)
+SDKROOT        ?= $(abspath ../../sdk)
+INCLUDES       := -I$(SDKROOT)/include $(INCLUDES)
+endif
+
 ifndef DEBUG
 	OPTIMIZE += $(STABS) -DNDEBUG
 else
@@ -193,7 +226,7 @@ endif
 CFLAGS     := $(WARNINGS) $(OPTIMIZE) $(OPTIONS) $(INCLUDES) -D__USE_INLINE__
 CFLAGS_N   := $(WARNINGS) $(OPTIMIZE) $(OPTIONS) $(INCLUDES)
 AFLAGS     := -Wa,-mregnames
-ifeq ($(TARGETARCH),arm)
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
 AFLAGS     := $(ARCH_FLAGS)
 endif
 
@@ -359,7 +392,7 @@ version:
 
 # Shared clib4.library rules
 
-ifeq ($(TARGETARCH),arm)
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
 # ARM: a relocatable object, the form elf.library loads from LIBS: (the other ARM
 # libraries are built the same way). The loader takes no GOT, PLT or COPY
 # relocations, so the library is non-PIC, and it must be complete: an undefined
@@ -371,7 +404,7 @@ clib4.library.debug: $(OUT_SHARED_LIB)/shared_library/clib4.o $(OUT_SHARED_LIB)/
 	$(VERBOSE)$(CC) -o $(BUILD_DIR)/$@ $(CFLAGS) $(BUILD_DIR)/shared/shared_library/clib4.o $(BUILD_DIR)/shared/shared_library/math.o $(OBJ_C_LIB) $(OUTPUT_LIB)/crtend.o $(DLIBS) -Wl,-export-dynamic -Wl,--cref,-M,-Map=$(BUILD_DIR)/$@.map
 endif
 
-ifeq ($(TARGETARCH),arm)
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
 # ARM: only the debug sections go. The symbol table stays whole: the loader resolves the
 # relocations against it, a stack walk names local functions such as call_main by it, and
 # the ARM mapping symbols ($a/$d) in it prove the code holds no Thumb instructions.
@@ -404,7 +437,7 @@ $(OUTPUT_LIB)/crt0.o : $(LIB_DIR)/crt0.S
 
 # The start code: the PowerPC and ARM crtbegin both open clib4.library and call its
 # library_start(); the ARM one has no global register (arch/arm/crtbegin.c).
-ifeq ($(TARGETARCH),arm)
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
 CRTBEGIN_SRC := $(LIB_DIR)/arch/arm/crtbegin.c
 else
 CRTBEGIN_SRC := $(LIB_DIR)/crtbegin.c

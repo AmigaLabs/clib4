@@ -37,7 +37,7 @@
 #include "common.h"
 #include "pthread.h"
 
-#ifndef __arm__
+#if !defined(__arm__) && !defined(__aarch64__)
 register ThreadInfo * __tls_reg asm(TLS_REGISTER);
 #endif
 
@@ -73,7 +73,7 @@ ThreadInfo *GetThreadInfo(pthread_t thread) {
     return NULL;
 }
 
-#ifdef __arm__
+#if defined(__arm__) || defined(__aarch64__)
 /* r2 carries arguments on ARM, so no register is free for this. A thread starts with its
  * ThreadInfo as the task's user data; GetCurrentThreadInfo checks what it reads, since a
  * program may use that field too. */

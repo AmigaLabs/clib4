@@ -12,7 +12,7 @@
 
 char *
 strcat(char *dest, const char *src) {
-#if defined(__arm__)
+#if defined(__arm__) || defined(__aarch64__)
     /* ARM has no PowerPC routine behind __strcat_ppc: append in C. */
     char *d = dest;
 

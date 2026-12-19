@@ -1428,6 +1428,25 @@ struct Clib4IFace {
 2:	    .word IClib4                 \n\
 	    .fnend                       \n\
 	    .size	" #function ", .-" #function)
+#elif defined(__aarch64__)
+/*
+ * AArch64 stub (32-bit pointers): load IClib4 and branch through the vector at
+ * the interface offset. Only x16 and x17, the intra-procedure-call registers,
+ * are used, so x0-x7, the stack and x30 reach the library exactly as the
+ * caller left them, and the library returns straight to the caller. The
+ * vectors are 32-bit words; ldr's scaled offset reaches 16380, past the last.
+ */
+#define Clib4Call2(function, offset)     \
+   asm(".section	\".text\"        \n\
+	    .p2align 2                   \n\
+	    .globl " #function "         \n\
+	    .type	" #function ", %function \n\
+" #function ":                       \n\
+	    adrp x16, IClib4             \n\
+	    ldr  w16, [x16, #:lo12:IClib4] \n\
+	    ldr  w17, [x16, #" #offset "] \n\
+	    br   x17                     \n\
+	    .size	" #function ", .-" #function)
 #elif defined(__PIC__)
 #define Clib4Call2(function, offset)     \
    asm(".section	\".text\"        \n\

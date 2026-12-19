@@ -27,7 +27,7 @@ __vasprintf(const char *file, int line, char **ret, const char *format, va_list 
     SHOWPOINTER(ret);
     SHOWSTRING(format);
 
-#if defined(__arm__)
+#if defined(__arm__) || defined(__aarch64__)
     assert(ret != NULL && format != NULL);
 #else
     assert(ret != NULL && format != NULL && arg != NULL);
