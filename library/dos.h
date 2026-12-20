@@ -52,6 +52,10 @@ struct TimerNode {
 /* Category name handling variables.  */
 #define NUM_LOCALES                (LC_MAX + 1)
 #define MAX_LOCALE_NAME_LEN        256
+/* "C" or "C-<codeset>": the LC_CTYPE encoding the wide character functions use */
+#define LOCALE_ENCODING_LEN        (ENCODING_LEN + 3)
+/* setlocale(LC_ALL, NULL) of a mixed locale: "LC_<category>=<name>" per category */
+#define LOCALE_ALL_NAME_LEN        1024
 /* arc4Random stuff */
 #define RANDOMDEV               "RANDOM:"
 #define KEYSIZE                    128
@@ -732,6 +736,12 @@ struct _clib4 {
      * well, so that the signal ends them at once (0: none could be
      * allocated, the signal waits for __check_abort_f()). */
     uint32_t __kill_wake_signal;
+
+    /* The encoding of the LC_CTYPE category, which _current_locale points
+     * to, and the name setlocale(LC_ALL, NULL) returns. Kept last so that
+     * no existing field changes offset. */
+    char __locale_ctype_encoding[LOCALE_ENCODING_LEN];
+    char __locale_all_name[LOCALE_ALL_NAME_LEN];
 };
 
 #ifndef __getClib4

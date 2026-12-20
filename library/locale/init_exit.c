@@ -166,9 +166,14 @@ void locale_init(void) {
         goto out;
     }
 
+	/* Every program starts in the C locale (C11 7.11.1.1p4) */
 	for (i = 0; i < NUM_LOCALES; i++) {
-        strcpy(__clib4->__locale_name_table[i], "C-UTF-8");
+        strcpy(__clib4->__locale_name_table[i], "C");
     }
+    strcpy(__clib4->__locale_all_name, "C");
+    strcpy(__clib4->__locale_ctype_encoding, "C");
+    __clib4->_current_locale = __clib4->__locale_ctype_encoding;
+    __clib4->__mb_cur_max = 1;
 
     strncpy(__clib4->gettext_domain, "messages", NAME_MAX);
 
