@@ -228,11 +228,34 @@ popen(const char *command, const char *type) {
 
     fd_inherit = build_fd_inherit_spec(__clib4, -1, -1, -1);
 
+    /* Open our end of the pipe before the program starts. A PIPE: that
+       loses its last handle before a reader opens it is gone: a reader
+       opened after a program that ended without writing anything would
+       wait for ever instead of seeing end-of-file. This is done after
+       build_fd_inherit_spec(), so the program does not inherit our end. */
+    result = fopen(pipe_file_name, type);
+    if (result == NULL) {
+        SHOWMSG("couldn't open our end of the pipe");
+
+        if (fd_inherit != NULL)
+            FreeVec(fd_inherit);
+        goto out;
+    }
+
+    /* We need to mark this as a pipe */
+    {
+        struct iob *file = (struct iob *) result;
+        struct fd *fd = __get_file_descriptor(__clib4, file->iob_Descriptor);
+        fd->fd_Flags |= FDF_PIPE;
+    }
+
     /* Now try to launch the program. */
     data = AllocVecTags(sizeof(*data), AVT_Type, MEMF_SHARED, TAG_DONE);
     if (data == NULL) {
         if (fd_inherit != NULL)
             FreeVec(fd_inherit);
+        fclose(result);
+        result = NULL;
         __set_errno_r(__clib4, ENOMEM);
         goto out;
     }
@@ -275,6 +298,8 @@ popen(const char *command, const char *type) {
         SHOWMSG("SystemTagList() failed");
 
         __set_errno_r(__clib4, __translate_io_error_to_errno(IoErr()));
+        fclose(result);
+        result = NULL;
         goto out;
     } else {
         SHOWMSG("SystemTags() call completed.");
@@ -298,19 +323,8 @@ popen(const char *command, const char *type) {
        shut down the streams we opened for it. */
     input = output = error = BZERO;
 
-    /* Now try to open the pipe we will use to exchange data with the program. */
-    result = fopen(pipe_file_name, type);
-
-    if (result) {
-        /* We need to mark this as a pipe */
-        struct iob *file = (struct iob *) result;
-        int f = file->iob_Descriptor;
-        struct fd *fd = __get_file_descriptor(__clib4, f);
-        fd->fd_Flags |= FDF_PIPE;
-
-        /* Add this pipe to the childrens list */
-        addSpawnedChildrenPipeHandle(ret, result); //pid, pipe
-    }
+    /* Add this pipe to the childrens list */
+    addSpawnedChildrenPipeHandle(ret, result); //pid, pipe
 
 out:
 
