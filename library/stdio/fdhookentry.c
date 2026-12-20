@@ -36,6 +36,7 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
     int64_t result = EOF;
     BOOL is_aliased;
     BOOL is_stdio = FALSE;
+    BOOL is_nil = FALSE;
     BOOL fd_locked = FALSE;
     BPTR file;
 
@@ -319,7 +320,14 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                         SHOWMSG("Closing file...");
 
 						if (FLAG_IS_CLEAR(fd->fd_Flags, FDF_NO_CLOSE_BPTR)) {
-                       		if (CANNOT Close(fd->fd_File)) {
+                       		/* NIL: is handled by dos.library itself, without a handler (its
+                       		 * fh_MsgPort is NULL). Close() frees such a handle but returns
+                       		 * zero without setting IoErr(), so that result is not a failure.
+                       		 * Look before Close(): it frees the handle in every case. */
+                       		fh = BADDR(fd->fd_File);
+                       		is_nil = (BOOL) (fh->fh_MsgPort == NULL);
+
+                       		if (CANNOT Close(fd->fd_File) && NOT is_nil) {
                             	fam->fam_Error = __translate_io_error_to_errno(IoErr());
                             	SHOWMSG("CANNOT Close(fd->fd_File)");
 
