@@ -640,6 +640,28 @@ exit_report_threads(void) {
     }
 }
 
+uint32 __pthread_unparented_pids[PTHREAD_THREADS_MAX];
+
+static struct Process *
+pid_hook_function(struct Hook *hook, APTR userdata, struct Process *process) {
+    (void) hook;
+    return (process->pr_ProcessID == (uint32) userdata) ? process : NULL;
+}
+
+/* Wait (up to max_ticks) until no process with this id is left; TRUE when
+ * it is gone. */
+BOOL __pthread_process_gone(uint32 pid, ULONG max_ticks) {
+    struct Hook h = {{NULL, NULL}, (HOOKFUNC) pid_hook_function, NULL, NULL};
+    ULONG waited = 0;
+
+    while (ProcessScan(&h, (CONST_APTR) pid, 0) != 0) {
+        if (waited++ >= max_ticks)
+            return FALSE;
+        Delay(1);
+    }
+    return TRUE;
+}
+
 void __pthread_exit_func(void) {
     pthread_t i;
     ThreadInfo *inf;
@@ -695,6 +717,17 @@ void __pthread_exit_func(void) {
              * Threads in JOINING/WAITING/TERMINATING states also need cleanup. */
             if (inf->status != THREAD_STATE_IDLE)
                 pthread_join(i, NULL);
+        }
+    }
+
+    /* A thread started by another thread is no DOS child of this process,
+     * so DOS does not hold back this exit (and the unloading of the code the
+     * thread still runs on its way out) until its process is gone. Wait for
+     * that here. */
+    for (i = PTHREAD_FIRST_THREAD_ID; i < PTHREAD_THREADS_MAX; i++) {
+        if (__pthread_unparented_pids[i] != 0) {
+            __pthread_process_gone(__pthread_unparented_pids[i], 10 * TICKS_PER_SECOND);
+            __pthread_unparented_pids[i] = 0;
         }
     }
 
