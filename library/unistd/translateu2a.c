@@ -121,15 +121,21 @@ leading_parents_reach_root(const char *name, size_t len) {
 
     while (levels > 0) {
         parent = ParentDir(lock);
-        UnLock(lock);
 
         if (parent == BZERO) {
-            /* The parent of a volume's root is ZERO without an error. */
-            if (IoErr() != 0)
+            /* The parent of a volume's root is ZERO without an error. The
+               error is read before UnLock(), which may change it. */
+            LONG error = IoErr();
+
+            UnLock(lock);
+
+            if (error != 0)
                 return -1;
 
             return (int) i;
         }
+
+        UnLock(lock);
 
         lock = parent;
         levels--;
