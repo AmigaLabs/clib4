@@ -46,7 +46,10 @@ error_hook_function(
     (void) (unused_reserved);
 
     if (ehm != NULL && ehm->ehm_Size >= 12) {
-        if (ehm->ehm_Action == EHMA_Set_errno)
+        /* The stack reports errno after every call, 0 after one that
+           succeeded. A successful call must leave errno as it is (POSIX
+           XSH 2.3, C11 7.5p3), so only an error is passed on. */
+        if (ehm->ehm_Action == EHMA_Set_errno && ehm->ehm_Code != 0)
             __set_errno(ehm->ehm_Code);
         else if (ehm->ehm_Action == EHMA_Set_h_errno)
             __set_h_errno(ehm->ehm_Code);
