@@ -340,13 +340,21 @@ void __reap_untracked(struct _clib4 *__clib4)
 /* Who belongs to a program                                                    */
 /* -------------------------------------------------------------------------- */
 
-/* A thread of the program with that context; only compared with it. */
+/*
+ * A thread of the program with that context; only compared with it. A thread started by another thread is
+ * no DOS child (pthread_create() gives NP_Child only when the main process starts it), so its name says it
+ * instead: pr_UID alone is copied to every child, a console's handler among them.
+ */
 static BOOL is_thread_of(struct Task *task, struct _clib4 *ctx)
 {
     struct Process *proc = (struct Process *)task;
 
-    return task->tc_Node.ln_Type == NT_PROCESS && (struct _clib4 *)proc->pr_UID == ctx &&
-           (proc->pr_Flags & PRF_CHILDPROCESS) != 0;
+    if (task->tc_Node.ln_Type != NT_PROCESS || (struct _clib4 *)proc->pr_UID != ctx)
+        return FALSE;
+    if ((proc->pr_Flags & PRF_CHILDPROCESS) != 0)
+        return TRUE;
+    return task->tc_Node.ln_Name != NULL &&
+           strncmp((const char *)task->tc_Node.ln_Name, REAP_THREAD_NAME, sizeof(REAP_THREAD_NAME) - 1) == 0;
 }
 
 static int program_of(struct Task *victim)
