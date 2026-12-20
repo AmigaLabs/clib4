@@ -732,6 +732,14 @@ struct _clib4 {
      * well, so that the signal ends them at once (0: none could be
      * allocated, the signal waits for __check_abort_f()). */
     uint32_t __kill_wake_signal;
+
+    /* Where bsdsocket.library writes its errno once the stack sets errno
+     * through the error hook instead (__thread_safe_errno_h_errno). The
+     * stack writes this variable after every call, failed or not, from
+     * every task that shares the program's socket base, so it must not be
+     * any task's errno. Nothing reads it. Kept last so that no existing
+     * field changes offset. */
+    LONG __socket_errno_sink;
 };
 
 #ifndef __getClib4
