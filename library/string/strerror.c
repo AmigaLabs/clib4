@@ -14,13 +14,11 @@ number_to_string(int number, char *string, size_t string_size) {
     size_t i, len;
     char c;
 
-    /* We convert the error number into in an unsigned
-       integer, so that numbers such as 0x80000000
-       can come out of the conversion. */
+    /* Use unsigned arithmetic so the magnitude of INT_MIN is representable. */
     if (number < 0) {
         is_negative = 1;
 
-        n = (-number);
+        n = -(unsigned int)number;
     } else {
         n = number;
     }
