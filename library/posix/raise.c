@@ -25,7 +25,7 @@ raise(int sig) {
     SHOWVALUE(sig);
 
     /* This has to be a well-known and supported signal. 0 is a valid signal*/
-    if (sig < 0 || sig > NSIG) {
+    if (sig < 0 || sig >= NSIG) {
         SHOWMSG("unknown signal number");
 
         __set_errno_r(__clib4, EINVAL);

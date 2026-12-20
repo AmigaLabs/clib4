@@ -288,6 +288,9 @@ spawnvpe(
 
         pid_t pid = IoErr();
         ret = pid;
+
+        /* Pipe write ends the child got: lets select()/poll() see end-of-file */
+        __note_pipe_writer_child(__clib4, (uint32) pid, fhin, fhout, fherr, TRUE);
     }
 
 	/* Restore environment variables if we modified them */

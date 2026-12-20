@@ -91,6 +91,10 @@ extern pid_t getpgrp(void );
 extern pid_t tcgetpgrp(int fildes);
 extern int tcsetpgrp(int filedes, pid_t pgrp);
 extern char *realpath(const char *file_name, char *resolved_name);
+/* POSIX declares rmdir() here; clib4 also has it in <sys/stat.h> */
+extern int rmdir(const char * path_name);
+/* POSIX declares _exit() here; clib4 also has it in <stdlib.h> */
+extern void _exit(int status);
 extern int fsync(int file_descriptor);
 extern int fdatasync(int file_descriptor);
 extern char *ttyname(int);

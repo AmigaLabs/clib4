@@ -10,6 +10,8 @@
 #include "stdlib_headers.h"
 #endif /* _STDLIB_HEADERS_H */
 
+#include <stdio.h>
+
 static const char *error_table[ENOTSUP - EPERM + 1] =
         {
                 "Operation not permitted",
@@ -103,9 +105,9 @@ static const char *error_table[ENOTSUP - EPERM + 1] =
                 "Not supported"
         };
 
+/* Return zero on success or a positive error number on failure. */
 int
 strerror_r(int number, char *buffer, size_t buffer_size) {
-    int result = -1;
     const char *str;
     size_t len;
 
@@ -114,8 +116,14 @@ strerror_r(int number, char *buffer, size_t buffer_size) {
         str = "Success";
     }
     else if (number < EPERM || number > ENOTSUP) {
+        /* Like glibc and musl, still give the caller a message: g_strerror()
+           and others print the buffer when the result is EINVAL. */
+        if (snprintf(buffer, buffer_size, "Unknown error %d", number) >= (int) buffer_size) {
+            __set_errno(ERANGE);
+            return ERANGE;
+        }
         __set_errno(EINVAL);
-        goto out;
+        return EINVAL;
     }
     else {
         str = error_table[number - EPERM];
@@ -124,14 +132,9 @@ strerror_r(int number, char *buffer, size_t buffer_size) {
     len = strlen(str);
     if (len >= buffer_size) {
         __set_errno(ERANGE);
-        goto out;
+        return ERANGE;
     }
 
     strcpy(buffer, str);
-
-    result = 0;
-
-out:
-
-    return (result);
+    return 0;
 }

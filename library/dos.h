@@ -656,14 +656,56 @@ struct _clib4 {
      * allocator, protected by memory_mutex. */
     void *__mmap_records;
 
-    /* How many files, locks and scans of this program are in the kernel's ledger now. */
-    volatile uint32 __reap_tracked;
+    /* Ending the process from a thread other than the main one (exit(),
+     * _exit(), abort() on a pthread). _exit() there records the exit value,
+     * sets __exit_requested and calls __thread_exit_hook, which libpthread
+     * sets at its start (__pthread_exit_from_exit): it wakes the main thread
+     * it recorded with SIGBREAKF_CTRL_C and ends the calling thread as
+     * pthread_exit() does, so its joiner is released. The main process
+     * leaves through its own exit path at its next __check_abort_f() or
+     * pthread_join(). Without libpthread, _exit() wakes `self` and removes
+     * the task as before. Kept last so that no existing field changes
+     * offset. */
+    void (*__thread_exit_hook)(void);
+    volatile int __exit_requested;
 
     /* The results of localtime() and gmtime(), one of each per program.
      * localtime()'s tm_zone names this program's own zone string, so the
      * structure that holds it must go away with the program. */
     struct tm __localtime_tm;
     struct tm __gmtime_tm;
+
+    /* poll() and select() are cancellation points, as POSIX wants. libpthread
+     * sets these at its start: __thread_cancel_pending_hook() tells whether
+     * the calling thread has a cancellation pending (and enabled), and
+     * __thread_testcancel_hook() acts on it, like pthread_testcancel(). The
+     * waiting loops in __select() check the first on every pass, leave with
+     * EINTR, and call the second once their buffers are freed. exit() cancels
+     * every thread before it joins them, so a thread parked in poll(-1)
+     * (GLib's worker thread, for one) no longer keeps the process from
+     * ending. Without libpthread both stay NULL. */
+    int (*__thread_cancel_pending_hook)(void);
+    void (*__thread_testcancel_hook)(void);
+
+    /* errno is per thread (POSIX): libpthread sets this to a function that
+     * gives the calling thread's own errno, or NULL for the main process and
+     * any task that is no pthread; those use _errno above. */
+    int *(*__thread_errno_hook)(void);
+    /* Signals another process sent with kill() (1 << signal, as sigmask()), other than
+     * the ones that map to Ctrl-C. The main process raises them at its next
+     * __check_abort_f(): any select()/poll() pass, I/O loop and the like. */
+    volatile uint32 __kill_pending;
+    /* Threads waiting in select()/poll() for input on a pipe() of this
+     * process (struct pipe_waiter, guarded by __pipe_semaphore). A write to
+     * such a pipe, or closing its write end, signals the ones that wait on
+     * it (__pipe_ring()), so they need not poll for it tick by tick. */
+    struct MinList __pipe_waiters;
+
+    /* How many files, locks and scans of this program are in the kernel's ledger now.
+     * (raspi2-arm) Appended after development's fields so that their offsets
+     * match upstream; libpthread.a and clib4.library are built from this
+     * same header, so they agree on it. */
+    volatile uint32 __reap_tracked;
 };
 
 #ifndef __getClib4

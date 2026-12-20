@@ -294,7 +294,7 @@ void moncleanup(void) {
 
     if (_gmonparam.kcountsize > 0) {
         fd = open("gmon.out", O_CREAT | O_TRUNC | O_WRONLY);
-        if (!fd) {
+        if (fd < 0) {
             fprintf(stderr, "ERROR: could not open gmon.out\n");
             goto out;
         }

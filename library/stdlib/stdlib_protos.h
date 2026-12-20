@@ -116,7 +116,30 @@ extern struct MMUIFace  *__IMMU; /* cached MMU interface from libInit */
 /* Faster __check_abort version used when __clib4 is available in the caller function */
 CLIB4_INLINE void
 __check_abort_f(struct _clib4 *__clib4) {
-	if (__clib4->__check_abort_enabled && 
+	/* Another thread ended the process (_exit() on a pthread): the main
+	 * process leaves through its own exit path with that thread's value.
+	 * Not gated by __check_abort_enabled, which abort() clears. */
+	if (__clib4->__exit_requested &&
+		(struct Task *)__clib4->self == (IExec->FindTask)(NULL)) {
+		/* Taken once: the exit path itself calls in here and joins. */
+		__clib4->__exit_requested = FALSE;
+		_exit(__clib4->__exit_value);
+	}
+	/* Signals sent by kill() from another process (see kill.c) */
+	if (__clib4->__kill_pending != 0 &&
+		(struct Task *)__clib4->self == (IExec->FindTask)(NULL)) {
+		uint32 pending = __atomic_exchange_n(&__clib4->__kill_pending, 0, __ATOMIC_SEQ_CST);
+		int sig;
+
+		/* Bit sig, as sigmask() sets it */
+		for (sig = 1; sig < 32 && pending != 0; sig++) {
+			if (pending & (1U << sig)) {
+				pending &= ~(1U << sig);
+				raise(sig);
+			}
+		}
+	}
+	if (__clib4->__check_abort_enabled &&
 		(IDOS->CheckSignal)(__clib4->__break_signal_mask)) {
 		/* If we aren't on the main thread, skip it because checking it on ITIMER_TASK etc can run into a deadlock */
 		if( (struct Task *)__clib4->self == (IExec->FindTask)(NULL) ) {

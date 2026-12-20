@@ -153,10 +153,14 @@ static void timespec_sub(struct timespec *ts1, const struct timespec *ts2, const
 static void CondWaitCleanupHandler(void *arg) {
     CondWaitCleanup *ctx = (CondWaitCleanup *) arg;
 
-    /* Remove the waiter node from the condvar's list */
-    ObtainSemaphore(ctx->cond->semaphore);
-    Remove((struct Node *) ctx->waiter);
-    ReleaseSemaphore(ctx->cond->semaphore);
+    /* Remove the waiter node from the condvar's list, unless a signal
+       already did: then the condition may be destroyed by now. */
+    if (!ctx->waiter->signalled) {
+        ObtainSemaphore(ctx->cond->semaphore);
+        if (!ctx->waiter->signalled)
+            Remove((struct Node *) ctx->waiter);
+        ReleaseSemaphore(ctx->cond->semaphore);
+    }
 
     /* Free the signal bit */
     if (ctx->waiter->sigbit != SIGB_COND_FALLBACK)
@@ -385,6 +389,7 @@ _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const stru
     }
     // prepare a waiter node
     waiter.task = task;
+    waiter.signalled = FALSE;
     signal = AllocSignal(-1);
     if (signal == -1) {
         signal = SIGB_COND_FALLBACK;
@@ -440,10 +445,15 @@ _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const stru
 
     pthread_mutex_lock(mutex);
     mutex->incond--;
-    // remove the node from the list
-    ObtainSemaphore(cond->semaphore);
-    Remove((struct Node *) &waiter);
-    ReleaseSemaphore(cond->semaphore);
+    /* Remove the node from the list, unless a signal already did: then the
+       condition may already be destroyed (allowed after a broadcast), so it
+       is not touched again. */
+    if (!waiter.signalled) {
+        ObtainSemaphore(cond->semaphore);
+        if (!waiter.signalled)
+            Remove((struct Node *) &waiter);
+        ReleaseSemaphore(cond->semaphore);
+    }
 
     if (waiter.sigbit != SIGB_COND_FALLBACK)
         FreeSignal(waiter.sigbit);
@@ -462,7 +472,9 @@ _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const stru
             timerIO->Request.io_Flags |= IOF_QUICK;
         }
 
-        if (timedOut)
+        /* A signal that took this waiter off the list must not be lost to
+           a timeout that arrived at the same time. */
+        if (timedOut && !waiter.signalled)
             return ETIMEDOUT;
         else if (sigs & (SIGBREAKF_CTRL_C | (inf != NULL ? inf->cancel_signal_mask : 0))) {
             pthread_testcancel();
@@ -493,9 +505,13 @@ _pthread_cond_broadcast(pthread_cond_t *cond, BOOL onlyfirst) {
     if (SemaphoreIsInvalid(cond->semaphore))
         _pthread_cond_lazy_init(cond);
 
-    // signal the waiting threads
+    /* Wake the waiting threads, taking each one off the list. A waiter
+       stays on the list until it has the mutex again, so leaving it there
+       would send every further signal to the same, already woken waiter
+       while the others sleep on: a lost wakeup. */
     ObtainSemaphore(cond->semaphore);
-    ForeachNode(cond->waiters, waiter) {
+    while ((waiter = (CondWaiter *) RemHead((struct List *) cond->waiters)) != NULL) {
+        waiter->signalled = TRUE;
         Signal(waiter->task, 1 << waiter->sigbit);
         if (onlyfirst) break;
     }
@@ -509,6 +525,42 @@ _pthread_cond_broadcast(pthread_cond_t *cond, BOOL onlyfirst) {
 //
 // Store the previous value (before pthread runtime takes over)
 static ThreadInfo *old_tls = NULL;
+
+/* poll()/select() (dos.h, __thread_cancel_pending_hook): does the calling
+ * thread have a cancellation pending that it would act on? */
+static int __pthread_cancel_pending(void) {
+    ThreadInfo *inf = GetCurrentThreadInfo();
+
+    return inf != NULL && inf->canceled && inf->cancelstate == PTHREAD_CANCEL_ENABLE;
+}
+
+/* errno is per thread (dos.h, __thread_errno_hook): the calling thread's own
+ * errno, or NULL for the main thread and tasks this library did not start. */
+static int *__pthread_errno_location(void) {
+    ThreadInfo *inf = GetCurrentThreadInfo();
+
+    if (inf == NULL || inf == &threads[0])
+        return NULL;
+    return &inf->errno_value;
+}
+
+/* _exit() on a thread other than the main one (struct _clib4's
+ * __thread_exit_hook). The main thread is woken with a break, from the
+ * task this library recorded for it at its start, so the wake does not
+ * depend on the process identity in struct _clib4. The thread then ends as
+ * pthread_exit() ends it, so a pthread_join() waiting for it returns. The
+ * main thread, a task this library did not create, and a thread already
+ * ending return, and _exit() removes the task as before. */
+static void __pthread_exit_from_exit(void) {
+    ThreadInfo *inf = GetCurrentThreadInfo();
+
+    if (threads[0].task != NULL)
+        Signal((struct Task *) threads[0].task, SIGBREAKF_CTRL_C);
+    if (inf == NULL || inf == &threads[0] ||
+        inf->status == THREAD_STATE_TERMINATING || inf->status == THREAD_STATE_DESTRUCT)
+        return;
+    pthread_exit(NULL);
+}
 
 int __pthread_init_func(void) {
     pthread_t i;
@@ -566,6 +618,13 @@ int __pthread_init_func(void) {
         inf->join_thread_id = 0;
     }
 
+    /* _exit() on a thread ends that thread through here (dos.h). */
+    __CLIB4->__thread_exit_hook = __pthread_exit_from_exit;
+    /* poll() and select() are cancellation points (dos.h). */
+    __CLIB4->__thread_cancel_pending_hook = __pthread_cancel_pending;
+    __CLIB4->__thread_testcancel_hook = pthread_testcancel;
+    /* errno is per thread (dos.h) */
+    __CLIB4->__thread_errno_hook = __pthread_errno_location;
 
     return TRUE;
 }
@@ -593,12 +652,39 @@ exit_report_threads(void) {
     }
 }
 
+uint32 __pthread_unparented_pids[PTHREAD_THREADS_MAX];
+
+static struct Process *
+pid_hook_function(struct Hook *hook, APTR userdata, struct Process *process) {
+    (void) hook;
+    return (process->pr_ProcessID == (uint32) userdata) ? process : NULL;
+}
+
+/* Wait (up to max_ticks) until no process with this id is left; TRUE when
+ * it is gone. */
+BOOL __pthread_process_gone(uint32 pid, ULONG max_ticks) {
+    struct Hook h = {{NULL, NULL}, (HOOKFUNC) pid_hook_function, NULL, NULL};
+    ULONG waited = 0;
+
+    while (ProcessScan(&h, (CONST_APTR) pid, 0) != 0) {
+        if (waited++ >= max_ticks)
+            return FALSE;
+        Delay(1);
+    }
+    return TRUE;
+}
+
 void __pthread_exit_func(void) {
     pthread_t i;
     ThreadInfo *inf;
     ULONG waited = 0;
     struct DOSIFace *IDOS = _IDOS;
     SHOWMSG("[__pthread_exit_func :] Pthread __pthread_exit_func called.\n");
+    
+    if (IDOS == NULL) {
+        SHOWMSG("[__pthread_exit_func :] _IDOS is NULL, skipping cleanup. Most probably called when clib4 version is lower than required.\n");
+        return;
+    }
 
     /* A thread that never exits by itself (a daemon-style worker parked
      * in pthread_cond_wait / sem_wait) would wedge the join/wait loop
@@ -643,6 +729,17 @@ void __pthread_exit_func(void) {
              * Threads in JOINING/WAITING/TERMINATING states also need cleanup. */
             if (inf->status != THREAD_STATE_IDLE)
                 pthread_join(i, NULL);
+        }
+    }
+
+    /* A thread started by another thread is no DOS child of this process,
+     * so DOS does not hold back this exit (and the unloading of the code the
+     * thread still runs on its way out) until its process is gone. Wait for
+     * that here. */
+    for (i = PTHREAD_FIRST_THREAD_ID; i < PTHREAD_THREADS_MAX; i++) {
+        if (__pthread_unparented_pids[i] != 0) {
+            __pthread_process_gone(__pthread_unparented_pids[i], 10 * TICKS_PER_SECOND);
+            __pthread_unparented_pids[i] = 0;
         }
     }
 
@@ -693,6 +790,9 @@ void __pthread_exit_func(void) {
         FreeSysObject(ASOT_PORT, timedTimerPort);
         timedTimerPort = NULL;
     }
+
+    /* No thread left: errno is the process's again */
+    __CLIB4->__thread_errno_hook = NULL;
 
     set_tls_register(NULL);
 }

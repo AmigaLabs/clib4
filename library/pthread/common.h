@@ -66,6 +66,8 @@ typedef struct {
     struct MinNode node;
     struct Task *task;
     UBYTE sigbit;
+    /* Set when a signal or broadcast took this waiter off the list. */
+    BOOL signalled;
 } CondWaiter;
 
 typedef struct {
@@ -86,6 +88,7 @@ typedef struct {
     int status;
     struct Process *task;
     void *ret;
+    int errno_value;              /* this thread's errno (dos.h __thread_errno_hook) */
     jmp_buf jmp;
     pthread_attr_t attr;
     void *tlsvalues[PTHREAD_KEYS_MAX];
@@ -138,6 +141,11 @@ extern struct DOSIFace *_IDOS;
 extern APTR thread_sem;
 extern struct MinList join_list; /* Global list of threads currently waiting to join */
 extern ThreadInfo threads[PTHREAD_THREADS_MAX];
+/* Process ids of the threads started by another thread (not by the main
+ * process), by thread slot: such a thread is no DOS child of the main
+ * process, so exit has to wait until its process is gone (common.h). */
+extern uint32 __pthread_unparented_pids[PTHREAD_THREADS_MAX];
+BOOL __pthread_process_gone(uint32 pid, ULONG max_ticks);
 extern APTR tls_sem;
 extern TLSKey tlskeys[PTHREAD_KEYS_MAX];
 extern APTR timerMutex;

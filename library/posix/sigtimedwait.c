@@ -19,7 +19,7 @@ do_sigtimedwait(struct _clib4 *__clib4,const sigset_t *set, siginfo_t *info, con
 	sigset_t tmp_mask;
     struct sigaction saved[NSIG];
     struct sigaction action;
-	struct itimerval it_val;
+	struct itimerval it_val = {0};
     int save_errno;
     int this;
 
@@ -87,7 +87,7 @@ do_sigtimedwait(struct _clib4 *__clib4,const sigset_t *set, siginfo_t *info, con
 		}
 
 		it_val.it_value.tv_sec		= timeout->tv_sec;
-		it_val.it_value.tv_usec  	= (timeout->tv_nsec * 1000) % 1000000;
+		it_val.it_value.tv_usec  	= timeout->tv_nsec / 1000;
 
 		if (setitimer(ITIMER_REAL, &it_val, NULL ) == -1 ) {
 			SHOWMSG("error calling setitimer()");

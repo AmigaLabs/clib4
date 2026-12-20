@@ -17,8 +17,9 @@ open(const char *path_name, int open_flag, ... /* mode_t mode */) {
     struct _clib4 *__clib4 = __CLIB4;
     va_list ap;
     va_start(ap, open_flag);
-    return __open_r(__clib4, path_name, open_flag, va_arg(ap, int));
+    int result = __open_r(__clib4, path_name, open_flag, va_arg(ap, int));
     va_end(ap);
+    return result;
 }
 
 int

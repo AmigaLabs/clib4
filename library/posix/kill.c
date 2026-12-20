@@ -8,6 +8,40 @@
 
 #include <unistd.h>
 
+/* kill() to another clib4 program: mark the signal pending in its context,
+ * which its main process raises at its next __check_abort_f(). Runs as the
+ * ProcessScan() hook, so the process is in DOS's list while it runs; the
+ * Forbid() keeps the target from running meanwhile, and a program that is
+ * ending clears pr_UID before it frees its context. */
+struct kill_target {
+    uint32 pid;
+    int signal_number;
+    BOOL found;
+    BOOL delivered;
+};
+
+static int32
+kill_hook_function(struct Hook *hook, struct kill_target *target, struct Process *process) {
+    struct _clib4 *other;
+
+    if (process->pr_ProcessID != target->pid)
+        return 0;
+
+    target->found = TRUE;
+
+    Forbid();
+    other = (struct _clib4 *) process->pr_UID;
+    if (other != NULL && TypeOfMem(other) != 0 &&
+        other->self == (struct Process *) process && other->__fully_initialized) {
+        __atomic_fetch_or(&other->__kill_pending, 1U << target->signal_number, __ATOMIC_SEQ_CST);
+        target->delivered = TRUE;
+    }
+    Permit();
+
+    (void) hook;
+    return 1;
+}
+
 int
 kill(pid_t pid, int signal_number) {
     struct Process *cli_process;
@@ -40,10 +74,20 @@ kill(pid_t pid, int signal_number) {
 
                 result = 0;
 
-                if (signal_number == SIGTERM || signal_number == SIGINT || signal_number == SIGQUIT) {
+                if (signal_number == SIGTERM || signal_number == SIGINT || signal_number == SIGQUIT || signal_number == SIGKILL) {
                     Signal((struct Task *) cli_process, SIGBREAKF_CTRL_C);
-                } else {
-                    SHOWMSG("but won't shut it down");
+                } else if (signal_number != 0) {
+                    /* Any other signal reaches a clib4 program as that signal;
+                     * anything else cannot take it. */
+                    struct kill_target target = {pid, signal_number, FALSE, FALSE};
+                    struct Hook kh = {{NULL, NULL}, (HOOKFUNC) kill_hook_function, NULL, NULL};
+
+                    ProcessScan(&kh, (CONST_APTR) &target, 0);
+                    if (!target.delivered) {
+                        SHOWMSG("not a clib4 program: cannot deliver this signal");
+                        __set_errno(EPERM);
+                        result = ERROR;
+                    }
                 }
             } else {
                 SHOWMSG("didn't find the process");

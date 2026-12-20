@@ -139,13 +139,18 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                         D(("PIPE non-blocking read: result=%ld", (long)result));
                         if (result < 0) {
                             /*
-                             * -1 means no data available yet. The writer can be a child
-                             * process, which holds a handle we cannot see, so the local
-                             * other end being closed does not mean EOF. The device
-                             * reports true EOF as Read() == 0, which is handled below.
+                             * -1 with ERROR_WOULD_BLOCK: no data yet, a writer is still
+                             * there (it can be a child process, holding a handle we
+                             * cannot see). -1 with ERROR_BROKEN_PIPE: empty and every
+                             * writer has closed, which a non-blocking PIPE: reports
+                             * this way instead of Read() == 0: end-of-file.
                              */
-                            fam->fam_Error = EAGAIN;
-                            result = EOF;
+                            if (IoErr() == ERROR_BROKEN_PIPE) {
+                                result = 0;
+                            } else {
+                                fam->fam_Error = EAGAIN;
+                                result = EOF;
+                            }
                         }
                         /* result == 0: true EOF (write-end closed) — leave as-is */
                     } else {
@@ -154,6 +159,11 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                             result = (int64_t) Read(file, (APTR)fam->fam_Data, (LONG)fam->fam_Size);
                             D(("PIPE blocking read: result=%ld", (long)result));
                             if (result >= 0) break;   /* data (>0) or EOF (==0) */
+                            /* End-of-file was reported once already: it stays so */
+                            if (IoErr() == ERROR_BROKEN_PIPE) {
+                                result = 0;
+                                break;
+                            }
                             /* result < 0: no data yet — wait 50 ms then retry */
                             WaitForChar(file, 50000);
                         }
@@ -268,7 +278,8 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                         struct fd *other_fd = NULL;
                         if (other_side_fd > 0)
                             other_fd = __get_file_descriptor(__clib4, other_side_fd);
-                        if (other_fd != NULL)
+                        /* A full non-blocking pipe says so, wherever its reader is */
+                        if (ioerr == ERROR_WOULD_BLOCK || other_fd != NULL)
                             fam->fam_Error = EAGAIN;
                         else
                             fam->fam_Error = EPIPE;
@@ -295,6 +306,10 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                 }
 
                 fd->fd_Position += (int64_t) result;
+
+                /* Data for a thread of ours waiting on this pipe */
+                if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) && result > 0)
+                    __pipe_ring(__clib4, (fd->fd_Original != NULL ? fd->fd_Original : fd)->fd_PipeId);
             } else
                 fam->fam_Error = EBADF;
 
@@ -369,6 +384,11 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
 
                         if (fd->fd_File)
                             fd->fd_File = BZERO;
+
+                        /* The write end of a pipe is gone: a waiting reader may
+                         * now be at end-of-file. */
+                        if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) && FLAG_IS_SET(fd->fd_Flags, FDF_WRITE))
+                            __pipe_ring(__clib4, fd->fd_PipeId);
 
                         if (__clib4->__unix_path_semantics) {
                             DECLARE_UTILITYBASE();

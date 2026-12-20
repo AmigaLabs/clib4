@@ -342,6 +342,12 @@ StarterFunc() {
      * NULL, causing GetThreadId to fail or match a stale slot. */
     inf->task = startedTask;
 
+    /* Started by another thread: no DOS child of the main process, so exit
+     * waits for this process by its id. Recorded before the reply, so the
+     * id is in place before pthread_create() returns. */
+    if (inf->parent != threads[0].task)
+        __pthread_unparented_pids[inf - threads] = startedTask->pr_ProcessID;
+
     // set task TLS register
     set_tls_register(inf);
 
@@ -423,7 +429,21 @@ swapped_back:
 
     D(("StarterFunc[%s]: Acquired thread_sem for exit\n", inf->name));
 
-    if (!inf->detached) {
+    /* A thread that detached itself while ending (GLib's thread cleanup
+     * detaches a GThread nobody joined) may already have a joiner waiting:
+     * exit() joins every thread it saw as joinable. That joiner must still
+     * be woken, and the slot left for it to clear, or it waits forever. */
+    BOOL has_joiner = FALSE;
+    if (inf->detached) {
+        struct Node *jn;
+        for (jn = (struct Node *)join_list.mlh_Head; jn->ln_Succ != NULL; jn = jn->ln_Succ) {
+            ThreadInfo *j = (ThreadInfo *)((char *)jn - offsetof(ThreadInfo, join_node));
+            if (j->join_thread_id == inf->thread_id)
+                has_joiner = TRUE;
+        }
+    }
+
+    if (!inf->detached || has_joiner) {
         // tell the parent thread that we are done
         D(("StarterFunc: thread %s not detached, looking for joiner\n", inf->name));
         inf->status = THREAD_STATE_DESTRUCT;
@@ -477,8 +497,8 @@ swapped_back:
         /* We DO NOT remove ourselves from threads array or free resources yet */
     }
 
-    /* Detached threads need self cleanup */
-    if (inf->detached) {
+    /* Detached threads need self cleanup, unless a joiner (above) does it */
+    if (inf->detached && !has_joiner) {
         _pthread_clear_threadinfo(inf);
     }
     /* NOTE: Joinable threads do NOT cleanup themselves!
@@ -528,6 +548,14 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
     _pthread_clear_threadinfo(inf);
     inf->status = THREAD_STATE_RUNNING; // Prevents another GetThreadId(NULL) from returning this slot
     inf->thread_id = threadnew;  /* Save our pthread_t ID */
+    inf->errno_value = 0;
+
+    /* An earlier thread in this slot may still be leaving: its process id
+     * must not be lost before that process is gone (see exit). */
+    if (__pthread_unparented_pids[threadnew] != 0) {
+        __pthread_process_gone(__pthread_unparented_pids[threadnew], 2 * TICKS_PER_SECOND);
+        __pthread_unparented_pids[threadnew] = 0;
+    }
 
     D(("pthread_create: slot %d reserved (task %p)\n", threadnew, inf->task));
     inf->start = start;
@@ -604,7 +632,12 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
             { NP_UserData,    (ULONG)inf },
             { inf->attr.stacksize == 0 ? TAG_IGNORE : NP_StackSize, (ULONG)inf->attr.stacksize },
             { NP_Name,        (ULONG)name },
-            { NP_Child,       TRUE },
+            /* A DOS child of the thread that starts it: when that thread is
+             * not the main process and ends first, DOS stops it in its exit
+             * ("Parent process has tried to exit before all children have")
+             * or the child crashes in its own exit. Only the main process
+             * keeps its threads as children; exit waits for the others. */
+            { NP_Child,       (ULONG)(thisTask == (struct Task *) threads[0].task) },
             { NP_Input,       (ULONG)fileIn },
             { NP_CloseInput,  TRUE },
             { NP_Output,      (ULONG)fileOut },

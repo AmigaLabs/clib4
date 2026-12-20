@@ -17,7 +17,7 @@ sigmask(int sig) {
     assert(0 <= sig && sig <= 31);
 
     if (SIGHUP <= sig && sig <= SIGUSR2)
-        result = (1 << sig);
+        result = (1U << sig);
     else
         result = 0;
 

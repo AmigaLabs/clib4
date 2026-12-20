@@ -324,6 +324,8 @@ popen(const char *command, const char *type) {
          * just after SystemTags. In this case spawnv will return pid
          */
         ret = IoErr(); // This is our ProcessID;
+        /* Pipe write ends the child inherited: lets select()/poll() see end-of-file */
+        __note_pipe_writer_child(__clib4, (uint32) ret, -1, -1, -1, TRUE);
     }
 
 	/* If SYS_Asynch is FALSE, we need these. */

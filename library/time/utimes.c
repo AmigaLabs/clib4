@@ -22,7 +22,6 @@ utimes(const char *name, const struct timeval *tvp) {
 
     __check_abort_f(__clib4);
 
-
     if (!tvp) {
         DateStamp(&ds);
     } else {

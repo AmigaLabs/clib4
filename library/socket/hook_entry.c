@@ -129,8 +129,13 @@ __socket_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_action_me
         case file_action_examine:
             SHOWMSG("file_action_examine");
 
-            /* Create an empty examineData struct */
+            /* Create an empty examineData struct (fstat() frees it with __free_r()) */
             struct ExamineData *examineData = __malloc_r(__clib4, sizeof(struct ExamineData));
+            if (examineData == NULL) {
+                fam->fam_Error = ENOMEM;
+                result = ERROR;
+                break;
+            }
             fam->fam_FileInfo = examineData;
 
             fib = fam->fam_FileInfo;
