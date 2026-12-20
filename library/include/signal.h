@@ -151,6 +151,7 @@ struct sigaction {
 };
 
 extern int sigaction(int sig, const struct sigaction *act, struct sigaction *oact);
+extern int siginterrupt(int sig, int flag);
 extern int sigwaitinfo(const sigset_t *set, siginfo_t *info);
 extern int sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *timeout);
 

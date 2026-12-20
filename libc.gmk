@@ -177,6 +177,7 @@ C_POSIX := \
 	posix/kill.o \
 	posix/raise.o \
 	posix/sigaction.o \
+	posix/siginterrupt.o \
 	posix/sigaddset.o \
 	posix/sigblock.o \
     posix/sigdelset.o \
