@@ -248,8 +248,11 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
 	__clib4->_interrupting_alarm_signal = 1U << __clib4->_interrupting_alarm_signal_num;
 
 	/* Rung by kill() from another program (see kill.c). Without it kill()
-	   still works, the waits just do not end at once. */
-	{
+	   still works, the waits just do not end at once. Not for the fallback
+	   context: kill() never reaches it, and the bit would stay taken on
+	   whichever task opened the library first. */
+	__clib4->__kill_wake_signal = 0;
+	if (!fallback) {
 		int8 kill_wake = AllocSignal(-1);
 
 		__clib4->__kill_wake_signal = (kill_wake != -1) ? 1U << kill_wake : 0;

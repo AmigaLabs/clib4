@@ -215,9 +215,6 @@ sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *timeou
             raise(this);
     }
 
-    if (interrupted)
-        __kill_deliver(__clib4, 0, TRUE);
-
 out:
 
     if (tr != NULL)
@@ -228,6 +225,11 @@ out:
         SetSignal(0, 1U << wait_signal);
         FreeSignal(wait_signal);
     }
+
+    /* The handler of the signal that ended the wait runs once everything
+       this call allocated is given back: it may longjmp() */
+    if (interrupted)
+        __kill_deliver(__clib4, 0, TRUE);
 
     if (sig == 0) {
         __set_errno_r(__clib4, error != 0 ? error : EAGAIN);

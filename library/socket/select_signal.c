@@ -1303,20 +1303,35 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
             if (__clib4->__check_abort_enabled)
                 break_mask |= __clib4->__break_signal_mask;
 
-            result = __WaitSelect(total_socket_fd, socket_read_fds, socket_write_fds, socket_except_fds, (struct timeval *) timeout, &break_mask);
-            if ((result < 0 && __get_errno() == EINTR) || FLAG_IS_SET(break_mask, __clib4->__break_signal_mask)) {
-                SetSignal(__clib4->__break_signal_mask, __clib4->__break_signal_mask);
-                handled = select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
-            }
-            if (!handled && kill_wake != 0 && (break_mask & kill_wake) != 0)
+            if (kill_wake != 0) {
+                /* A bit left set by a kill() whose signal was taken already
+                   (by __check_abort_f(), say) must not end this wait. One
+                   still pending that runs a handler ends it before it
+                   starts; a kill() from now on rings the bit again. */
+                SetSignal(0, kill_wake);
                 handled = __kill_deliver(__clib4, 0, TRUE);
-            /* Ended by the kill() signal with nothing ready: EINTR too, also
-               when its signal was ignored (the descriptor sets were not
-               kept for a second wait) */
-            if (result == 0 && (handled || (kill_wake != 0 && (break_mask & kill_wake) != 0 &&
-                                            (break_mask & signal_mask) == 0))) {
+            }
+
+            if (handled) {
                 __set_errno_r(__clib4, EINTR);
                 result = -1;
+                break_mask = 0;
+            } else {
+                result = __WaitSelect(total_socket_fd, socket_read_fds, socket_write_fds, socket_except_fds, (struct timeval *) timeout, &break_mask);
+                if ((result < 0 && __get_errno() == EINTR) || FLAG_IS_SET(break_mask, __clib4->__break_signal_mask)) {
+                    SetSignal(__clib4->__break_signal_mask, __clib4->__break_signal_mask);
+                    handled = select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
+                }
+                if (!handled && kill_wake != 0 && (break_mask & kill_wake) != 0)
+                    handled = __kill_deliver(__clib4, 0, TRUE);
+                /* Ended by the kill() signal with nothing ready: EINTR too, also
+                   when its signal was ignored (the descriptor sets were not
+                   kept for a second wait) */
+                if (result == 0 && (handled || (kill_wake != 0 && (break_mask & kill_wake) != 0 &&
+                                                (break_mask & signal_mask) == 0))) {
+                    __set_errno_r(__clib4, EINTR);
+                    result = -1;
+                }
             }
             break_mask &= ~kill_wake;
 
