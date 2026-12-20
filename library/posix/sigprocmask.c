@@ -17,7 +17,7 @@ sigprocmask(int how, const sigset_t *set, sigset_t *oset) {
     SHOWPOINTER(set);
     SHOWPOINTER(oset);
 
-    if (how < SIG_BLOCK || how > SIG_SETMASK) {
+    if (set != NULL && (how < SIG_BLOCK || how > SIG_SETMASK)) {
         SHOWMSG("invalid operating mode");
 
         __set_errno_r(__clib4, EINVAL);
