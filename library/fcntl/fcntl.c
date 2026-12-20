@@ -27,11 +27,10 @@ fcntl(int file_descriptor, int cmd, ... /* int arg */) {
     SHOWVALUE(cmd);
 
     if (__clib4 == NULL || __clib4->__fd == NULL || file_descriptor < 0 || file_descriptor >= __clib4->__num_fd || __clib4->__fd[file_descriptor] == NULL || FLAG_IS_CLEAR(__clib4->__fd[file_descriptor]->fd_Flags, FDF_IN_USE)) {
-        __set_errno(EINVAL);
+        /* POSIX: EBADF, not a valid open file descriptor. */
+        __set_errno(EBADF);
         goto out;
     }
-
-    __set_errno(0);
 
     /* F_DUPFD will need to modify the file descriptor table, which is why
        the stdio lock needs to be obtained here, before the individual
