@@ -36,10 +36,15 @@ pclose(FILE *stream) {
     int status = 0;
     pid_t pid = findSpawnedChildrenPidByPipe(stream);
     SHOWVALUE(pid);
-    waitpid(pid, &status, 0);
 
+    /* Close the stream before waiting for the command: a command reading
+       its input sees end-of-file only once our end is closed, and one
+       writing to a pipe nobody reads any more is stopped by the broken
+       pipe. Until then neither can end. */
     SHOWMSG("Closing stream.");
     fclose(stream);
+
+    waitpid(pid, &status, 0);
 
     /* ZZZ we actually could catch the program's termination code
      * by passing an exit function address to SystemTags() below.
