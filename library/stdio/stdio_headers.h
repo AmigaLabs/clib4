@@ -127,6 +127,12 @@ struct iob;
 #define DEVICE_PROTECTION (EXDF_NO_EXECUTE | EXDF_GRP_READ | EXDF_GRP_WRITE | EXDF_GRP_DELETE | \
                            EXDF_OTR_READ | EXDF_OTR_WRITE | EXDF_OTR_DELETE)
 
+/* The protection bits stat() reports for a pipe (mode 0600) and for a
+   socket (mode 0777). */
+#define PIPE_PROTECTION (EXDF_NO_EXECUTE)
+#define SOCKET_PROTECTION (EXDF_GRP_READ | EXDF_GRP_WRITE | EXDF_GRP_DELETE | EXDF_GRP_EXECUTE | \
+                           EXDF_OTR_READ | EXDF_OTR_WRITE | EXDF_OTR_DELETE | EXDF_OTR_EXECUTE)
+
 /* File is an unix socket. */
 #define ST_USOCKET (140420236)
 
