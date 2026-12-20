@@ -16,6 +16,14 @@
  *                 -1 EINTR
  *   ignored       pause() with SIGUSR1 ignored, then SIGUSR2 (handled): the
  *                 ignored signal must not end the wait, the second one does
+ *   stw_eintr     sigtimedwait() of 30 s for SIGUSR2 only; SIGUSR1 (not in
+ *                 the set, handled) ends it with -1 EINTR and its handler runs
+ *
+ * nanosleep must also give the time that was left in rem (9 s and more of
+ * its 10). And "stale": the kill() comes while the child is busy (its
+ * handler runs from isatty()'s check); a select() on a socket alone of 1 s
+ * after that must time out (0), not end at once with EINTR because of the
+ * wake bit that kill() left set.
  *
  * The parent kill()s the child 200 ms after it is ready and checks that the
  * child woke within 100 ms of the kill (or of the start of its wait, if it
@@ -36,6 +44,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
 #ifdef __amigaos4__
 #include <proto/exec.h>
 #endif
@@ -135,8 +146,15 @@ child(const char *mode) {
         printf("READY %d\n", (int) getpid());
         fflush(stdout);
         entered = now_ms();
-        rc = nanosleep(&ts, NULL);
+        struct timespec left = {0, 0};
+
+        rc = nanosleep(&ts, &left);
         err = errno;
+        /* Interrupted after about 200 ms: 9.x s left */
+        if (rc == -1 && !(left.tv_sec == 9 && left.tv_nsec >= 0 && left.tv_nsec < 1000000000L)) {
+            printf("REM %ld %ld\n", (long) left.tv_sec, (long) left.tv_nsec);
+            rc = -9;
+        }
     } else if (strcmp(mode, "sleep") == 0) {
         printf("READY %d\n", (int) getpid());
         fflush(stdout);
@@ -159,6 +177,47 @@ child(const char *mode) {
         entered = now_ms();
         rc = poll(&pfd, 1, -1);
         err = errno;
+    } else if (strcmp(mode, "stw_eintr") == 0) {
+        sigset_t set;
+        struct timespec ts = {30, 0};
+
+        sigemptyset(&set);
+        sigaddset(&set, SIGUSR2);
+        sigprocmask(SIG_BLOCK, &set, NULL);
+        printf("READY %d\n", (int) getpid());
+        fflush(stdout);
+        entered = now_ms();
+        rc = sigtimedwait(&set, NULL, &ts);
+        err = errno;
+    } else if (strcmp(mode, "stale") == 0) {
+        int s = socket(AF_INET, SOCK_DGRAM, 0);
+        struct sockaddr_in sa;
+        struct timeval tv = {1, 0};
+        fd_set rfds;
+        long t0;
+
+        if (s < 0) {
+            printf("WOKE -5 %d 0 0 0 0\n", errno);
+            return 1;
+        }
+        memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        sa.sin_port = 0;
+        bind(s, (struct sockaddr *) &sa, sizeof(sa));
+        printf("READY %d\n", (int) getpid());
+        fflush(stdout);
+        /* Busy, not waiting, while the kill() comes: isatty() checks for
+           pending signals, so the handler runs here */
+        t0 = now_ms();
+        while (now_ms() - t0 < 600)
+            (void) isatty(0);
+        FD_ZERO(&rfds);
+        FD_SET(s, &rfds);
+        entered = now_ms();
+        rc = select(s + 1, &rfds, NULL, NULL, &tv);
+        err = errno;
+        close(s);
     } else if (strcmp(mode, "ignored") == 0) {
         signal(SIGUSR1, SIG_IGN);
         printf("READY %d\n", (int) getpid());
@@ -185,6 +244,7 @@ run(const char *self, const char *mode, int want_rc, int want_errno, int want_ru
     int pid = 0, rc = 0, err = 0, runs = 0, sig = 0, n;
     long kill_ms, woke_ms = 0, entered_ms = 0, delta;
     int ignored = strcmp(mode, "ignored") == 0;
+    int stale = strcmp(mode, "stale") == 0;
 
     snprintf(cmd, sizeof(cmd), "%s child %s", self, mode);
     fp = popen(cmd, "r");
@@ -214,7 +274,7 @@ run(const char *self, const char *mode, int want_rc, int want_errno, int want_ru
     }
 
     /* Not woken by then: end it, so that the read below returns */
-    usleep(1500000);
+    usleep(stale ? 2500000 : 1500000);
     kill(pid, SIGTERM);
 
     line[0] = '\0';
@@ -229,6 +289,19 @@ run(const char *self, const char *mode, int want_rc, int want_errno, int want_ru
     if (n != 6) {
         snprintf(what, sizeof(what), "%s: woken by kill() (no report: not woken)", mode);
         check(what, 0);
+        return;
+    }
+
+    if (stale) {
+        if (rc == -5) {
+            say("SKIP: stale: no socket (errno %d)", err);
+            return;
+        }
+        snprintf(what, sizeof(what), "stale: select() returned %d errno %d after %ld ms (want 0 after ~1000)", rc,
+                 rc == -1 ? err : 0, woke_ms - entered_ms);
+        check(what, rc == 0 && woke_ms - entered_ms >= 900);
+        snprintf(what, sizeof(what), "stale: handler ran %d time(s) while busy (want 1)", runs);
+        check(what, runs == 1);
         return;
     }
 
@@ -267,6 +340,8 @@ main(int argc, char **argv) {
     run(argv[0], "sleep", -2, 0, 1);
     run(argv[0], "poll", -1, EINTR, 1);
     run(argv[0], "ignored", -1, EINTR, 1);
+    run(argv[0], "stw_eintr", -1, EINTR, 1);
+    run(argv[0], "stale", 0, 0, 1);
 
     say("kill_wake: %d passed, %d failed", passes, failures);
     return failures != 0;
