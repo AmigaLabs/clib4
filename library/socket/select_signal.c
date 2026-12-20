@@ -953,8 +953,10 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
         SHOWMSG("we have to deal with sockets");
 #endif
 
-        /* Wait for file input, too? */
-        if ((total_file_fd > 0) && (timeout == NULL || timeout->tv_sec > 0 || timeout->tv_usec > 0)) {
+        /* Files, too? With a zero timeout the loop below makes one pass,
+           which also tells which files are ready; the sockets-only wait
+           further down would leave the file sets as they came in. */
+        if (total_file_fd > 0) {
             struct DateStamp stop_when;
             struct timeval zero;
             ULONG break_mask;
