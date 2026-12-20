@@ -54,6 +54,7 @@ MAKELINK := ln -s
 # are architecture neutral, so SDK_INCLUDE above serves both targets.
 ifeq ($(TARGETARCH),arm)
 CC     := arm-amigaos-gcc
+CXX    := arm-amigaos-g++
 AR     := arm-amigaos-ar -q
 LD     := arm-amigaos-ld
 RANLIB := arm-amigaos-ranlib
@@ -63,6 +64,7 @@ endif
 # 32-bit pointers (-mabi=ilp32), from the aarch64-amigaos cross toolchain.
 ifeq ($(TARGETARCH),arm64)
 CC     := aarch64-amigaos-gcc
+CXX    := aarch64-amigaos-g++
 AR     := aarch64-amigaos-ar -q
 LD     := aarch64-amigaos-ld
 RANLIB := aarch64-amigaos-ranlib
