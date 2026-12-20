@@ -21,6 +21,7 @@ sleep(unsigned int seconds) {
     struct TimeVal t0 = {0, 0}, t1 = {0, 0};
     unsigned int result = 0;
     int error;
+    BOOL by_alarm;
 
     SHOWVALUE(seconds);
 
@@ -31,13 +32,14 @@ sleep(unsigned int seconds) {
     if (ITimer != NULL)
         GetUpTime(&t0);
 
-    error = __time_delay(TR_ADDREQUEST, &tv); // EINTR can be returned inside the call
+    error = __time_delay(TR_ADDREQUEST, &tv, &by_alarm); // EINTR can be returned inside the call
 
     if (error == EINTR) {
-        /* Ended by a SIGALRM. Without a handler, its default action ends
-         * the program, as on Linux. With one (it has run), sleep() returns
-         * the seconds that were left, as POSIX has it. */
-        if (__clib4->__signal_handler_table[SIGALRM - SIGHUP] == SIG_DFL)
+        /* Ended by a SIGALRM, or a signal from kill() that ran its handler.
+         * A SIGALRM without a handler ends the program by its default
+         * action, as on Linux. With one (it has run), sleep() returns the
+         * seconds that were left, as POSIX has it. */
+        if (by_alarm && __clib4->__signal_handler_table[SIGALRM - SIGHUP] == SIG_DFL)
             _exit(RETURN_ERROR);
 
         if (ITimer != NULL) {

@@ -730,6 +730,13 @@ struct _clib4 {
      * timer: libpthread.a calls it when a thread ends. */
     void (*__itimer_kill)(void);
 
+    /* Signal bit of the main process that kill() from another program sets
+     * after it marked __kill_pending: pause(), sigsuspend(), the sleeps,
+     * sigtimedwait() and select()/poll() of the main process wait for it as
+     * well, so that the signal ends them at once (0: none could be
+     * allocated, the signal waits for __check_abort_f()). */
+    uint32_t __kill_wake_signal;
+
     /* How many files, locks and scans of this program are in the kernel's ledger now.
      * (raspi2-arm) Appended after development's fields so that their offsets
      * match upstream; libpthread.a and clib4.library are built from this

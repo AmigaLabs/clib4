@@ -247,6 +247,14 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
 	}
 	__clib4->_interrupting_alarm_signal = 1U << __clib4->_interrupting_alarm_signal_num;
 
+	/* Rung by kill() from another program (see kill.c). Without it kill()
+	   still works, the waits just do not end at once. */
+	{
+		int8 kill_wake = AllocSignal(-1);
+
+		__clib4->__kill_wake_signal = (kill_wake != -1) ? 1U << kill_wake : 0;
+	}
+
     ClearMem(__clib4->action_array, NSIG * sizeof(struct sigaction));
 
     /* Get cpu family used to choose functions at runtime */
@@ -350,6 +358,11 @@ reent_exit(struct _clib4 *__clib4) {
     	if (__clib4->_interrupting_alarm_signal_num >= 0) {
     		FreeSignal(__clib4->_interrupting_alarm_signal_num);
     		__clib4->_interrupting_alarm_signal_num = -1;
+    	}
+
+    	if (__clib4->__kill_wake_signal != 0) {
+    		FreeSignal(__builtin_ctz(__clib4->__kill_wake_signal));
+    		__clib4->__kill_wake_signal = 0;
     	}
 
     	if (__clib4->dns_cache != NULL) {

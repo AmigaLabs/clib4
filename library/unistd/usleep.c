@@ -18,7 +18,7 @@ usleep(unsigned long microseconds) {
     tv.tv_sec = 0;
     tv.tv_usec = microseconds;
 
-    result = __time_delay(TR_ADDREQUEST, &tv); // EINTR can be returned inside the call
+    result = __time_delay(TR_ADDREQUEST, &tv, NULL); // EINTR can be returned inside the call
 
 	if (result != OK) {
 		__set_errno_r(__clib4, result);

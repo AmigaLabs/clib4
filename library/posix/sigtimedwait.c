@@ -18,7 +18,10 @@
  * raise() (also from another thread, the SIGALRM of a timer process, or a
  * kill() from another program, raised at __check_abort_f()) keeps them
  * pending in local_raised_signals_blocked instead of running a handler, and
- * signals this thread (__sigwait_ring()). The timeout is a timer.device
+ * signals this thread (__sigwait_ring()). On the main process a kill() from
+ * another program also rings __kill_wake_signal: one of the set is taken
+ * from __kill_pending, one outside it that runs a handler ends the wait with
+ * EINTR, as POSIX has it for a caught signal. The timeout is a timer.device
  * request of this call: no interval timer, so setitimer()/alarm() of the
  * program are left as they are.
  */
@@ -77,8 +80,9 @@ sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *timeou
     struct TimeRequest *tr = NULL;
     BOOL timer_sent = FALSE;
     BOOL timed_out = FALSE;
+    BOOL interrupted = FALSE;
     int8 wait_signal = -1;
-    uint32 mask, newly_blocked;
+    uint32 mask, newly_blocked, kill_wake;
     int sig = 0, error = 0, this;
 
     ENTER();
@@ -134,6 +138,7 @@ sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *timeou
     }
 
     /* Signals raised from now on stay pending, and ring this thread */
+    kill_wake = __kill_wake_mask(__clib4);
     waiter.sw_Task = FindTask(NULL);
     waiter.sw_Mask = mask;
     waiter.sw_Signal = 1U << wait_signal;
@@ -158,12 +163,19 @@ sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *timeou
         sig = take_pending(__clib4, mask);
         if (sig != 0)
             break;
+        /* From kill(), not in the set and with a handler: EINTR, the
+           handler runs once this wait is undone (blocked ones stay pending) */
+        if (__kill_deliver(__clib4, mask, FALSE)) {
+            interrupted = TRUE;
+            error = EINTR;
+            break;
+        }
         if (timed_out) {
             error = EAGAIN;
             break;
         }
 
-        signals = Wait(waiter.sw_Signal | SIGBREAKF_CTRL_C | (tr != NULL ? 1U << timer_port->mp_SigBit : 0));
+        signals = Wait(waiter.sw_Signal | SIGBREAKF_CTRL_C | kill_wake | (tr != NULL ? 1U << timer_port->mp_SigBit : 0));
 
         if (tr != NULL && (signals & (1U << timer_port->mp_SigBit)) && CheckIO((struct IORequest *) tr) != NULL) {
             WaitIO((struct IORequest *) tr);
@@ -202,6 +214,9 @@ sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *timeou
             take_signal((volatile int *) &__clib4->local_raised_signals_blocked, 1U << this) != 0)
             raise(this);
     }
+
+    if (interrupted)
+        __kill_deliver(__clib4, 0, TRUE);
 
 out:
 
