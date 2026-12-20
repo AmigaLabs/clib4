@@ -35,6 +35,7 @@ UNAME := $(shell uname)
 INSTALL_PREFIX ?= /usr/ppc-amigaos/SDK/clib4
 
 CC := ppc-amigaos-gcc
+CXX := ppc-amigaos-g++
 AR := ppc-amigaos-ar -q
 LD := ppc-amigaos-ld
 RANLIB := ppc-amigaos-ranlib
@@ -456,7 +457,7 @@ ifdef SPE
 endif
 
 compile-tests:
-	+make -C $(LIB_ROOT)/test_programs; CC="$(CC)" CXX="$(CXX)" COPY="$(COPY)" DELETE="$(DELETE)" MAKEDIR="$(MAKEDIR)"
+	$(MAKE) -C "$(LIB_ROOT)/test_programs" CC="$(CC)" CXX="$(CXX)" COPY="$(COPY)" DELETE="$(DELETE)" MAKEDIR="$(MAKEDIR)"
 
 # Regenerate the classic ABI entry points of the SPE library from its
 # vector table (see library/shared_library/classic_abi.h).  Run it with
