@@ -95,6 +95,10 @@ map_timeout(int poll_timeout, struct timeval *pSelTimeout) {
 
     assert(pSelTimeout != (struct timeval *) NULL);
 
+    /* POSIX: any negative timeout waits indefinitely, not only -1. */
+    if (poll_timeout < 0)
+        poll_timeout = -1;
+
     switch (poll_timeout) {
         case -1:
             /*
