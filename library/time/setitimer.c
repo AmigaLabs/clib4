@@ -50,7 +50,9 @@ static void killitimer_by_thread(struct _clib4 *__clib4, uint32 threadID) {
             }
             
             SHOWMSG("Process closed.. Wait For Child\n");
-            WaitForChildExit(pid);
+            /* DOS 53.x raises an alert here. The loop already waited for the timer task. */
+            if (((struct Library *) IDOS->Data.LibBase)->lib_Version >= 54)
+                WaitForChildExit(pid);
             SHOWMSG("Done\n");
             
             /* Remove from list and free */
