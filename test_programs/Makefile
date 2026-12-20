@@ -44,7 +44,7 @@ INCLUDE = -I../library/include
 #       should be sufficient.
 
 DEPFLAGS = -MMD -MP -MF $(DEPDIR)/$*.d
-CFLAGS = -mcrt=clib4 -gstabs -fno-builtin $(WARNINGS) $(OPTIMIZE) $(DEBUG) $(OPTIONS) $(INCLUDE) $(DEPFLAGS)
+CFLAGS = -mcrt=clib4 -g -fno-builtin $(WARNINGS) $(OPTIMIZE) $(DEBUG) $(OPTIONS) $(INCLUDE) $(DEPFLAGS)
 LFLAGS = -Wl,--export-dynamic
 
 C_SOURCES_ALL = $(shell find $(SOURCEDIR) -maxdepth 2 -name '*.c' -type f -printf '%P\n')
