@@ -316,8 +316,27 @@ ioctl(int sockfd, int request, ... /* char *arg */) {
 
             if (request == (int) FIONBIO) {
                 const int *option = (const int *) param;
+                BOOL non_blocking = ((*option) != 0);
+                BOOL is_non_blocking = FLAG_IS_SET(fd->fd_Flags, FDF_NON_BLOCKING) ? TRUE : FALSE;
 
-                if ((*option) != 0)
+                /* A pipe reads and writes without waiting only when its PIPE:
+                 * handle is in non-blocking mode, so switch the handle as
+                 * fcntl(F_SETFL, O_NONBLOCK) does, not just the flag. */
+                if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) && non_blocking != is_non_blocking) {
+                    struct file_action_message fam;
+
+                    fam.fam_Action = file_action_set_blocking;
+                    fam.fam_Arg = !non_blocking;
+                    fam.fam_Error = 0;
+
+                    if ((*fd->fd_Action)(__clib4, fd, &fam) < 0) {
+                        __set_errno(fam.fam_Error);
+                        __fd_unlock(fd);
+                        goto out;
+                    }
+                }
+
+                if (non_blocking)
                     SET_FLAG(fd->fd_Flags, FDF_NON_BLOCKING);
                 else
                     CLEAR_FLAG(fd->fd_Flags, FDF_NON_BLOCKING);
