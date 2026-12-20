@@ -581,6 +581,11 @@ int __pthread_init_func(void) {
     inf->status = THREAD_STATE_RUNNING;
     NewMinList(&inf->cleanup);
 
+    /* The main thread's name starts as its task's name; pthread_setname_np()
+     * changes only this copy, never the task's own name. */
+    if (inf->task->pr_Task.tc_Node.ln_Name != NULL)
+        strncpy(inf->name, inf->task->pr_Task.tc_Node.ln_Name, NAMELEN - 1);
+
     /* Allocate signals for main thread */
     inf->cancel_signal = AllocSignal(-1);
     if (inf->cancel_signal == -1) {
