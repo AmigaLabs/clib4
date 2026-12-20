@@ -15,6 +15,7 @@ int ftruncate(int file_descriptor, off_t length) {
     off_t initial_position = 0;
     struct _clib4 *__clib4 = __CLIB4;
     BOOL isFdLocked = FALSE;
+    BOOL position_saved = FALSE;
 
     ENTER();
 
@@ -74,6 +75,7 @@ int ftruncate(int file_descriptor, off_t length) {
     }
 
     initial_position = (off_t) GetFilePosition(fd->fd_File);
+    position_saved = TRUE;
 
     if (ChangeFileSize(fd->fd_File, length, OFFSET_BEGINNING) == CHANGE_FILE_ERROR || IoErr() != OK) {
         D(("could not reduce file to size %ld", length));
@@ -88,7 +90,8 @@ out:
 
     /* ftruncate() may change the size of the file, but it may
        not change the current file position. */
-    ChangeFilePosition(fd->fd_File, initial_position, OFFSET_BEGINNING);
+    if (position_saved)
+        ChangeFilePosition(fd->fd_File, initial_position, OFFSET_BEGINNING);
 
     FreeDosObject(DOS_EXAMINEDATA, fib);
 
