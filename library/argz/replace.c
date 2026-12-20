@@ -48,18 +48,18 @@ argz_replace(char **argz, size_t *argz_len, const char *str, const char *with, u
     char *new_argz = NULL;
     size_t new_argz_len = 0;
     char *new_argz_iter = NULL;
+    size_t replacements = 0;
 
-    *replace_count = 0;
     new_argz_len = *argz_len;
 
     while (buf_len) {
         if (_buf_findstr(str, &buf_iter, &buf_len)) {
-            *replace_count += 1;
+            replacements++;
             new_argz_len += len_diff;
         }
     }
 
-    if (*replace_count) {
+    if (replacements) {
         new_argz = (char *) malloc(new_argz_len);
         if (!new_argz)
             return ENOMEM;
@@ -102,6 +102,9 @@ argz_replace(char **argz, size_t *argz_len, const char *str, const char *with, u
             *argz = NULL;
         }
         free(new_argz);
+
+        if (replace_count)
+            *replace_count += replacements;
     }
 
     return 0;
