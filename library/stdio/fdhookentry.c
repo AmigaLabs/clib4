@@ -78,9 +78,49 @@ static void __wait_console_input(struct _clib4 *__clib4, struct fd *fd, BPTR fil
  * waits between tries. A caught signal (^C included) ends the wait: with
  * the number of bytes written so far, or with EINTR if there are none.
  * Returns EOF with IoErr() set for any other failure, and EOF with
- * *error = EINTR when interrupted. */
+ * *error = EINTR when interrupted.
+ *
+ * POSIX: a write of up to PIPE_BUF bytes is not split: it waits until all of
+ * it fits. That needs to know how much the pipe holds, which this process
+ * can tell only for a pipe made by pipe() or pipe2() whose read end it has
+ * (pipe_id != 0): the PIPE: handler reports the bytes held as the read
+ * end's file size. */
 static int64_t
-write_blocking_pipe(struct _clib4 *__clib4, BPTR file, const char *data, LONG size, int *error) {
+pipe_bytes_held(struct _clib4 *__clib4, uint32 pipe_id) {
+    int64_t held = -1;
+    int i;
+
+    if (pipe_id == 0)
+        return -1;
+
+    __stdio_lock(__clib4);
+
+    for (i = 0; i < __clib4->__num_fd; i++) {
+        struct fd *other = __clib4->__fd[i];
+
+        if (other == NULL || FLAG_IS_CLEAR(other->fd_Flags, FDF_IN_USE))
+            continue;
+        if (other->fd_Original != NULL)
+            other = other->fd_Original;
+        if (other->fd_PipeId == pipe_id && other->fd_File != BZERO &&
+            FLAG_IS_SET(other->fd_Flags, FDF_READ) && FLAG_IS_CLEAR(other->fd_Flags, FDF_WRITE)) {
+            struct ExamineData *exd = ExamineObjectTags(EX_FileHandleInput, other->fd_File, TAG_DONE);
+
+            if (exd != NULL) {
+                held = (int64_t) exd->FileSize;
+                FreeDosObject(DOS_EXAMINEDATA, exd);
+            }
+            break;
+        }
+    }
+
+    __stdio_unlock(__clib4);
+
+    return held;
+}
+
+static int64_t
+write_blocking_pipe(struct _clib4 *__clib4, BPTR file, const char *data, LONG size, uint32 pipe_id, int *error) {
     uint32_t signals_caught = __clib4->__signals_caught;
     int64_t done = 0;
     LONG n;
@@ -91,10 +131,24 @@ write_blocking_pipe(struct _clib4 *__clib4, BPTR file, const char *data, LONG si
         return Write(file, (APTR) data, size);
 
     while (done < size) {
-        n = Write(file, (APTR) (data + done), size - done);
-        if (n > 0) {
-            done += n;
-            continue;
+        BOOL fits = TRUE;
+
+        if (done == 0 && size <= PIPE_BUF) {
+            int64_t held = pipe_bytes_held(__clib4, pipe_id);
+
+            if (held >= 0)
+                fits = (BOOL) (PIPE_CAPACITY - held >= (int64_t) size);
+        }
+
+        if (fits) {
+            n = Write(file, (APTR) (data + done), size - done);
+            if (n > 0) {
+                done += n;
+                continue;
+            }
+        } else {
+            n = -1;
+            SetIoErr(ERROR_WOULD_BLOCK);
         }
 
         if (n < 0 && IoErr() != ERROR_WOULD_BLOCK) {
@@ -351,7 +405,8 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                 if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) && FLAG_IS_CLEAR(fd->fd_Flags, FDF_NON_BLOCKING)) {
                     int error = 0;
 
-                    result = write_blocking_pipe(__clib4, file, fam->fam_Data, fam->fam_Size, &error);
+                    result = write_blocking_pipe(__clib4, file, fam->fam_Data, fam->fam_Size,
+                                                 (fd->fd_Original != NULL ? fd->fd_Original : fd)->fd_PipeId, &error);
                     if (result == EOF && error != 0) {
                         fam->fam_Error = error;
                         goto out;
