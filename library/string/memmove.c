@@ -16,15 +16,17 @@ memmove(void *dest, const void *src, size_t len) {
 
     assert((len == 0) || (dest != NULL && src != NULL && (int) len > 0));
 
+    /* A length of 0, or a move onto itself, has nothing to do. It is a
+       successful call: errno must not change (C11 7.5p3). */
+    if (len == 0 || dest == src)
+        goto out;
+
     if (dest == NULL || src == NULL) {
         __set_errno(EFAULT);
         goto out;
     }
 
-    if (len > 0 && dest != src) {
-        char *to = dest;
-        const char *from = src;
-
+    {
         DECLARE_UTILITYBASE();
         /* memmove will use Exec MoveMem that is ALWAYS optimized for any platform */
         MoveMem((APTR) src, dest, len);
