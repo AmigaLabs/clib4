@@ -772,12 +772,12 @@ select_waiter_end(struct _clib4 *__clib4, struct select_waiter *sw) {
 
 /* __check_abort_f() may leave __select() without returning: _exit() for a
  * break or an exit requested by another thread, or a signal handler that
- * longjmp()s. The waiter lives on this stack, so it leaves the list first
+ * longjmp()s, also one for a signal kill() left pending. The waiter lives on this stack, so it leaves the list first
  * whenever such a check can act, and comes back if the check returns. */
 static void
 select_check_abort(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *file_read_fds, int total_file_fd) {
     if (sw->signal != -1 &&
-        (__clib4->__exit_requested ||
+        (__clib4->__exit_requested || __clib4->__kill_pending != 0 ||
          (__clib4->__check_abort_enabled && (SetSignal(0, 0) & __clib4->__break_signal_mask) != 0))) {
         select_waiter_end(__clib4, sw);
         __check_abort_f(__clib4);
