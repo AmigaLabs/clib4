@@ -21,6 +21,11 @@ getrusage(int who, struct rusage *rusage) {
     ENTER();
     struct _clib4 *__clib4 = __CLIB4;
 
+    if (__clib4 == NULL) {
+        RETURN(-1);
+        return -1;
+    }
+
     if (rusage == NULL) {
         __set_errno_r(__clib4, EINVAL);
         RETURN(-1);
@@ -33,12 +38,6 @@ getrusage(int who, struct rusage *rusage) {
     long clock[2];
     int status = 0;
     struct TimerIFace *ITimer = __clib4->__ITimer;
-
-    if (__clib4 == NULL) {
-        __set_errno_r(__clib4, EINVAL);
-        RETURN(-1);
-        return -1;
-    }
 
     switch (who) {
         case RUSAGE_SELF: {
