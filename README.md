@@ -220,7 +220,7 @@ native sockets. The user doesn't need to change anything in the linux code. Ever
 
 To use `debug` functions you have to explicitly pass `DEBUG=true` to GNUMakefile.os4 and
 debug functions will be enabled
-If you want to use `gstabs` to non debug version of library you can use the flag `STABS=-gstabs` to GNUMakefile.
+If you want debug information in a non-debug build of the library you can pass `STABS=-g` to GNUMakefile.
 
 ### Misc
 

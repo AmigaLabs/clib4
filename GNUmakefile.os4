@@ -139,7 +139,7 @@ DLIBS :=
 ifndef DEBUG
 	OPTIMIZE += $(STABS) -DNDEBUG
 else
-	OPTIMIZE += -gstabs -DDEBUG
+	OPTIMIZE += -g -DDEBUG
 	DLIBS += $(BUILD_DIR)/lib/libdebug.a
 endif
 
