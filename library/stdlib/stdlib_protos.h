@@ -117,6 +117,20 @@ __check_abort_f(struct _clib4 *__clib4) {
 		__clib4->__exit_requested = FALSE;
 		_exit(__clib4->__exit_value);
 	}
+	/* Signals sent by kill() from another process (see kill.c) */
+	if (__clib4->__kill_pending != 0 &&
+		(struct Task *)__clib4->self == (IExec->FindTask)(NULL)) {
+		uint32 pending = __atomic_exchange_n(&__clib4->__kill_pending, 0, __ATOMIC_SEQ_CST);
+		int sig;
+
+		/* Bit sig, as sigmask() sets it */
+		for (sig = 1; sig < 32 && pending != 0; sig++) {
+			if (pending & (1U << sig)) {
+				pending &= ~(1U << sig);
+				raise(sig);
+			}
+		}
+	}
 	if (__clib4->__check_abort_enabled &&
 		(IDOS->CheckSignal)(__clib4->__break_signal_mask)) {
 		/* If we aren't on the main thread, skip it because checking it on ITIMER_TASK etc can run into a deadlock */

@@ -688,6 +688,10 @@ struct _clib4 {
      * gives the calling thread's own errno, or NULL for the main process and
      * any task that is no pthread; those use _errno above. */
     int *(*__thread_errno_hook)(void);
+    /* Signals another process sent with kill() (1 << signal, as sigmask()), other than
+     * the ones that map to Ctrl-C. The main process raises them at its next
+     * __check_abort_f(): any select()/poll() pass, I/O loop and the like. */
+    volatile uint32 __kill_pending;
 };
 
 #ifndef __getClib4
