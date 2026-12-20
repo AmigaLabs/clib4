@@ -489,6 +489,13 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
 
         case file_action_seek:
             SHOWMSG("file_action_seek");
+
+            /* A pipe has no file position: POSIX lseek() fails with ESPIPE. */
+            if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE)) {
+                fam->fam_Error = ESPIPE;
+                goto out;
+            }
+
             if (!FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY) && !FLAG_IS_SET(fd->fd_Flags, FDF_PATH_ONLY)) {
                 /* Reset error to OK */
                 fam->fam_Error = OK;
