@@ -683,6 +683,11 @@ struct _clib4 {
      * ending. Without libpthread both stay NULL. */
     int (*__thread_cancel_pending_hook)(void);
     void (*__thread_testcancel_hook)(void);
+
+    /* errno is per thread (POSIX): libpthread sets this to a function that
+     * gives the calling thread's own errno, or NULL for the main process and
+     * any task that is no pthread; those use _errno above. */
+    int *(*__thread_errno_hook)(void);
 };
 
 #ifndef __getClib4

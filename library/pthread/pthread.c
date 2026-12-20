@@ -526,13 +526,6 @@ _pthread_cond_broadcast(pthread_cond_t *cond, BOOL onlyfirst) {
 // Store the previous value (before pthread runtime takes over)
 static ThreadInfo *old_tls = NULL;
 
-/* _exit() on a thread other than the main one (struct _clib4's
- * __thread_exit_hook). The main thread is woken with a break, from the
- * task this library recorded for it at its start, so the wake does not
- * depend on the process identity in struct _clib4. The thread then ends as
- * pthread_exit() ends it, so a pthread_join() waiting for it returns. The
- * main thread, a task this library did not create, and a thread already
- * ending return, and _exit() removes the task as before. */
 /* poll()/select() (dos.h, __thread_cancel_pending_hook): does the calling
  * thread have a cancellation pending that it would act on? */
 static int __pthread_cancel_pending(void) {
@@ -541,6 +534,23 @@ static int __pthread_cancel_pending(void) {
     return inf != NULL && inf->canceled && inf->cancelstate == PTHREAD_CANCEL_ENABLE;
 }
 
+/* errno is per thread (dos.h, __thread_errno_hook): the calling thread's own
+ * errno, or NULL for the main thread and tasks this library did not start. */
+static int *__pthread_errno_location(void) {
+    ThreadInfo *inf = GetCurrentThreadInfo();
+
+    if (inf == NULL || inf == &threads[0])
+        return NULL;
+    return &inf->errno_value;
+}
+
+/* _exit() on a thread other than the main one (struct _clib4's
+ * __thread_exit_hook). The main thread is woken with a break, from the
+ * task this library recorded for it at its start, so the wake does not
+ * depend on the process identity in struct _clib4. The thread then ends as
+ * pthread_exit() ends it, so a pthread_join() waiting for it returns. The
+ * main thread, a task this library did not create, and a thread already
+ * ending return, and _exit() removes the task as before. */
 static void __pthread_exit_from_exit(void) {
     ThreadInfo *inf = GetCurrentThreadInfo();
 
@@ -613,6 +623,8 @@ int __pthread_init_func(void) {
     /* poll() and select() are cancellation points (dos.h). */
     __CLIB4->__thread_cancel_pending_hook = __pthread_cancel_pending;
     __CLIB4->__thread_testcancel_hook = pthread_testcancel;
+    /* errno is per thread (dos.h) */
+    __CLIB4->__thread_errno_hook = __pthread_errno_location;
 
     return TRUE;
 }
@@ -778,6 +790,9 @@ void __pthread_exit_func(void) {
         FreeSysObject(ASOT_PORT, timedTimerPort);
         timedTimerPort = NULL;
     }
+
+    /* No thread left: errno is the process's again */
+    __CLIB4->__thread_errno_hook = NULL;
 
     set_tls_register(NULL);
 }
