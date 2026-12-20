@@ -16,10 +16,9 @@ int pause(void) {
 		SHOWMSG("Received SIGINT");
 		raise(SIGINT);
 	}
-	if (signals & __clib4->_interrupting_alarm_signal) {
-		SetSignal(__clib4->_interrupting_alarm_signal, __clib4->_interrupting_alarm_signal); // reset signal
-	}
-	
+	/* Wait() has cleared _interrupting_alarm_signal: setting it again here would
+	   end the next sleep() or usleep() at once */
+
 	__set_errno_r(__clib4, EINTR);
 	
 	RETURN(-1);

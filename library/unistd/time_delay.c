@@ -28,7 +28,10 @@ __time_delay(ULONG timercmd, struct timeval *tv) {
 
     DECLARE_TIMEZONEBASE_R(__clib4);
 
-	SetSignal(0, SIGF_SINGLE);
+	/* Only a signal from now on interrupts this delay: one an earlier SIGALRM
+	   left (its handler has run, the timer process signalled while this thread
+	   was busy) must not end it at once */
+	SetSignal(0, SIGF_SINGLE | __clib4->_interrupting_alarm_signal);
     messagePort = AllocSysObjectTags(ASOT_PORT,
                                      ASOPORT_AllocSig, FALSE,
                                      ASOPORT_Signal,   SIGB_SINGLE,
@@ -69,7 +72,6 @@ __time_delay(ULONG timercmd, struct timeval *tv) {
             /* Return EINTR since the request has been interrupted by alarm */
             __set_errno_r(__clib4, EINTR);
             result = EINTR;
-            SetSignal(__clib4->_interrupting_alarm_signal, __clib4->_interrupting_alarm_signal); // reset signal
         } else {
             SHOWMSG("Received SIGBREAKF_CTRL_C. Reset it to set state");
             /* Reset SIGBREAKF_CTRL_C to set state since __check_abort can

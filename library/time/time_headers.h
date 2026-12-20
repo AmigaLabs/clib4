@@ -131,6 +131,23 @@ extern long long __year_to_secs(long long year, int *is_leap);
 extern int __month_to_secs(int month, int is_leap);
 extern int __setitimer(int which, const struct itimerval *new_value, struct itimerval *old_value);
 
+/* The ITIMER_REAL timer process (itimer_tasks.c) and its owner thread talk
+ * with these messages: the owner sends one and waits for the reply. */
+#define ITIMER_CMD_START   1    /* The start message: arm im_Value; replied with ITIMER_CMD_STARTED or 0 */
+#define ITIMER_CMD_STARTED 2
+#define ITIMER_CMD_SET     3    /* Arm im_Value (0 0 disarms); the reply has the old value */
+#define ITIMER_CMD_QUIT    4    /* Disarm and end; replied as the process's last act */
+
+struct itimer_msg {
+    struct Message im_Message;
+    int im_Command;
+    struct itimerval im_Value;
+};
+
+extern void __itimer_uptime(struct _clib4 *__clib4, struct timeval *tv);
+extern struct TimerNode *__itimer_find(struct _clib4 *__clib4, BOOL *on_timer);
+extern void __itimer_get(struct _clib4 *__clib4, struct TimerNode *node, struct itimerval *value);
+
 static inline void
 fix_datestamp(struct DateStamp *ds) {
     const LONG ticks_per_minute = 60 * TICKS_PER_SECOND;

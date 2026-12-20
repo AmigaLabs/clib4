@@ -1,5 +1,5 @@
 /*
- * $Id: time_itimer_tasks.c,v 1.0 2022-03-15 08:39:45 clib4devs Exp $
+ * $Id: time_itimer_tasks.c,v 1.1 2026-12-20 08:39:45 clib4devs Exp $
 */
 
 #ifndef _STDLIB_HEADERS_H
@@ -22,144 +22,238 @@
 #include "time_headers.h"
 #endif /* _TIME_HEADERS_H */
 
-int itimer_real_task() {
+/*
+ * The ITIMER_REAL timer of a thread is a process of its own (ITIMER_TASK),
+ * created by the first setitimer()/alarm() of that thread (setitimer.c).
+ *
+ * - The process owns its TimeRequest: nobody else sends, aborts or reads it.
+ * - The owner thread changes the timer only through messages (struct
+ *   itimer_msg) that it sends and waits for, so when setitimer() returns the
+ *   process has already taken the new value, and after setitimer() with 0 0
+ *   it raises no more SIGALRM.
+ * - A one-shot timer (it_interval 0 0) is not sent again when it expires:
+ *   timer.device zeroes the time of a request it returns, so sending it again
+ *   would expire at once, over and over. The process stays, disarmed, until
+ *   it is armed again or told to end: it ends only on ITIMER_CMD_QUIT (or
+ *   SIGBREAKF_CTRL_F from libpthread.a of older releases), so the owner's node
+ *   never points at a process that has gone.
+ * - SIGALRM is raised here, on this process: a handler runs here, while the
+ *   owner thread runs on (maybe on another core). Then the owner is signalled
+ *   with _interrupting_alarm_signal, which ends its pause(), sleep() and the
+ *   like with EINTR. A blocked SIGALRM stays pending (raise() keeps it), and
+ *   the timer goes on, as POSIX has it.
+ * - A handler here may call setitimer()/alarm()/getitimer(): setitimer.c sees
+ *   that it runs on the timer process and leaves the new value in tn_New,
+ *   which is armed as soon as the handler returns.
+ * - tn_Expire and tn_Value (read by getitimer() and the old value of
+ *   setitimer()) change under __itimer_semaphore.
+ */
+
+extern struct TimeRequest *TimeReq;
+
+static BOOL
+tv_isset(const struct timeval *tv) {
+    return tv->tv_sec != 0 || tv->tv_usec != 0;
+}
+
+void
+__itimer_uptime(struct _clib4 *__clib4, struct timeval *tv) {
+    DECLARE_TIMERBASE_R(__clib4);
+    struct TimeVal t = {0, 0};
+
+    if (ITimer != NULL)
+        GetUpTime(&t);
+    tv->tv_sec = t.Seconds;
+    tv->tv_usec = t.Microseconds;
+}
+
+/* The time left until the next expiry, and the interval. Under __itimer_semaphore. */
+void
+__itimer_get(struct _clib4 *__clib4, struct TimerNode *node, struct itimerval *value) {
+    struct timeval now;
+    int64_t left;
+
+    value->it_interval = node->tn_Value.it_interval;
+    value->it_value.tv_sec = 0;
+    value->it_value.tv_usec = 0;
+    if (!tv_isset(&node->tn_Expire))
+        return;
+
+    __itimer_uptime(__clib4, &now);
+    left = ((int64_t) node->tn_Expire.tv_sec - (int64_t) now.tv_sec) * 1000000 +
+           ((int64_t) node->tn_Expire.tv_usec - (int64_t) now.tv_usec);
+    /* Armed, and due: not 0 0, which would say disarmed */
+    if (left < 1)
+        left = 1;
+    value->it_value.tv_sec = (time_t) (left / 1000000);
+    value->it_value.tv_usec = (suseconds_t) (left % 1000000);
+}
+
+/* Under __itimer_semaphore */
+static void
+itimer_disarm(struct TimerNode *node, struct TimeRequest *tr, BOOL *armed) {
+    if (*armed) {
+        if (!CheckIO((struct IORequest *) tr))
+            AbortIO((struct IORequest *) tr);
+        WaitIO((struct IORequest *) tr);
+        *armed = FALSE;
+    }
+    node->tn_Expire.tv_sec = 0;
+    node->tn_Expire.tv_usec = 0;
+}
+
+/* Under __itimer_semaphore, disarmed */
+static void
+itimer_arm(struct _clib4 *__clib4, struct TimerNode *node, struct TimeRequest *tr, BOOL *armed, const struct timeval *tv) {
+    struct timeval now;
+
+    if (!tv_isset(tv))
+        return;
+
+    __itimer_uptime(__clib4, &now);
+    node->tn_Expire.tv_sec = now.tv_sec + tv->tv_sec + (now.tv_usec + tv->tv_usec) / 1000000;
+    node->tn_Expire.tv_usec = (now.tv_usec + tv->tv_usec) % 1000000;
+
+    tr->Request.io_Command = TR_ADDREQUEST;
+    tr->Time.Seconds = tv->tv_sec;
+    tr->Time.Microseconds = tv->tv_usec;
+    SetSignal(0, 1L << tr->Request.io_Message.mn_ReplyPort->mp_SigBit);
+    SendIO((struct IORequest *) tr);
+    *armed = TRUE;
+}
+
+int
+itimer_real_task(void) {
+    struct Process *thisTask = (struct Process *) FindTask(NULL);
+    struct TimerNode *node = (struct TimerNode *) thisTask->pr_Task.tc_UserData;
+    struct _clib4 *__clib4 = __CLIB4;
+    struct itimer_msg *start = (struct itimer_msg *) node->tn_Startup;
+    struct itimer_msg *quit = NULL;
+    struct MsgPort *port = NULL;
+    struct MsgPort *timer_port = NULL;
+    struct TimeRequest *tr = NULL;
+    BOOL armed = FALSE;
+    BOOL legacy_stop = FALSE;
+    uint32 port_mask, timer_mask;
+
     ENTER();
 
-    struct MsgPort *tmr_real_mp = NULL;
-    struct TimeRequest *tmr_real_tr = NULL;
-    ULONG wait_mask;
-    int status = RETURN_FAIL;
+    /* The owner waits for this process to end by this */
+    node->tn_ProcessID = thisTask->pr_ProcessID;
 
-    DECLARE_TIMERBASE();
-    DECLARE_TIMEZONEBASE();
-
-    struct Process *thisTask = (struct Process *) FindTask(NULL);
-    int which = (int) thisTask->pr_Task.tc_UserData;
-
-    struct _clib4 *__clib4 = __CLIB4;
-
-    SHOWPOINTER(__clib4);
-    SHOWVALUE(which);
-    SHOWVALUE(__clib4->tmr_time.it_value.tv_sec);
-    SHOWVALUE(__clib4->tmr_time.it_value.tv_usec);
-
-
-    SHOWMSG("AllocSysObjectTags ASOT_PORT");
-    /* Create itimer timers and message ports */
-	SetSignal(0, SIGF_SINGLE);
-    tmr_real_mp = AllocSysObjectTags(ASOT_PORT,
-                                     ASOPORT_Action, PA_SIGNAL,
-                                     ASOPORT_AllocSig, TRUE,
-                                     ASOPORT_Target, FindTask(NULL),
-                                     TAG_DONE);
-    if (!tmr_real_mp) {
-        goto out;
-    }
-    SHOWMSG("AllocSysObjectTags ASOT_IOREQUEST");
-    tmr_real_tr = AllocSysObjectTags(ASOT_IOREQUEST,
-                                     ASOIOR_ReplyPort, tmr_real_mp,
-                                     ASOIOR_Size, sizeof(struct TimeRequest),
-                                     TAG_END);
-    if (!tmr_real_tr) {
-        goto out;
+    port = AllocSysObjectTags(ASOT_PORT, TAG_DONE);
+    timer_port = AllocSysObjectTags(ASOT_PORT, TAG_DONE);
+    if (port != NULL && timer_port != NULL && TimeReq != NULL)
+        tr = AllocSysObjectTags(ASOT_IOREQUEST,
+                                ASOIOR_Duplicate, TimeReq,
+                                ASOIOR_Size, sizeof(struct TimeRequest),
+                                ASOIOR_ReplyPort, timer_port,
+                                TAG_END);
+    if (tr == NULL) {
+        if (timer_port != NULL)
+            FreeSysObject(ASOT_PORT, timer_port);
+        if (port != NULL)
+            FreeSysObject(ASOT_PORT, port);
+        start->im_Command = 0;
+        ReplyMsg(&start->im_Message);
+        RETURN(RETURN_FAIL);
+        return RETURN_FAIL;
     }
 
-    SHOWMSG("OpenDevice");
-    if (OpenDevice(TIMERNAME, UNIT_VBLANK, (struct IORequest *) tmr_real_tr, 0) != OK) {
-        goto out;
-    }
+    port_mask = 1L << port->mp_SigBit;
+    timer_mask = 1L << timer_port->mp_SigBit;
 
-    SHOWMSG("Setting Request");
-    tmr_real_tr->Request.io_Command = TR_ADDREQUEST;
-    tmr_real_tr->Time.Seconds = __clib4->tmr_time.it_value.tv_sec;
-    tmr_real_tr->Time.Microseconds = __clib4->tmr_time.it_value.tv_usec;
+    ObtainSemaphore(__clib4->__itimer_semaphore);
+    node->tn_Process = thisTask;
+    node->tn_Port = port;
+    node->tn_Value.it_interval = start->im_Value.it_interval;
+    itimer_arm(__clib4, node, tr, &armed, &start->im_Value.it_value);
+    ReleaseSemaphore(__clib4->__itimer_semaphore);
 
-    /* Loop until timer expires and restart or we interrupt it */
-    while (TRUE) {
-        /* Get current time of day */
-		gettimeofday(&__clib4->tmr_start_time, NULL);
-		/* Set wait mask */
-        wait_mask = SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_F | SIGBREAKF_CTRL_D | (1L << tmr_real_mp->mp_SigBit);
-        /* Reset signals */
-        /* Send timer request */
-        SendIO((struct IORequest *) tmr_real_tr);
-        /* Wait for signals */
-        uint32 signals = Wait(wait_mask);
-        /* Check for received signal */
-        if (signals & SIGBREAKF_CTRL_F || signals & SIGBREAKF_CTRL_C) {
-            SHOWMSG("SIGBREAKF_CTRL_F");
-            if (!CheckIO((struct IORequest *) tmr_real_tr)) {
-	            /* If request is complete... */
-            	AbortIO((struct IORequest *) tmr_real_tr);  /* clean up and remove reply */
-            }
-            WaitIO((struct IORequest *) tmr_real_tr);
-            SHOWMSG("Exit from SIGBREAKF_CTRL_F");
-            /* Exit from while */
-        	if (signals & SIGBREAKF_CTRL_C)
-        		SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
+    start->im_Command = ITIMER_CMD_STARTED;
+    ReplyMsg(&start->im_Message);
+    start = NULL;
+
+    while (quit == NULL) {
+        struct itimer_msg *msg;
+        uint32 signals = Wait(port_mask | timer_mask | SIGBREAKF_CTRL_F);
+
+        if (signals & SIGBREAKF_CTRL_F) {
+            /* libpthread.a of an older release ends the timer of a thread so,
+             * and then removes the node itself. */
+            legacy_stop = TRUE;
             break;
         }
 
-        if (signals & SIGBREAKF_CTRL_D) {
-            SHOWMSG("SIGBREAKF_CTRL_D");
-            /* This is used to reset the timer with new value without raising the signal */
-            if (!CheckIO((struct IORequest *) tmr_real_tr)) {
-	            /* If request is complete... */
-            	AbortIO((struct IORequest *) tmr_real_tr);  /* clean up and remove reply */
-            }
-            WaitIO((struct IORequest *) tmr_real_tr);
-            tmr_real_tr->Time.Seconds = __clib4->tmr_time.it_value.tv_sec;
-            tmr_real_tr->Time.Microseconds = __clib4->tmr_time.it_value.tv_usec;
-            SHOWMSG("Exit from SIGBREAKF_CTRL_D");
-        } else {
-            SHOWMSG("CheckIO");
-            if (!CheckIO((struct IORequest *) tmr_real_tr)) {
-	            AbortIO((struct IORequest *) tmr_real_tr);
-            }
-            WaitIO((struct IORequest *) tmr_real_tr);
-            tmr_real_tr->Time.Seconds += __clib4->tmr_time.it_interval.tv_sec;
-            tmr_real_tr->Time.Microseconds += __clib4->tmr_time.it_interval.tv_usec;
+        if (armed && CheckIO((struct IORequest *) tr) != NULL) {
+            WaitIO((struct IORequest *) tr);
+            armed = FALSE;
 
-            /* If SIGALRM is blocked kill the timer */
-            SHOWMSG("CHECK SIGALRM");
-            if (FLAG_IS_SET(__clib4->__signals_blocked, sigmask(SIGALRM))) {
-                break;
-            }
+            /* Periodic: arm the next period first, so the handler's time does not add up */
+            ObtainSemaphore(__clib4->__itimer_semaphore);
+            node->tn_Expire.tv_sec = 0;
+            node->tn_Expire.tv_usec = 0;
+            itimer_arm(__clib4, node, tr, &armed, &node->tn_Value.it_interval);
+            ReleaseSemaphore(__clib4->__itimer_semaphore);
 
             SHOWMSG("Raise SIGALRM");
-			/* raise must/should be called on the main process, not really possibel on AmigOS ? */
-			raise(SIGALRM);
+            raise(SIGALRM);
 
-			Signal((struct Task *) __clib4->self, (1L << tmr_real_mp->mp_SigBit));
+            /* A blocked SIGALRM stays pending and interrupts nothing */
+            if (FLAG_IS_CLEAR(__clib4->__signals_blocked, sigmask(SIGALRM)) &&
+                __clib4->__signal_handler_table[SIGALRM - SIGHUP] != SIG_IGN &&
+                node->tn_Owner != NULL)
+                Signal(node->tn_Owner, __clib4->_interrupting_alarm_signal);
 
-            SHOWMSG("CHECK SIGALRM AGAIN");
-            /* Check again if SIGALRM is blocked and then kill the timer. kill the timer also
-             * if timer was created via alarm()
-             */
-            if (which == -1 || FLAG_IS_SET(__clib4->__signals_blocked, sigmask(SIGALRM))) {
-                break;
+            /* The handler called setitimer()/alarm() */
+            ObtainSemaphore(__clib4->__itimer_semaphore);
+            if (node->tn_Changed) {
+                node->tn_Changed = FALSE;
+                itimer_disarm(node, tr, &armed);
+                node->tn_Value.it_interval = node->tn_New.it_interval;
+                itimer_arm(__clib4, node, tr, &armed, &node->tn_New.it_value);
             }
+            ReleaseSemaphore(__clib4->__itimer_semaphore);
+        }
+
+        while ((msg = (struct itimer_msg *) GetMsg(port)) != NULL) {
+            if (msg->im_Command == ITIMER_CMD_QUIT) {
+                quit = msg;
+                continue;
+            }
+
+            if (msg->im_Command == ITIMER_CMD_SET) {
+                struct itimerval old;
+
+                ObtainSemaphore(__clib4->__itimer_semaphore);
+                __itimer_get(__clib4, node, &old);
+                itimer_disarm(node, tr, &armed);
+                node->tn_Changed = FALSE;
+                node->tn_Value.it_interval = msg->im_Value.it_interval;
+                itimer_arm(__clib4, node, tr, &armed, &msg->im_Value.it_value);
+                ReleaseSemaphore(__clib4->__itimer_semaphore);
+
+                msg->im_Value = old;
+            }
+            ReplyMsg(&msg->im_Message);
         }
     }
 
-    status = RETURN_OK;
+    ObtainSemaphore(__clib4->__itimer_semaphore);
+    itimer_disarm(node, tr, &armed);
+    node->tn_Port = NULL;
+    ReleaseSemaphore(__clib4->__itimer_semaphore);
 
-out:
+    FreeSysObject(ASOT_IOREQUEST, tr);
+    FreeSysObject(ASOT_PORT, timer_port);
+    /* The owner sends nothing more once it sent ITIMER_CMD_QUIT */
+    FreeSysObject(ASOT_PORT, port);
 
-    /* Free itimer objects */
-    if (tmr_real_mp) {
-        SHOWMSG("FreeSysObject ASOT_PORT");
-        FreeSysObject(ASOT_PORT, tmr_real_mp);
-    }
+    /* The last act: the owner frees the node, and waits for this process to end */
+    if (quit != NULL)
+        ReplyMsg(&quit->im_Message);
+    (void) legacy_stop;
 
-    if (tmr_real_tr) {
-        if (tmr_real_tr->Request.io_Device != NULL) {
-            SHOWMSG("CloseDevice");
-            CloseDevice((struct IORequest *) tmr_real_tr);
-        }
-        SHOWMSG("FreeSysObject ASOT_IOREQUEST");
-        FreeSysObject(ASOT_IOREQUEST, tmr_real_tr);
-    }
-
-    return status;
+    RETURN(RETURN_OK);
+    return RETURN_OK;
 }

@@ -54,60 +54,6 @@ library_starts_threads(void) {
                            (lib->lib_Version == START_THREAD_VERSION && lib->lib_Revision >= START_THREAD_REVISION));
 }
 
-static APTR
-hook_function(struct Hook *hook, APTR userdata, struct Process *process) {
-    uint32 pid = (uint32) userdata;
-    (void) (hook);
-
-    if (process->pr_ProcessID == pid) {
-        return process;
-    }
-
-    return 0;
-}
-
-// This is duplicate of killitimer() present in clib4 but is needed since it isn't exposed into interface
-static void killitimer_by_thread(uint32 threadID) {
-    struct _clib4 *__clib4 = __CLIB4;
-    struct TimerNode *node, *next;
-    
-    /* Scan the timer list for timers belonging to the specified thread */
-    for (node = (struct TimerNode *)__clib4->tmr_real_list.mlh_Head;
-         (next = (struct TimerNode *)node->tn_Node.mln_Succ) != NULL;
-         node = next) {
-        
-        if (node->tn_ThreadID == threadID) {
-            struct Hook h = {{NULL, NULL}, (HOOKFUNC) hook_function, NULL, NULL};
-            int32 pid, process;
-            
-            pid = node->tn_Process->pr_ProcessID;
-            /* Scan for process */
-            process = ProcessScan(&h, (CONST_APTR) pid, 0);
-            D(("Scan for process %ld (%ld) of thread %lu..\n", process, pid, threadID));
-            
-            while (process > 0) {
-                D(("Waiting for process %ld to close..\n", pid));
-                /* Send a SIGBREAKF_CTRL_F signal until the timer task return in Wait and can get the signal */
-                Signal((struct Task *)node->tn_Process, SIGBREAKF_CTRL_F);
-                process = ProcessScan(&h, (CONST_APTR) pid, 0);
-                Delay(10);
-            }
-            
-            SHOWMSG("Process closed.. Wait For Child\n");
-            /* Not implemented by dos.library 53.x (raises an AG_Obsolete alert);
-             * the loop above already waited for the process to go away. */
-            if (((struct Library *) IDOS->Data.LibBase)->lib_Version >= 54)
-                WaitForChildExit(pid);
-            SHOWMSG("Done\n");
-            
-            /* Remove from list and free */
-            Remove((struct Node *)&node->tn_Node);
-            FreeVec(node);
-			node = NULL;
-        }
-    }
-}
-
 /*
  * __clib4_swapcall(self, swapfn, sss, body, arg): swapfn(self, sss), the
  * exec StackSwap; then body(arg) on the stack it moved to; then swapfn(self,
@@ -308,14 +254,11 @@ ThreadBody(ThreadInfo *inf) {
         }
     }
 
-    /*  If we have timer running tasks for this thread, stop them before exit  */
-    if (!IsMinListEmpty(&__clib4->tmr_real_list)) {
-        uint32 currentThreadID = (uint32)FindTask(NULL);
+    /* End this thread's setitimer()/alarm() timer, if it has one. clib4.library
+     * does it: the timer process and its node are its own business. */
+    if (!IsMinListEmpty(&__clib4->tmr_real_list) && __clib4->__itimer_kill != NULL) {
         D(("StarterFunc: thread %s has timers, killing them\n", inf->name));
-        /* Block SIGALRM signal from raise */
-        sigblock(SIGALRM);
-        /* Kill itimer for current thread */
-        killitimer_by_thread(currentThreadID);
+        __clib4->__itimer_kill();
         D(("StarterFunc: thread %s timers killed\n", inf->name));
     }
 

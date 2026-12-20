@@ -90,6 +90,9 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
         .tgoto_buf = {0},
         /* Initialize pipe semaphore */
         .__pipe_semaphore = __create_semaphore(),
+        /* ITIMER_REAL timers and sigtimedwait() waiters */
+        .__itimer_semaphore = __create_semaphore(),
+        .__itimer_kill = killitimer,
         /* Initialize random signal and state */
         .__random_lock = __create_semaphore(),
         .n = 31,
@@ -175,7 +178,7 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
         __clib4->__shm_tracking[_i].addr = NULL;
     }
 
-    if (!__clib4->__random_lock || !__clib4->__pipe_semaphore) {
+    if (!__clib4->__random_lock || !__clib4->__pipe_semaphore || !__clib4->__itimer_semaphore) {
         goto out;
     }
 
@@ -289,6 +292,9 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
     /* Initialize timer list */
     NewList((struct List *)&__clib4->tmr_real_list);
 
+    /* Threads in sigtimedwait() */
+    NewList((struct List *)&__clib4->__sigwaiters);
+
     /* Threads waiting in select()/poll() on a pipe() */
     NewList((struct List *)&__clib4->__pipe_waiters);
 
@@ -393,6 +399,8 @@ reent_exit(struct _clib4 *__clib4) {
         /* Remove pipe semaphore */
         SHOWMSG("Delete __pipe_semaphore semaphore");
         __delete_semaphore(__clib4->__pipe_semaphore);
+        /* Remove timer semaphore */
+        __delete_semaphore(__clib4->__itimer_semaphore);
         /* Free dl stuff */
         const struct ElfIFace *IElf = __IElf;
 

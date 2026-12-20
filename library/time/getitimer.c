@@ -10,31 +10,6 @@
 #include "time_headers.h"
 #endif /* _TIME_HEADERS_H */
 
-static int
-timeval_subtract(struct timeval *result, struct timeval *x, struct timeval *y) {
-    /* Work on copies to avoid corrupting the input parameters. */
-    struct timeval yy = *y;
-
-    /* Perform the carry for the later subtraction by updating yy. */
-    if (x->tv_usec < yy.tv_usec) {
-        int nsec = (yy.tv_usec - x->tv_usec) / 1000000 + 1;
-        yy.tv_usec -= 1000000 * nsec;
-        yy.tv_sec += nsec;
-    }
-    if (x->tv_usec - yy.tv_usec > 1000000) {
-        int nsec = (yy.tv_usec - x->tv_usec) / 1000000;
-        yy.tv_usec += 1000000 * nsec;
-        yy.tv_sec -= nsec;
-    }
-
-    /* Compute the time remaining to wait.
-       tv_usec is certainly positive. */
-    result->tv_sec = x->tv_sec - yy.tv_sec;
-    result->tv_usec = x->tv_usec - yy.tv_usec;
-    /* Return 1 if result is negative. */
-    return x->tv_sec < yy.tv_sec;
-}
-
 int
 getitimer(int which, struct itimerval *curr_value) {
     struct _clib4 *__clib4 = __CLIB4;
@@ -51,14 +26,16 @@ getitimer(int which, struct itimerval *curr_value) {
 
     switch (which) {
         case ITIMER_REAL: {
-            struct timeval tv, result;
-            /* Get current time of day */
-            gettimeofday(&tv, NULL);
-            timeval_subtract(&result, &tv, &__clib4->tmr_start_time);
-            curr_value->it_value.tv_sec = result.tv_sec;
-            curr_value->it_value.tv_usec = result.tv_usec;
-            curr_value->it_interval.tv_sec = __clib4->tmr_time.it_interval.tv_sec;
-            curr_value->it_interval.tv_usec = __clib4->tmr_time.it_interval.tv_usec;
+            struct TimerNode *node;
+            BOOL on_timer;
+
+            /* The time left, not the time gone; 0 0 when disarmed */
+            memset(curr_value, 0, sizeof(*curr_value));
+            ObtainSemaphore(__clib4->__itimer_semaphore);
+            node = __itimer_find(__clib4, &on_timer);
+            if (node != NULL && node->tn_Port != NULL)
+                __itimer_get(__clib4, node, curr_value);
+            ReleaseSemaphore(__clib4->__itimer_semaphore);
         }
             break;
         case ITIMER_VIRTUAL:

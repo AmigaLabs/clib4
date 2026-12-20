@@ -6,28 +6,49 @@
 #include "unistd_headers.h"
 #endif /* _UNISTD_HEADERS_H */
 
+#ifndef PROTO_TIMER_H
+#include <proto/timer.h>
+#endif /* PROTO_TIMER_H */
+
+#include <signal.h>
+
 unsigned int
 sleep(unsigned int seconds) {
     ENTER();
 
     struct _clib4 *__clib4 = __CLIB4;
-    int microseconds = seconds * 1000000;
-    unsigned int result;
+    DECLARE_TIMERBASE_R(__clib4);
+    struct TimeVal t0 = {0, 0}, t1 = {0, 0};
+    unsigned int result = 0;
+    int error;
 
     SHOWVALUE(seconds);
-    SHOWVALUE(microseconds);
 
     struct timeval tv;
-    tv.tv_sec = 0;
-    tv.tv_usec = microseconds;
+    tv.tv_sec = seconds;
+    tv.tv_usec = 0;
 
-    result = __time_delay(TR_ADDREQUEST, &tv); // EINTR can be returned inside the call
+    if (ITimer != NULL)
+        GetUpTime(&t0);
 
-    if (result == EINTR) {
-        /* If a timer has been interrupted by a SIGALRM do we have to exit like on Linux?
-         * At moment EINTR is returned only if we got an alarm() signal
-         */
-        _exit(RETURN_ERROR);
+    error = __time_delay(TR_ADDREQUEST, &tv); // EINTR can be returned inside the call
+
+    if (error == EINTR) {
+        /* Ended by a SIGALRM. Without a handler, its default action ends
+         * the program, as on Linux. With one (it has run), sleep() returns
+         * the seconds that were left, as POSIX has it. */
+        if (__clib4->__signal_handler_table[SIGALRM - SIGHUP] == SIG_DFL)
+            _exit(RETURN_ERROR);
+
+        if (ITimer != NULL) {
+            uint64 slept;
+
+            GetUpTime(&t1);
+            slept = ((uint64) t1.Seconds * 1000000 + t1.Microseconds) - ((uint64) t0.Seconds * 1000000 + t0.Microseconds);
+            if (slept < (uint64) seconds * 1000000)
+                /* Rounded to the nearest second, as glibc does */
+                result = (unsigned int) (((uint64) seconds * 1000000 - slept + 500000) / 1000000);
+        }
     }
 
     __check_abort_f(__clib4);
