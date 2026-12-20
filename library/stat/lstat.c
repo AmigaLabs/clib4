@@ -20,6 +20,7 @@ lstat(const char *path_name, struct stat *st) {
     struct Lock *fl;
     int result = ERROR;
     struct ExamineData *fib = NULL;
+    struct ExamineData device_info;
     BPTR file_lock = BZERO;
     int link_length = -1;
     struct _clib4 *__clib4 = __CLIB4;
@@ -79,9 +80,19 @@ lstat(const char *path_name, struct stat *st) {
 
     file_lock = __lock(path_name, SHARED_LOCK, &link_length, NULL, 0);
     if (file_lock == BZERO && link_length < 0) {
+        LONG error = IoErr();
+
+        /* NIL: and handlers such as CON: cannot be locked, but exist. */
+        if (__examine_device_name(path_name, error, &device_info)) {
+            __convert_file_info_to_stat(NULL, &device_info, st);
+
+            result = OK;
+            goto out;
+        }
+
         SHOWMSG("that didn't work");
 
-        __set_errno_r(__clib4, __translate_access_io_error_to_errno(IoErr()));
+        __set_errno_r(__clib4, __translate_access_io_error_to_errno(error));
         goto out;
     }
 
