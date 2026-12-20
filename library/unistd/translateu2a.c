@@ -42,6 +42,56 @@
 
 // extern int __search_expand_command_path(char const **name_ptr, char *replacement_buffer, size_t replacement_buffer_size);
 
+/* Resolve the "." and ".." components of an absolute Unix path name
+   ('/foo/./bar/../baz' -> '/foo/baz'), dropping empty components and
+   trailing slashes. ".." of the root directory is the root directory
+   itself, so '/foo/../..' and '/..' become '/'. The result is written to
+   'out', which may be the same buffer as 'name' (it is never longer than
+   'name'); returns its length. */
+size_t
+__normalize_absolute_unix_path_name(const char *name, size_t len, char *out) {
+    size_t i = 0, j = 0;
+
+    while (i < len) {
+        size_t start, component_len;
+
+        while (i < len && name[i] == '/')
+            i++;
+
+        start = i;
+
+        while (i < len && name[i] != '/')
+            i++;
+
+        component_len = i - start;
+
+        if (component_len == 0 || (component_len == 1 && name[start] == '.'))
+            continue;
+
+        if (component_len == 2 && name[start] == '.' && name[start + 1] == '.') {
+            /* Remove the last component written, with its leading slash. */
+            while (j > 0 && out[j - 1] != '/')
+                j--;
+
+            if (j > 0)
+                j--;
+
+            continue;
+        }
+
+        out[j++] = '/';
+        memmove(&out[j], &name[start], component_len);
+        j += component_len;
+    }
+
+    if (j == 0)
+        out[j++] = '/';
+
+    out[j] = '\0';
+
+    return j;
+}
+
 int
 __translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translation_info *nti) {
 
@@ -309,6 +359,13 @@ __translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translati
 
         /* Check for absolute path. */
         if (name[0] == '/') {
+            /* Resolve '.' and '..' first: the first component becomes the
+               volume name below, and AmigaDOS cannot go above a volume's root
+               ('/foo/../bar' is '/bar', and '/..' is '/'). */
+            len = __normalize_absolute_unix_path_name(name, len, replace);
+            name = replace;
+            D(("name = '%s' (line %ld)", name, __LINE__));
+
             if (len == 1) {
                 SHOWMSG("this is the root directory");
 
