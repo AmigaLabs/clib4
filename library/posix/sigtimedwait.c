@@ -1,172 +1,230 @@
-
 /*
- * $Id: sigtimedwait.c,v 1.0 2024-08-30 14:58:00 clib4devs Exp $
+ * $Id: sigtimedwait.c,v 1.1 2026-12-20 14:58:00 clib4devs Exp $
 */
 
 #ifndef _SIGNAL_HEADERS_H
 #include "signal_headers.h"
 #endif /* _SIGNAL_HEADERS_H */
 
-static void
-ignore_signal(int sig) {
-    struct _clib4 *__clib4 = __CLIB4;
-    SHOWMSG("Remember the signal.");
-    __clib4->__was_sig = sig;
+#ifndef PROTO_TIMER_H
+#include <proto/timer.h>
+#endif /* PROTO_TIMER_H */
+
+#include <string.h>
+
+/*
+ * sigtimedwait() takes a signal of the set that is pending, or waits for one,
+ * or for the timeout. The signals of the set are blocked while it waits, so
+ * raise() (also from another thread, the SIGALRM of a timer process, or a
+ * kill() from another program, raised at __check_abort_f()) keeps them
+ * pending in local_raised_signals_blocked instead of running a handler, and
+ * signals this thread (__sigwait_ring()). The timeout is a timer.device
+ * request of this call: no interval timer, so setitimer()/alarm() of the
+ * program are left as they are.
+ */
+
+extern struct TimeRequest *TimeReq;
+
+void
+__sigwait_ring(struct _clib4 *__clib4, int sig) {
+    struct __sigwaiter *sw;
+
+    if (__clib4->__itimer_semaphore == NULL)
+        return;
+
+    ObtainSemaphore(__clib4->__itimer_semaphore);
+    for (sw = (struct __sigwaiter *) __clib4->__sigwaiters.mlh_Head;
+         sw->sw_Node.mln_Succ != NULL;
+         sw = (struct __sigwaiter *) sw->sw_Node.mln_Succ) {
+        if (sw->sw_Mask & (1U << sig))
+            Signal(sw->sw_Task, sw->sw_Signal);
+    }
+    ReleaseSemaphore(__clib4->__itimer_semaphore);
+}
+
+/* Take the lowest pending signal of mask out of *pending; 0 if none */
+static int
+take_signal(volatile int *pending, uint32 mask) {
+    int cur = __atomic_load_n(pending, __ATOMIC_SEQ_CST);
+
+    while (((uint32) cur & mask) != 0) {
+        int sig = __builtin_ctz((uint32) cur & mask);
+
+        if (__atomic_compare_exchange_n(pending, &cur, (int) ((uint32) cur & ~(1U << sig)),
+                                        FALSE, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+            return sig;
+    }
+
+    return 0;
 }
 
 static int
-do_sigtimedwait(struct _clib4 *__clib4,const sigset_t *set, siginfo_t *info, const struct timespec64 *timeout) {
-	sigset_t tmp_mask;
-    struct sigaction saved[NSIG];
-    struct sigaction action;
-	struct itimerval it_val = {0};
-    int save_errno;
-    int this;
+take_pending(struct _clib4 *__clib4, uint32 mask) {
+    int sig = take_signal((volatile int *) &__clib4->local_raised_signals_blocked, mask);
 
-	ENTER();
+    /* kill() from another program, before __check_abort_f() raised it */
+    if (sig == 0 && (struct Task *) __clib4->self == FindTask(NULL))
+        sig = take_signal((volatile int *) &__clib4->__kill_pending, mask);
 
-	SHOWPOINTER(set);
-	SHOWPOINTER(info);
-	SHOWPOINTER(timeout);
-
-	/* Check if current thread already has a timer running */
-	if(!IsMinListEmpty(&__clib4->tmr_real_list)) {
-		uint32 currentThreadID = (uint32)FindTask(NULL);
-		struct TimerNode *node;
-		for (node = (struct TimerNode *)__clib4->tmr_real_list.mlh_Head;
-			 node->tn_Node.mln_Succ != NULL;
-			 node = (struct TimerNode *)node->tn_Node.mln_Succ) {
-			if (node->tn_ThreadID == currentThreadID) {
-				SHOWMSG("A timer task is already running for this thread");
-				timeout = NULL;
-				break;
-			}
-		}
-	}
-
-    /* Prepare set.  */
-    sigfillset(&tmp_mask);
-    /* Unblock all signals in the SET and register our nice handler.  */
-    action.sa_handler = ignore_signal;
-    action.sa_flags = 0;
-    sigfillset(&action.sa_mask);    /* Block all signals for handler.  */
-    /* Make sure we recognize error conditions by setting WAS_SIG to a
-       value which does not describe a legal signal number.  */
-    __clib4->__was_sig = -1;
-    for (this = 1; this < NSIG; ++this) {
-        /* Check if this thread has a timer for SIGALRM */
-        int hasTimer = 0;
-        if (!IsMinListEmpty(&__clib4->tmr_real_list)) {
-            uint32 currentThreadID = (uint32)FindTask(NULL);
-            struct TimerNode *node;
-            for (node = (struct TimerNode *)__clib4->tmr_real_list.mlh_Head;
-                 node->tn_Node.mln_Succ != NULL;
-                 node = (struct TimerNode *)node->tn_Node.mln_Succ) {
-                if (node->tn_ThreadID == currentThreadID) {
-                    hasTimer = 1;
-                    break;
-                }
-            }
-        }
-        
-        if (sigismember(set, this) || (hasTimer && this == SIGALRM)) {
-            /* Unblock this signal.  */
-            sigdelset(&tmp_mask, this);
-            /* Register temporary action handler.  */
-            if (sigaction(this, &action, &saved[this]) != 0)
-                goto restore_handler;
-        }
-	}
-	/* Prepare a timmer if timeout is requested */
-	if( timeout ) {
-		if (!sigismember(set, SIGALRM)) {
-			SHOWMSG("SIGLARM NOT prssent");
-			sigdelset(&tmp_mask, SIGALRM);
-			if ( sigaction(SIGALRM, &action, NULL) != 0)
-        		goto restore_handler;
-		}
-
-		it_val.it_value.tv_sec		= timeout->tv_sec;
-		it_val.it_value.tv_usec  	= timeout->tv_nsec / 1000;
-
-		if (setitimer(ITIMER_REAL, &it_val, NULL ) == -1 ) {
-			SHOWMSG("error calling setitimer()");
-			goto restore_handler;
-		}
-	}
-
-	/* Check that raise blocked signal aren't present */
-	if( __clib4->local_raised_signals_blocked ) {
-		for (this = 1; this < NSIG; ++this) {
-			if (FLAG_IS_SET(__clib4->__signals_blocked, sigmask(this))) {
-				CLEAR_FLAG(__clib4->__signals_blocked, sigmask(this));
-
-				D(("Re-raise blocked signe %d",this));
-				raise(this);
-			}
-		}
-	}
-	else {
-		/* Now we can wait for signals.  */
-		sigsuspend(&tmp_mask);	
-	}
-
-	if( timeout ) {
-		if (!sigismember(set, SIGALRM)) {
-			sigaction(SIGALRM,NULL, NULL);
-		}
-	}
-restore_handler:
-    save_errno = errno;
-    while (--this >= 1)
-        if (sigismember(set, this))
-            /* We ignore errors here since we must restore all handlers.  */
-            sigaction(this, &saved[this], NULL);
-    __set_errno(save_errno);
-    /* Store the result and return.  */
-	if( info ) {
-		info->si_signo = __clib4->__was_sig;
-	}
-	/* Check if it ran into a timeout */
-	if(__clib4->__was_sig ==  SIGALRM ) {
-		__set_errno(EAGAIN);
-
-		__clib4->__was_sig = -1;
-	}
-	else if( timeout ) {
-		it_val.it_value.tv_sec		= 0;
-    	it_val.it_value.tv_usec  	= 0;
-		it_val.it_interval			= it_val.it_value;
-		
-		if (setitimer(ITIMER_REAL, &it_val, NULL ) == -1 ) {
-	        SHOWMSG("error canceling setitimer()");
-    	    exit(1);
-		}
-	}
-
-	RETURN(__clib4->__was_sig);
-
-    return __clib4->__was_sig;
+    return sig;
 }
 
 int
 sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *timeout) {
     struct _clib4 *__clib4 = __CLIB4;
+    struct __sigwaiter waiter;
+    struct MsgPort *timer_port = NULL;
+    struct TimeRequest *tr = NULL;
+    BOOL timer_sent = FALSE;
+    BOOL timed_out = FALSE;
+    int8 wait_signal = -1;
+    uint32 mask, newly_blocked;
+    int sig = 0, error = 0, this;
 
-	ENTER();
+    ENTER();
 
-	SHOWPOINTER(set);
-	SHOWPOINTER(info);
-	SHOWPOINTER(timeout);
+    SHOWPOINTER(set);
+    SHOWPOINTER(info);
+    SHOWPOINTER(timeout);
 
-	struct timespec64 ts64;
+    if (set == NULL) {
+        __set_errno_r(__clib4, EFAULT);
+        RETURN(-1);
+        return -1;
+    }
+
+    if (timeout != NULL && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L)) {
+        __set_errno_r(__clib4, EINVAL);
+        RETURN(-1);
+        return -1;
+    }
+
+    /* SIGKILL and SIGSTOP cannot be waited for */
+    mask = (uint32) *set & ~((1U << SIGKILL) | (1U << SIGSTOP) | 1U);
+
+    /* Pending already: no need to wait */
+    sig = take_pending(__clib4, mask);
+    if (sig != 0)
+        goto out;
+
+    /* A zero timeout polls */
+    if (timeout != NULL && timeout->tv_sec == 0 && timeout->tv_nsec == 0) {
+        error = EAGAIN;
+        goto out;
+    }
+
+    wait_signal = AllocSignal(-1);
+    if (wait_signal == -1) {
+        error = EAGAIN;
+        goto out;
+    }
+
     if (timeout != NULL) {
-        ts64 = valid_timespec_to_timespec64(*timeout);
+        timer_port = AllocSysObjectTags(ASOT_PORT, TAG_DONE);
+        if (timer_port != NULL && TimeReq != NULL)
+            tr = AllocSysObjectTags(ASOT_IOREQUEST,
+                                    ASOIOR_Duplicate, TimeReq,
+                                    ASOIOR_Size, sizeof(struct TimeRequest),
+                                    ASOIOR_ReplyPort, timer_port,
+                                    TAG_END);
+        if (tr == NULL) {
+            error = EAGAIN;
+            goto out;
+        }
+    }
 
-		/* __sigsuspend should be a cancellation point.  */
-		return do_sigtimedwait(__clib4, set, info, &ts64);
-	}
+    /* Signals raised from now on stay pending, and ring this thread */
+    waiter.sw_Task = FindTask(NULL);
+    waiter.sw_Mask = mask;
+    waiter.sw_Signal = 1U << wait_signal;
+    SetSignal(0, waiter.sw_Signal);
+    ObtainSemaphore(__clib4->__itimer_semaphore);
+    AddTail((struct List *) &__clib4->__sigwaiters, (struct Node *) &waiter.sw_Node);
+    ReleaseSemaphore(__clib4->__itimer_semaphore);
+    newly_blocked = mask & ~(uint32) __atomic_fetch_or(&__clib4->__signals_blocked, (int) mask, __ATOMIC_SEQ_CST);
 
-	/* __sigsuspend should be a cancellation point.  */
-	return do_sigtimedwait(__clib4, set, info, NULL);
+    if (tr != NULL) {
+        /* Rounded up: 1 ns waits 1 us, not 0 */
+        tr->Request.io_Command = TR_ADDREQUEST;
+        tr->Time.Seconds = timeout->tv_sec + (timeout->tv_nsec + 999) / 1000000000L;
+        tr->Time.Microseconds = ((timeout->tv_nsec + 999) / 1000) % 1000000;
+        SendIO((struct IORequest *) tr);
+        timer_sent = TRUE;
+    }
+
+    for (;;) {
+        uint32 signals;
+
+        sig = take_pending(__clib4, mask);
+        if (sig != 0)
+            break;
+        if (timed_out) {
+            error = EAGAIN;
+            break;
+        }
+
+        signals = Wait(waiter.sw_Signal | SIGBREAKF_CTRL_C | (tr != NULL ? 1U << timer_port->mp_SigBit : 0));
+
+        if (tr != NULL && (signals & (1U << timer_port->mp_SigBit)) && CheckIO((struct IORequest *) tr) != NULL) {
+            WaitIO((struct IORequest *) tr);
+            timer_sent = FALSE;
+            /* One more look at what is pending, then EAGAIN */
+            timed_out = TRUE;
+        }
+
+        if (signals & SIGBREAKF_CTRL_C) {
+            if (mask & (1U << SIGINT)) {
+                sig = SIGINT;
+                break;
+            }
+            /* Left for __check_abort() to see */
+            SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
+            error = EINTR;
+            break;
+        }
+    }
+
+    if (timer_sent) {
+        if (CheckIO((struct IORequest *) tr) == NULL)
+            AbortIO((struct IORequest *) tr);
+        WaitIO((struct IORequest *) tr);
+    }
+
+    ObtainSemaphore(__clib4->__itimer_semaphore);
+    Remove((struct Node *) &waiter.sw_Node);
+    ReleaseSemaphore(__clib4->__itimer_semaphore);
+
+    /* Unblock what this call blocked; what was raised meanwhile and is not
+       taken is delivered now, as it would have been without the wait */
+    __atomic_fetch_and(&__clib4->__signals_blocked, (int) ~newly_blocked, __ATOMIC_SEQ_CST);
+    for (this = 1; this < NSIG; this++) {
+        if ((newly_blocked & (1U << this)) &&
+            take_signal((volatile int *) &__clib4->local_raised_signals_blocked, 1U << this) != 0)
+            raise(this);
+    }
+
+out:
+
+    if (tr != NULL)
+        FreeSysObject(ASOT_IOREQUEST, tr);
+    if (timer_port != NULL)
+        FreeSysObject(ASOT_PORT, timer_port);
+    if (wait_signal != -1) {
+        SetSignal(0, 1U << wait_signal);
+        FreeSignal(wait_signal);
+    }
+
+    if (sig == 0) {
+        __set_errno_r(__clib4, error != 0 ? error : EAGAIN);
+        RETURN(-1);
+        return -1;
+    }
+
+    if (info != NULL) {
+        memset(info, 0, sizeof(*info));
+        info->si_signo = sig;
+    }
+
+    RETURN(sig);
+    return sig;
 }

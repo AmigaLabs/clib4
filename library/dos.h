@@ -23,11 +23,28 @@
 #include <exec/lists.h>
 #include <exec/semaphores.h>
 
-/* Node structure for timer list */
+/* Node structure for timer list. One per thread that armed an ITIMER_REAL
+ * timer (setitimer(), alarm()); the list is __clib4->tmr_real_list, guarded
+ * by __clib4->__itimer_semaphore. The node, its reply port and the timer
+ * process belong to the owner thread, which created them and is the only one
+ * that sends commands and removes the node; the timer process stays alive,
+ * disarmed, until the owner removes the node (see itimer_tasks.c). */
 struct TimerNode {
     struct MinNode tn_Node;
     struct Process *tn_Process;    /* The timer process */
     uint32 tn_ThreadID;            /* The thread ID that created this timer */
+    /* Only clib4.library itself uses what follows: libpthread.a of older
+       releases knows the three fields above, and stops a timer process
+       with SIGBREAKF_CTRL_F, which this one still honours. */
+    struct MsgPort *tn_Port;       /* The timer process's command port, NULL once it has gone */
+    struct MsgPort *tn_ReplyPort;  /* The owner's port for the replies */
+    struct Task *tn_Owner;         /* The owner thread, woken when SIGALRM is raised */
+    struct itimerval tn_Value;     /* it_interval as armed; it_value unused */
+    struct timeval tn_Expire;      /* Uptime of the next expiry, 0 0 while disarmed */
+    BOOL tn_Changed;               /* tn_New was set by a handler on the timer process */
+    struct itimerval tn_New;
+    uint32 tn_ProcessID;           /* Of tn_Process, to wait for its end */
+    void *tn_Startup;              /* The owner's start message, while it starts */
 };
 
 /* Category name handling variables.  */
@@ -697,6 +714,16 @@ struct _clib4 {
      * such a pipe, or closing its write end, signals the ones that wait on
      * it (__pipe_ring()), so they need not poll for it tick by tick. */
     struct MinList __pipe_waiters;
+
+    /* Guards tmr_real_list, the timer state in its nodes, and __sigwaiters */
+    void *__itimer_semaphore;
+    /* Threads in sigtimedwait()/sigwait()/sigwaitinfo() (struct __sigwaiter on
+     * their stacks). raise() of a signal they wait for, which is blocked so
+     * that it stays pending, signals them. */
+    struct MinList __sigwaiters;
+    /* clib4.library's own way to remove the calling thread's ITIMER_REAL
+     * timer: libpthread.a calls it when a thread ends. */
+    void (*__itimer_kill)(void);
 };
 
 #ifndef __getClib4
