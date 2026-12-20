@@ -214,8 +214,13 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                         /* result == 0: true EOF (write-end closed) — leave as-is */
                     } else {
                         /* Blocking: loop with 50 ms WaitForChar until data or EOF,
-                           or until a signal is caught (^C included) */
+                           or until a signal is caught (^C included). A PIPE: handle
+                           in blocking mode waits inside the handler for data, where
+                           no signal reaches it, so the handle reads in non-blocking
+                           mode here and is put back afterwards. */
                         uint32_t signals_caught = __clib4->__signals_caught;
+                        int32 mode = SetBlockingMode(file, SBM_NON_BLOCKING);
+                        BOOL restore_mode = (mode != 0 && mode != -1);
 
                         while (1) {
                             result = (int64_t) Read(file, (APTR)fam->fam_Data, (LONG)fam->fam_Size);
@@ -236,6 +241,9 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                                 break;
                             }
                         }
+
+                        if (restore_mode)
+                            SetBlockingMode(file, SBM_BLOCKING);
                     }
                     goto out;
                 }
