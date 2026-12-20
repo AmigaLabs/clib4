@@ -60,11 +60,9 @@ popen(const char *command, const char *type) {
     BPTR input = BZERO;
     BPTR output = BZERO;
     BPTR error = BZERO;
-    char pipe_file_name[48];
+    char pipe_file_name[64];
     FILE *result = NULL;
     LONG status;
-    unsigned long task_address;
-    time_t now = 0;
     int i;
 	uint32 ret;
     char *fd_inherit = NULL;
@@ -187,31 +185,14 @@ popen(const char *command, const char *type) {
         command = command_copy;
     }
 
-    /* Build a (hopefully) unique name for the pipe stream to open. We
-       construct it from the current process address, converted into
-       an octal number, followed by the current time (in seconds),
-       converted into another octal number. */
-    strcpy(pipe_file_name, "PIPE:");
-
-    struct Task *task = (struct Task *) __clib4->self;
-    task_address = (unsigned long) task;
-
-    for (i = strlen(pipe_file_name); task_address != 0 && i < (int) sizeof(pipe_file_name) - 1; i++) {
-        pipe_file_name[i] = '0' + (task_address % 8);
-        task_address = task_address / 8;
-    }
-
-    pipe_file_name[i++] = '.';
-
-    time(&now);
-
-    for (; now != 0 && i < (int) sizeof(pipe_file_name) - 1; i++) {
-        pipe_file_name[i] = '0' + (now % 8);
-        now = now / 8;
-    }
-
-    memcpy(pipe_file_name+39, "/NOBLOCK", 8);
-    pipe_file_name[47] = '\0';
+    /* Build a unique name for the pipe stream to open: the calling task
+       (unique among running tasks, also for threads of one program), a
+       per-process counter (unique among this task's calls) and the time
+       (against a task address reused by a later program). The pipe is a
+       plain blocking one: the command writes to it or reads from it as its
+       standard output or input. */
+    snprintf(pipe_file_name, sizeof(pipe_file_name), "PIPE:popen.%lx.%lx.%lx",
+             (unsigned long) FindTask(NULL), (unsigned long) __clib4->__pipenum++, (unsigned long) time(NULL));
 
     SHOWSTRING(pipe_file_name);
 
