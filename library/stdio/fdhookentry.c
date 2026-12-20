@@ -511,7 +511,15 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                 if (FLAG_IS_SET(fd->fd_Flags, FDF_CACHE_POSITION)) {
                     current_position = fd->fd_Position;
                 } else {
-                    int64_t position = GetFilePosition(file);
+                    int64_t position;
+
+                    /* A handler that cannot seek, such as a console, makes
+                       GetFilePosition() return 0 and sets IoErr(); NIL: returns 0
+                       and does not touch IoErr() at all. Clear it first, so that
+                       an error code left by an earlier call is not taken for a
+                       failure. */
+                    SetIoErr(0);
+                    position = GetFilePosition(file);
                     if (position == GETPOSITION_ERROR || IoErr() != OK) {
                         fam->fam_Error = EBADF;
                         goto out;
