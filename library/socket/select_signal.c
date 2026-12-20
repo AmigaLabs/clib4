@@ -515,6 +515,18 @@ pipe_input_state(struct _clib4 *__clib4, struct fd *fd, BOOL look_for_writers) {
         return PIPE_INPUT_UNKNOWN;
     if (size > 0)
         return PIPE_INPUT_READY;
+
+    /* A PIPE: that answers WaitForData() knows whether a writer is still
+     * open: with nothing waiting, "a Read() would not wait" is end-of-file.
+     * One that does not answer (ERROR_ACTION_NOT_KNOWN, 0) leaves it to the
+     * guess below. */
+    {
+        BPTR file = __resolve_fd_file(fd);
+
+        if (file != BZERO && (WaitForData(file, WFDF_READ, 0) & WFDF_READ) != 0)
+            return PIPE_INPUT_NO_WRITER;
+    }
+
     if (!look_for_writers)
         return PIPE_INPUT_NONE;
 
