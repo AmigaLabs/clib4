@@ -241,10 +241,12 @@ ioctl(int sockfd, int request, ... /* char *arg */) {
 
         __fd_lock(fd);
 
+        /* The flag lives in the table entry of the descriptor given, not
+           in the entry of the original it may be a duplicate of. */
         if (request == (int) FIOCLEX)
-            SET_FLAG(fd->fd_Flags, FDF_CLOEXEC);
+            SET_FLAG(__clib4->__fd[sockfd]->fd_Flags, FDF_CLOEXEC);
         else
-            CLEAR_FLAG(fd->fd_Flags, FDF_CLOEXEC);
+            CLEAR_FLAG(__clib4->__fd[sockfd]->fd_Flags, FDF_CLOEXEC);
 
         __fd_unlock(fd);
 
