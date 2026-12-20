@@ -12,7 +12,8 @@
  * mode: unlink() of a 0444 file and rmdir() of a 0555 or mode 0 directory
  * work. chmod() maps a missing owner write bit onto the AmigaOS delete
  * protection bit, which Delete() and Rename() honour. These two functions
- * clear that bit when the call fails on it, and try once more.
+ * clear that bit when the call fails on it and the entry is also write
+ * protected (as chmod() leaves it), and try once more.
  */
 
 /* Clear the delete protection of "name". Returns its old protection bits,
@@ -28,6 +29,12 @@ clear_delete_protection(CONST_STRPTR name) {
 
     protection = (LONG) ed->Protection;
     FreeDosObject(DOS_EXAMINEDATA, ed);
+
+    /* chmod() sets the delete protection only together with the write
+       protection. A writable entry that is delete protected was protected
+       on purpose (Protect, or a program), so that is honoured. */
+    if (FLAG_IS_CLEAR(protection, EXDF_NO_WRITE))
+        return -1;
 
     if (SetProtection(name, protection & ~EXDF_NO_DELETE) == DOSFALSE)
         return -1;
