@@ -573,10 +573,10 @@ int __pthread_init_func(void) {
 
     old_tls = get_tls_register();
 
-    // reserve ID 0 for the main thread
+    // reserve slot 0 for the main thread
     ThreadInfo *inf = &threads[0];
 
-    inf->thread_id = 0;  /* Main thread has ID 0 */
+    inf->thread_id = PTHREAD_SLOT_TO_ID(0);
     inf->task = (struct Process *) FindTask(NULL);
     inf->status = THREAD_STATE_RUNNING;
     NewMinList(&inf->cleanup);
@@ -609,7 +609,7 @@ int __pthread_init_func(void) {
     set_tls_register(inf);
 
     /* Mark all threads as IDLE */
-    for (i = PTHREAD_FIRST_THREAD_ID; i < PTHREAD_THREADS_MAX; i++) {
+    for (i = PTHREAD_FIRST_THREAD_SLOT; i < PTHREAD_THREADS_MAX; i++) {
         inf = &threads[i];
         inf->status = THREAD_STATE_IDLE;
         inf->cancel_signal = -1; /* No signal allocated yet */
@@ -637,14 +637,14 @@ static void
 exit_report_threads(void) {
     pthread_t i;
 
-    for (i = PTHREAD_FIRST_THREAD_ID; i < PTHREAD_THREADS_MAX; i++) {
+    for (i = PTHREAD_FIRST_THREAD_SLOT; i < PTHREAD_THREADS_MAX; i++) {
         struct Task *task = (struct Task *) threads[i].task;
 
         if (task == NULL)
             continue;
         DebugPrintF("[clib4] exit: thread %ld '%s' (task %08lx, %s) has not ended %lu s after the cancel: "
                     "state %lu, waits for %08lx, has %08lx, cancel %08lx\n",
-                    (long) i, threads[i].name, (unsigned long) task,
+                    (long) PTHREAD_SLOT_TO_ID(i), threads[i].name, (unsigned long) task,
                     threads[i].detached ? "detached" : "joinable",
                     (unsigned long) (EXIT_REPORT_TICKS / TICKS_PER_SECOND),
                     (unsigned long) task->tc_State, (unsigned long) task->tc_SigWait,
@@ -694,10 +694,10 @@ void __pthread_exit_func(void) {
      * wake, run their cancellation cleanup handlers and leave through
      * the normal pthread exit path -- which keeps dos.library's
      * parent/child process accounting intact (no force-removal). */
-    for (i = PTHREAD_FIRST_THREAD_ID; i < PTHREAD_THREADS_MAX; i++) {
+    for (i = PTHREAD_FIRST_THREAD_SLOT; i < PTHREAD_THREADS_MAX; i++) {
         inf = &threads[i];
         if (inf->status != THREAD_STATE_IDLE && inf->task != NULL)
-            pthread_cancel(i);
+            pthread_cancel(PTHREAD_SLOT_TO_ID(i));
     }
 
     /* A thread the cancel does not reach (one waiting in WaitSelect(), Wait(),
@@ -708,7 +708,7 @@ void __pthread_exit_func(void) {
      * process ends. So that it can at least be told which one it is and what
      * it waits for, the threads still there after EXIT_REPORT_TICKS are named
      * on the debug output, once, before the wait goes on. */
-    for (i = PTHREAD_FIRST_THREAD_ID; i < PTHREAD_THREADS_MAX && waited < EXIT_REPORT_TICKS; i++) {
+    for (i = PTHREAD_FIRST_THREAD_SLOT; i < PTHREAD_THREADS_MAX && waited < EXIT_REPORT_TICKS; i++) {
         while (threads[i].task != NULL && waited < EXIT_REPORT_TICKS) {
             Delay(1);
             waited++;
@@ -718,7 +718,7 @@ void __pthread_exit_func(void) {
         exit_report_threads();
 
     // if we don't do this we can easily end up with unloaded code being executed
-    for (i = PTHREAD_FIRST_THREAD_ID; i < PTHREAD_THREADS_MAX; i++) {
+    for (i = PTHREAD_FIRST_THREAD_SLOT; i < PTHREAD_THREADS_MAX; i++) {
         inf = &threads[i];
         if (inf->detached) {
             // TODO longer delay between retries?
@@ -728,7 +728,7 @@ void __pthread_exit_func(void) {
             /* Join any non-idle joinable thread, not just RUNNING.
              * Threads in JOINING/WAITING/TERMINATING states also need cleanup. */
             if (inf->status != THREAD_STATE_IDLE)
-                pthread_join(i, NULL);
+                pthread_join(PTHREAD_SLOT_TO_ID(i), NULL);
         }
     }
 
@@ -736,7 +736,7 @@ void __pthread_exit_func(void) {
      * so DOS does not hold back this exit (and the unloading of the code the
      * thread still runs on its way out) until its process is gone. Wait for
      * that here. */
-    for (i = PTHREAD_FIRST_THREAD_ID; i < PTHREAD_THREADS_MAX; i++) {
+    for (i = PTHREAD_FIRST_THREAD_SLOT; i < PTHREAD_THREADS_MAX; i++) {
         if (__pthread_unparented_pids[i] != 0) {
             __pthread_process_gone(__pthread_unparented_pids[i], 10 * TICKS_PER_SECOND);
             __pthread_unparented_pids[i] = 0;
