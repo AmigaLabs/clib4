@@ -288,6 +288,14 @@ typedef void (*fd_cleanup_t)(struct _clib4 *__clib4, struct fd * fd);
 
 /****************************************************************************/
 
+/* How many child processes per pipe read end are remembered as writers */
+#define PIPE_WRITER_SLOTS 4
+
+/* What a pipe() holds: one PIPE: buffer of this size. A buffer count of 0 in
+ * the PIPE: name would mean "no limit": writes never block and never fail,
+ * and a writer that fills the pipe until it is full uses up all memory. */
+#define PIPE_CAPACITY 65536
+
 struct fd {
 	int							fd_Version;			/* Version number of this definition
 													   of the 'fd' data structure. */
@@ -320,6 +328,11 @@ struct fd {
 	struct FileLockNode *		fd_LockNode;		/* Record locking: this file's node in
 													   the global lock list, as found when
 													   the lock was set; only a hint */
+	uint32						fd_PipeId;			/* Both ends of a pipe() share this
+													   non-zero id; 0 for anything else */
+	uint32						fd_PipeWriterPids[PIPE_WRITER_SLOTS];	/* Pipe read end: children that were
+													   given the write end; lets select()
+													   and poll() see end-of-file */
 };
 
 /****************************************************************************/
@@ -388,6 +401,10 @@ extern int __vfprintf_r(struct _clib4 *__clib4, FILE *f, const char *format, va_
 extern int __fputs_r(struct _clib4 *__clib4, const char *s, FILE *stream);
 extern int __fputc_r(struct _clib4 *__clib4, int c, FILE *stream);
 extern size_t __fread_internal(void *ptr, size_t element_size, size_t count, FILE *stream);
+
+/* Wake the threads waiting in select()/poll() for input on this pipe()
+ * (fd_PipeId), after a write to it or the close of a write end. */
+extern void __pipe_ring(struct _clib4 *__clib4, uint32 pipe_id);
 
 #define __stdin_r(x)  (FILE *)((x)->__sf[0])
 #define __stdout_r(x) (FILE *)((x)->__sf[1])

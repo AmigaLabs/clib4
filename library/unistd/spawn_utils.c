@@ -344,3 +344,83 @@ get_local_var_copy(const char *name)
     free(buffer);
     return copy;
 }
+
+/* A new non-zero id for the two ends of a pipe. */
+uint32
+__new_pipe_id(void) {
+    static uint32 last_pipe_id = 0;
+    uint32 id;
+
+    do {
+        id = __sync_add_and_fetch(&last_pipe_id, 1);
+    } while (id == 0);
+
+    return id;
+}
+
+/* Find the read end of the pipe whose id is pipe_id; NULL if not open here. */
+static struct fd *
+find_pipe_reader(struct _clib4 *__clib4, uint32 pipe_id) {
+    for (int i = 0; i < __clib4->__num_fd; i++) {
+        struct fd *fd = __clib4->__fd[i];
+
+        if (fd == NULL || FLAG_IS_CLEAR(fd->fd_Flags, FDF_IN_USE))
+            continue;
+        if (fd->fd_Original != NULL)
+            fd = fd->fd_Original;
+        if (fd->fd_PipeId == pipe_id && FLAG_IS_SET(fd->fd_Flags, FDF_READ))
+            return fd;
+    }
+    return NULL;
+}
+
+/* A child (pid) was started with pipe write ends: as its fhout/fherr, or,
+ * when inherits is TRUE, through the fd-inheritance spec (the same tests as
+ * build_fd_inherit_spec()). Note the child on each pipe's read end, so that
+ * select()/poll() know a writer may still exist while the child runs. */
+void
+__note_pipe_writer_child(struct _clib4 *__clib4, uint32 pid, int fhin, int fhout, int fherr, BOOL inherits) {
+    if (pid == 0)
+        return;
+
+    __stdio_lock(__clib4);
+
+    for (int i = 0; i < __clib4->__num_fd; i++) {
+        struct fd *fd = __clib4->__fd[i];
+        struct fd *writer, *reader;
+        BOOL given;
+        int slot, k;
+
+        if (fd == NULL || FLAG_IS_CLEAR(fd->fd_Flags, FDF_IN_USE))
+            continue;
+        writer = (fd->fd_Original != NULL) ? fd->fd_Original : fd;
+        if (writer->fd_PipeId == 0 || FLAG_IS_CLEAR(writer->fd_Flags, FDF_WRITE))
+            continue;
+
+        if (i == fhout || i == fherr)
+            given = TRUE;
+        else
+            given = inherits && i > STDERR_FILENO && i != fhin &&
+                    FLAG_IS_CLEAR(fd->fd_Flags, FDF_CLOEXEC) &&
+                    FLAG_IS_CLEAR(fd->fd_Flags, FDF_IS_SOCKET | FDF_IS_DIRECTORY | FDF_PATH_ONLY) &&
+                    fd->fd_Action == __fd_hook_entry && fd->fd_DefaultFile != BZERO;
+        if (!given)
+            continue;
+
+        reader = find_pipe_reader(__clib4, writer->fd_PipeId);
+        if (reader == NULL)
+            continue;
+
+        /* Its own slot or the first free one; when all are taken, slot 0 gives way */
+        slot = 0;
+        for (k = 0; k < PIPE_WRITER_SLOTS; k++) {
+            if (reader->fd_PipeWriterPids[k] == pid || reader->fd_PipeWriterPids[k] == 0) {
+                slot = k;
+                break;
+            }
+        }
+        reader->fd_PipeWriterPids[slot] = pid;
+    }
+
+    __stdio_unlock(__clib4);
+}

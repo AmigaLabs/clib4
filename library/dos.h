@@ -692,6 +692,11 @@ struct _clib4 {
      * the ones that map to Ctrl-C. The main process raises them at its next
      * __check_abort_f(): any select()/poll() pass, I/O loop and the like. */
     volatile uint32 __kill_pending;
+    /* Threads waiting in select()/poll() for input on a pipe() of this
+     * process (struct pipe_waiter, guarded by __pipe_semaphore). A write to
+     * such a pipe, or closing its write end, signals the ones that wait on
+     * it (__pipe_ring()), so they need not poll for it tick by tick. */
+    struct MinList __pipe_waiters;
 };
 
 #ifndef __getClib4

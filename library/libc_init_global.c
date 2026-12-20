@@ -289,6 +289,9 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
     /* Initialize timer list */
     NewList((struct List *)&__clib4->tmr_real_list);
 
+    /* Threads waiting in select()/poll() on a pipe() */
+    NewList((struct List *)&__clib4->__pipe_waiters);
+
     /* Set ar4random stuff */
     for (int i = 0; i <= 255; i++) {
         __clib4->rs.s[i] = i;
