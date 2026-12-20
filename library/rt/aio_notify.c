@@ -63,8 +63,10 @@ __aio_notify_only(struct sigevent *sigev) {
         else {
             nf->func = sigev->sigev_notify_function;
             nf->value = sigev->sigev_value;
-            if (pthread_create(&tid, pattr, notify_func_wrapper, nf) < 0) {
+            int error = pthread_create(&tid, pattr, notify_func_wrapper, nf);
+            if (error != 0) {
                 free(nf);
+                errno = error;
                 result = -1;
             }
         }
