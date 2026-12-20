@@ -27,8 +27,8 @@ strncasecmp(const char *_s1, const char *_s2, size_t n) {
 
     if (s1 != s2) {
         while (n-- > 0) {
-            c1 = toupper(*s1++);
-            c2 = toupper(*s2++);
+            c1 = tolower(*s1++);
+            c2 = tolower(*s2++);
 
             if (c1 == c2) {
                 if (c1 == '\0')
