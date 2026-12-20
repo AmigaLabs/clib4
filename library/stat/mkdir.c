@@ -65,6 +65,36 @@ int mkdir(const char *path_name, mode_t mode) {
         path_to_create[len - 1] = '\0'; // Remove '/' if present
     }
 
+    /* POSIX requires ENOTDIR when a component of the path prefix is not a
+     * directory. Not every file system refuses CreateDir() below a plain
+     * file (ram-handler creates the directory and leaves a damaged object
+     * behind), so check the parent before creating anything. */
+    size_t parent_len = (size_t) (PathPart((STRPTR) path_to_create) - (STRPTR) path_to_create);
+    if (parent_len > 0) {
+        char parent_name[PATH_MAX];
+        BPTR parent_lock;
+
+        memcpy(parent_name, path_to_create, parent_len);
+        parent_name[parent_len] = '\0';
+
+        parent_lock = Lock((STRPTR) parent_name, SHARED_LOCK);
+        if (parent_lock != BZERO) {
+            struct ExamineData *fib = ExamineObjectTags(EX_LockInput, parent_lock, TAG_DONE);
+            BOOL parent_is_directory = (fib == NULL || EXD_IS_DIRECTORY(fib));
+
+            if (fib != NULL)
+                FreeDosObject(DOS_EXAMINEDATA, fib);
+            UnLock(parent_lock);
+
+            if (!parent_is_directory) {
+                SHOWMSG("parent is not a directory");
+
+                __set_errno_r(__clib4, ENOTDIR);
+                goto out;
+            }
+        }
+    }
+
     D(("trying to create '%s'", path_to_create));
 
     dir_lock = CreateDir((STRPTR) path_to_create);
