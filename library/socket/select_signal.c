@@ -445,6 +445,7 @@ get_num_descriptors_used(struct _clib4 *__clib4, int num_fds, int *num_socket_us
 
 int
 __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, struct timeval *timeout, ULONG *signal_mask_ptr) {
+    BOOL cancel_pending = FALSE;
     fd_set *backup_socket_read_fds = NULL;
     fd_set *backup_socket_write_fds = NULL;
     fd_set *backup_socket_except_fds = NULL;
@@ -686,6 +687,14 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                 /* Check for break signal. */
                 __check_abort_f(__clib4);
 
+                /* A cancellation point: leave, free the sets, then act on it. */
+                if (__clib4->__thread_cancel_pending_hook != NULL && __clib4->__thread_cancel_pending_hook()) {
+                    cancel_pending = TRUE;
+                    __set_errno_r(__clib4, EINTR);
+                    result = -1;
+                    break;
+                }
+
                 if (signal_mask_ptr) {
                     ULONG signals = CheckSignal(*signal_mask_ptr);
                     if (signals) {
@@ -908,6 +917,14 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
         while (TRUE) {
             __check_abort_f(__clib4);
 
+            /* A cancellation point: leave, free the sets, then act on it. */
+            if (__clib4->__thread_cancel_pending_hook != NULL && __clib4->__thread_cancel_pending_hook()) {
+                cancel_pending = TRUE;
+                __set_errno_r(__clib4, EINTR);
+                result = -1;
+                break;
+            }
+
             result = 0;
             for (i = 0; i < total_file_fd; i++) {
                 got_input = got_output = FALSE;
@@ -1072,6 +1089,10 @@ out:
 
     free_fd_set(__clib4, backup_file_read_fds);
     free_fd_set(__clib4, backup_file_write_fds);
+
+    /* A cancelled thread ends here, with nothing left allocated. */
+    if (cancel_pending && __clib4->__thread_testcancel_hook != NULL)
+        __clib4->__thread_testcancel_hook();
 
 #ifdef SOCKET_DEBUG
     RETURN(result);

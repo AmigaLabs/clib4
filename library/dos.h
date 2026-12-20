@@ -671,6 +671,18 @@ struct _clib4 {
      * structure that holds it must go away with the program. */
     struct tm __localtime_tm;
     struct tm __gmtime_tm;
+
+    /* poll() and select() are cancellation points, as POSIX wants. libpthread
+     * sets these at its start: __thread_cancel_pending_hook() tells whether
+     * the calling thread has a cancellation pending (and enabled), and
+     * __thread_testcancel_hook() acts on it, like pthread_testcancel(). The
+     * waiting loops in __select() check the first on every pass, leave with
+     * EINTR, and call the second once their buffers are freed. exit() cancels
+     * every thread before it joins them, so a thread parked in poll(-1)
+     * (GLib's worker thread, for one) no longer keeps the process from
+     * ending. Without libpthread both stay NULL. */
+    int (*__thread_cancel_pending_hook)(void);
+    void (*__thread_testcancel_hook)(void);
 };
 
 #ifndef __getClib4
