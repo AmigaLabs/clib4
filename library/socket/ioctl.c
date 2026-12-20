@@ -332,8 +332,10 @@ ioctl(int sockfd, int request, ... /* char *arg */) {
                 }
             } else {
                 /* Say so rather than claim success: a caller that cannot tell
-                 * "unsupported" from "done" has no way to fall back. */
-                __set_errno(EINVAL);
+                 * "unsupported" from "done" has no way to fall back. ENOTTY
+                 * is the error POSIX gives for a request the descriptor does
+                 * not support, and the one callers test for. */
+                __set_errno(ENOTTY);
             }
 
             __fd_unlock(fd);
