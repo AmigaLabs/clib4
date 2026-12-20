@@ -26,6 +26,9 @@ _exit(int return_code) {
 
     /*  If we have timer running tasks for this thread, stop them before raise SIGINT  */
     if (!IsMinListEmpty(&__clib4->tmr_real_list)) {
+        /* In a SIGALRM handler, on the timer process: asks the main process
+           to leave and goes back to the timer's loop (does not return) */
+        __itimer_exit_from_handler(__clib4);
         /* Block SIGALRM signal from raise */
         sigblock(SIGALRM);
         /* Kill itimer for current thread */

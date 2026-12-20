@@ -22,6 +22,7 @@ extern int __time_delay(ULONG timercmd, struct timeval *tv);
 extern long __pathconf(struct MsgPort *port,int name);
 extern int itimer_real_task(void);
 extern void killitimer(void);
+extern void __itimer_exit_from_handler(struct _clib4 *__clib4);
 extern int __poll(struct pollfd *fds, nfds_t nfds, int timeout, uint32_t *signals);
 
 extern void do_path_expansion(BPTR pathLock, char *fileName, int bufferSize, char *buffer);
