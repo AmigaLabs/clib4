@@ -160,7 +160,7 @@ popen(const char *command, const char *type) {
 
         command_name = just_the_command_name;
 
-        if (__translate_unix_to_amiga_path_name((const char **) &command_name, &command_nti) != 0) {
+        if (__translate_unix_to_amiga_command_name((const char **) &command_name, &command_nti) != 0) {
             result = NULL;
             goto out;
         }

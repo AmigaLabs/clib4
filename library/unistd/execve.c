@@ -215,7 +215,7 @@ find_command(const char *path, struct program_info **result_ptr) {
         goto out;
     }
 
-    error = __translate_unix_to_amiga_path_name(&path, &nti);
+    error = __translate_unix_to_amiga_command_name(&path, &nti);
     if (error != 0) {
         __set_errno(error);
         goto out;
