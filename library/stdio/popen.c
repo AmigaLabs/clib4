@@ -206,8 +206,10 @@ popen(const char *command, const char *type) {
         }
     } else {
         /* Write mode: we want to send data to the program; the program
-           should write to "NIL:". */
-        input = Open(pipe_file_name, MODE_NEWFILE);
+           should write to "NIL:". Its input is the reading end of the
+           pipe: a PIPE: handle opened with MODE_NEWFILE is a writer, and
+           a Read() from it returns end-of-file at once. */
+        input = Open(pipe_file_name, MODE_OLDFILE);
         if (input != BZERO)
             output = Open("NIL:", MODE_OLDFILE);
     }
