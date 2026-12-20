@@ -42,6 +42,12 @@
  * also a nice power of two, of course. */
 #define WMEM_BLOCK_SIZE (2 * 1024 * 1024)
 
+/* Requests of this size or more get memory of their own from the OS, like
+ * the ones too big for a block, and free() gives it back. Space in a block
+ * is never reused, so a program that allocates and frees large buffers in
+ * a loop would otherwise use up the system's memory. */
+#define WMEM_BLOCK_FAST_OWN_SIZE (128 * 1024)
+
 /* The header for an entire OS-level 'block' of memory */
 typedef struct _wmem_block_fast_hdr {
     struct _wmem_block_fast_hdr *next;
@@ -98,7 +104,8 @@ wmem_block_fast_alloc(void *private_data, const size_t size, int32_t alignment) 
     // D(("[fast_alloc :] size = %ld, alignment = %ld\n", size, alignment));
 #endif
 
-    if (size + alignment + WMEM_CHUNK_HEADER_SIZE > WMEM_BLOCK_MAX_ALLOC_SIZE) {
+    if (size >= WMEM_BLOCK_FAST_OWN_SIZE ||
+        size + alignment + WMEM_CHUNK_HEADER_SIZE > WMEM_BLOCK_MAX_ALLOC_SIZE) {
         wmem_block_fast_jumbo_t *block;
 
         real_size = size + alignment + WMEM_JUMBO_HEADER_SIZE + WMEM_CHUNK_HEADER_SIZE;
@@ -155,9 +162,23 @@ wmem_block_fast_alloc(void *private_data, const size_t size, int32_t alignment) 
 
 static void
 wmem_block_fast_free(void *private_data, void *ptr) {
-    (void) (private_data);
-    (void) (ptr);
-    /* free is NOP */
+    wmem_block_fast_allocator_t *allocator = (wmem_block_fast_allocator_t *) private_data;
+    wmem_block_fast_jumbo_t *block = WMEM_DATA_TO_CHUNK(ptr)->jumbo;
+
+    /* Space in a block is never reused: it goes back with the block in
+     * free_all(). A jumbo chunk has memory of its own, given back now. */
+    if (block == NULL)
+        return;
+
+    if (block->prev) {
+        block->prev->next = block->next;
+    } else {
+        allocator->jumbo_list = block->next;
+    }
+    if (block->next) {
+        block->next->prev = block->prev;
+    }
+    wmem_free(NULL, block);
 }
 
 static size_t
@@ -182,25 +203,7 @@ wmem_block_fast_realloc(void *private_data, void *ptr, const size_t size, int32_
     if (newptr == NULL) return NULL;
     memcpy(newptr, ptr, chunk->size);
 
-    if (chunk->jumbo) {
-        // Free the jumbo
-        wmem_block_fast_jumbo_t *block = chunk->jumbo;
-
-#ifdef MEMORY_DEBUG
-        // D(("[fast_realloc :] Freeing discarded jumbo. block = 0x%lx\n", block));
-#endif
-        
-        if (block->prev) {
-            block->prev->next = block->next;
-        } else {
-            wmem_block_fast_allocator_t *allocator = (wmem_block_fast_allocator_t *) private_data;
-            allocator->jumbo_list = block->next;
-        }
-        if (block->next) {
-            block->next->prev = block->prev;
-        }
-        wmem_free(NULL, block);
-    }
+    wmem_block_fast_free(private_data, ptr);
     return newptr;
 }
 
@@ -260,8 +263,9 @@ wmem_block_fast_gc(void *private_data) {
 
 /* Print the OS blocks and jumbo allocations on the serial port. The fast
  * allocator keeps no per-chunk metadata that would allow walking individual
- * allocations (free() is a no-op and chunks are packed with variable
- * alignment padding), so only per-block usage can be reported. Called
+ * allocations (space freed inside a block is not reused and chunks are
+ * packed with variable alignment padding), so only per-block usage can be
+ * reported. Called
  * through wmem_dump_allocator() with the memory lock held. */
 static void
 wmem_block_fast_dump(void *private_data) {
@@ -297,7 +301,7 @@ wmem_block_fast_dump(void *private_data) {
     DebugPrintF("[clib4 dump] block_fast allocator summary: %lu OS blocks (%lu bytes handed out), %lu jumbo (%lu bytes)\n",
                 (unsigned long) n_blocks, (unsigned long) used_bytes,
                 (unsigned long) n_jumbo, (unsigned long) jumbo_bytes);
-    DebugPrintF("[clib4 dump] note: free() is a no-op in block_fast, per-allocation walk not possible\n");
+    DebugPrintF("[clib4 dump] note: block_fast reuses nothing inside a block, per-allocation walk not possible\n");
 }
 
 static void
