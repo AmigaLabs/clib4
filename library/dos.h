@@ -798,9 +798,13 @@ struct _clib4 {
      * only, but present in every build, so that struct _clib4 has the same
      * layout everywhere. */
     volatile uint32 __reap_tracked;
-    /* The task priority at this program's start, put back when it ends. Kept
-     * last so that no existing field changes offset. */
+    /* The task priority at this program's start, put back when it ends. */
     int32 __old_priority;
+
+    /* Counts the signals delivered to a handler of this program. A call
+     * that waits in a loop (a blocking pipe read or write) notes it before
+     * it waits and fails with EINTR when it has changed. */
+    volatile uint32_t __signals_caught;
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again

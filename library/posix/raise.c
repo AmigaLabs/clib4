@@ -101,6 +101,7 @@ raise(int sig) {
                 if (*handler != NULL) {
                     SHOWMSG("Calling the handler");
                     (*handler)(sig);
+                    __clib4->__signals_caught++;
 
                     /* The handler returned: what was going on carries on, so a read that
                        then succeeds leaves errno alone. */

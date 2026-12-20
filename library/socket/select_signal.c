@@ -842,6 +842,7 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
     struct select_waiter sw = {.signal = -1};
 
     struct _clib4 *__clib4 = __CLIB4;
+    uint32_t signals_caught = __clib4->__signals_caught;
 
 #ifdef SHOW_DEBUG
     ENTER();
@@ -1286,6 +1287,14 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                  * ours that gets data or loses its writer ends the wait early. */
                 select_waiter_wait(__clib4, &sw, backup_file_read_fds, total_file_fd);
 
+                /* A signal caught meanwhile ends the wait (^C is taken at the
+                   top of the next pass, by select_check_abort()) */
+                if (__clib4->__signals_caught != signals_caught) {
+                    __set_errno(EINTR);
+                    result = ERROR;
+                    break;
+                }
+
                 copy_fd_set(socket_read_fds, backup_socket_read_fds, num_socket_used);
                 copy_fd_set(socket_write_fds, backup_socket_write_fds, num_socket_used);
                 copy_fd_set(socket_except_fds, backup_socket_except_fds, num_socket_used);
@@ -1530,6 +1539,14 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
              * data available on the first iteration is returned immediately.
              * A pipe of ours that gets data or loses its writer ends it early. */
             select_waiter_wait(__clib4, &sw, backup_file_read_fds, total_file_fd);
+
+            /* A signal caught meanwhile ends the wait (^C is taken at the
+               top of the next pass, by select_check_abort()) */
+            if (__clib4->__signals_caught != signals_caught) {
+                __set_errno(EINTR);
+                result = ERROR;
+                break;
+            }
 
             copy_fd_set(file_read_fds, backup_file_read_fds, num_file_used);
             copy_fd_set(file_write_fds, backup_file_write_fds, num_file_used);

@@ -72,6 +72,59 @@ static void __wait_console_input(struct _clib4 *__clib4, struct fd *fd, BPTR fil
     }
 }
 
+/* A blocking write to a pipe. A PIPE: handle in blocking mode waits inside
+ * the handler until the reader makes room, where no signal can reach it.
+ * So the handle writes in non-blocking mode here, taking what fits, and
+ * waits between tries. A caught signal (^C included) ends the wait: with
+ * the number of bytes written so far, or with EINTR if there are none.
+ * Returns EOF with IoErr() set for any other failure, and EOF with
+ * *error = EINTR when interrupted. */
+static int64_t
+write_blocking_pipe(struct _clib4 *__clib4, BPTR file, const char *data, LONG size, int *error) {
+    uint32_t signals_caught = __clib4->__signals_caught;
+    int64_t done = 0;
+    LONG n;
+    int32 r;
+
+    r = SetBlockingMode(file, SBM_NON_BLOCKING);
+    if (r == 0 || r == -1)
+        return Write(file, (APTR) data, size);
+
+    while (done < size) {
+        n = Write(file, (APTR) (data + done), size - done);
+        if (n > 0) {
+            done += n;
+            continue;
+        }
+
+        if (n < 0 && IoErr() != ERROR_WOULD_BLOCK) {
+            LONG ioerr = IoErr();
+
+            SetBlockingMode(file, SBM_BLOCKING);
+            if (done > 0)
+                return done;
+            SetIoErr(ioerr);
+            return EOF;
+        }
+
+        /* Full: wait a tick for the reader */
+        Delay(1);
+
+        __check_abort_f(__clib4);
+        if (__clib4->__signals_caught != signals_caught) {
+            if (done == 0) {
+                (*error) = EINTR;
+                done = EOF;
+            }
+            break;
+        }
+    }
+
+    SetBlockingMode(file, SBM_BLOCKING);
+
+    return done;
+}
+
 int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *fam) {
     struct ExamineData *exd = NULL;
     BOOL fib_is_valid = FALSE;
@@ -160,7 +213,10 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                         }
                         /* result == 0: true EOF (write-end closed) — leave as-is */
                     } else {
-                        /* Blocking: loop with 50 ms WaitForChar until data or EOF */
+                        /* Blocking: loop with 50 ms WaitForChar until data or EOF,
+                           or until a signal is caught (^C included) */
+                        uint32_t signals_caught = __clib4->__signals_caught;
+
                         while (1) {
                             result = (int64_t) Read(file, (APTR)fam->fam_Data, (LONG)fam->fam_Size);
                             D(("PIPE blocking read: result=%ld", (long)result));
@@ -172,6 +228,13 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                             }
                             /* result < 0: no data yet — wait 50 ms then retry */
                             WaitForChar(file, 50000);
+
+                            __check_abort_f(__clib4);
+                            if (__clib4->__signals_caught != signals_caught) {
+                                fam->fam_Error = EINTR;
+                                result = EOF;
+                                break;
+                            }
                         }
                     }
                     goto out;
@@ -277,7 +340,17 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
 
                 D(("write %ld bytes to position %ld from 0x%08lx", fam->fam_Size, GetFilePosition(file), fam->fam_Data));
 
-                result = Write(file, fam->fam_Data, fam->fam_Size);
+                if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) && FLAG_IS_CLEAR(fd->fd_Flags, FDF_NON_BLOCKING)) {
+                    int error = 0;
+
+                    result = write_blocking_pipe(__clib4, file, fam->fam_Data, fam->fam_Size, &error);
+                    if (result == EOF && error != 0) {
+                        fam->fam_Error = error;
+                        goto out;
+                    }
+                } else {
+                    result = Write(file, fam->fam_Data, fam->fam_Size);
+                }
 
                 if (append_lock_res != NULL) {
                     ReleaseSemaphore(&append_lock_res->appendLock);
