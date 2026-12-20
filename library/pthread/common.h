@@ -66,6 +66,8 @@ typedef struct {
     struct MinNode node;
     struct Task *task;
     UBYTE sigbit;
+    /* Set when a signal or broadcast took this waiter off the list. */
+    BOOL signalled;
 } CondWaiter;
 
 typedef struct {
