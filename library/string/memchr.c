@@ -125,10 +125,13 @@ memchr(const void *ptr, int val, size_t len) {
     assert(ptr != NULL);
     assert((int) len >= 0);
 
-    if (ptr == NULL || len <= 0) {
+    if (ptr == NULL) {
         __set_errno(EFAULT);
         goto out;
     }
+
+    if (len == 0)
+        return NULL;
 
     result = __memchr(m, (unsigned char) (val & 255), len);
 
