@@ -30,7 +30,9 @@ map_poll_spec(struct pollfd *pArray, nfds_t n_fds, fd_set *pReadSet, fd_set *pWr
        by select().
     */
     for (i = 0, pCur = pArray; i < n_fds; i++, pCur++) {
-        /* Skip any bad FDs in the array. */
+        /* POSIX: an entry whose fd is negative is ignored and its revents
+           set to 0. */
+        pCur->revents = 0;
 
         if (pCur->fd < 0)
             continue;
@@ -127,20 +129,22 @@ map_select_results(struct pollfd *pArray, unsigned long n_fds, fd_set *pReadSet,
     register struct pollfd *pCur;  /* current array element */
 
     for (i = 0, pCur = pArray; i < n_fds; i++, pCur++) {
-        /* Skip any bad FDs in the array. */
-        if (pCur->fd < 0)
+        /* Skip negative fds, and fds already marked POLLNVAL (not open),
+           which are in none of the sets. */
+        if (pCur->fd < 0 || (pCur->revents & POLLNVAL))
             continue;
 
-        pCur->revents = 0;
-        if (FD_ISSET(pCur->fd, pExceptSet)) {
+        /* The sets are shared by every entry for the same fd: report only
+           the events this entry asked for. */
+        if ((pCur->events & POLLPRI) && FD_ISSET(pCur->fd, pExceptSet)) {
             pCur->revents |= POLLPRI;
         }
 
-        if (FD_ISSET(pCur->fd, pReadSet)) {
+        if ((pCur->events & POLLIN) && FD_ISSET(pCur->fd, pReadSet)) {
             pCur->revents |= POLLIN;
         }
 
-        if (FD_ISSET(pCur->fd, pWriteSet)) {
+        if ((pCur->events & POLLOUT) && FD_ISSET(pCur->fd, pWriteSet)) {
             pCur->revents |= POLLOUT;
         }
     }
@@ -196,6 +200,17 @@ __poll(struct pollfd *fds, nfds_t nfds, int timeout, uint32_t *signals) {
     /* Map the poll() timeout value in the select() timeout structure. */
     pTimeout = map_timeout(timeout, &stime);
 
+    /* An entry that is not open is already a result (POLLNVAL): only look
+       at the others, do not wait. */
+    for (nfds_t k = 0; k < nfds; k++) {
+        if (fds[k].revents & POLLNVAL) {
+            stime.tv_sec = 0;
+            stime.tv_usec = 0;
+            pTimeout = &stime;
+            break;
+        }
+    }
+
     /* Make the select() call. */
     if (signals)
         ready_descriptors = waitselect(max_fd + 1, &read_descs, &write_descs, &except_descs, pTimeout, (long unsigned int *) signals);
@@ -203,7 +218,19 @@ __poll(struct pollfd *fds, nfds_t nfds, int timeout, uint32_t *signals) {
         ready_descriptors = select(max_fd + 1, &read_descs, &write_descs, &except_descs, pTimeout);
 
     if (ready_descriptors >= 0) {
+        nfds_t i;
+
         map_select_results(fds, nfds, &read_descs, &write_descs, &except_descs);
+
+        /* POSIX: poll() returns the number of entries whose revents is not
+           0, POLLNVAL entries included. select() counts descriptors, a
+           socket that is ready both ways twice, and knows nothing of
+           entries: the same descriptor in two of them is counted once. */
+        ready_descriptors = 0;
+        for (i = 0; i < nfds; i++) {
+            if (fds[i].revents != 0)
+                ready_descriptors++;
+        }
     }
 
     /* Clear temporary flags. */
