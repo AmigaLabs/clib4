@@ -23,7 +23,7 @@ CreateExtIO(CONST struct MsgPort *port, LONG io_size) {
 
     if (port == NULL || io_size < (LONG)sizeof(*result))
     goto out;
-    result = AllocSysObjectTags(ASOT_IOREQUEST, ASOIOR_Size, sizeof(struct IORequest), ASOIOR_ReplyPort, port, TAG_END);
+    result = AllocSysObjectTags(ASOT_IOREQUEST, ASOIOR_Size, (ULONG)io_size, ASOIOR_ReplyPort, port, TAG_END);
 
 out:
 
