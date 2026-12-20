@@ -65,20 +65,34 @@ getaddrinfo(const char *nodename, const char *servname, const struct addrinfo *h
     }
 
     if (servname) {
-        struct servent *se = NULL;
+        BOOL found = FALSE;
         const char *proto = (hints && hints->ai_socktype == SOCK_DGRAM) ? "udp" : "tcp";
 
         if (hints == NULL || !(hints->ai_flags & AI_NUMERICSERV)) {
             struct servent se_buf;
             char se_strbuf[256] = {0};
             struct servent *se_res = NULL;
-            if ((getservbyname_r(servname, proto, &se_buf, se_strbuf, sizeof(se_strbuf), &se_res) != 0 || se_res == NULL)
-                && __ensure_socket_library(__CLIB4))
+            if (getservbyname_r(servname, proto, &se_buf, se_strbuf, sizeof(se_strbuf), &se_res) == 0 && se_res != NULL) {
+                port = se_res->s_port;
+                found = TRUE;
+            } else if (__ensure_socket_library(__CLIB4)) {
+                /* The stack's result lives in the shared library base: read
+                   the port before another thread's lookup can replace it. */
+                struct _clib4 *__clib4 = __CLIB4;
+
+                if (__clib4->socket_lock != NULL)
+                    ObtainSemaphore(__clib4->socket_lock);
                 se_res = __getservbyname((char *) servname, (char *) proto);
-            se = se_res;
+                if (se_res != NULL) {
+                    port = se_res->s_port;
+                    found = TRUE;
+                }
+                if (__clib4->socket_lock != NULL)
+                    ReleaseSemaphore(__clib4->socket_lock);
+            }
         }
 
-        if (!se) {
+        if (!found) {
             char *c;
             if (!(*servname >= '0' && *servname <= '9'))
                 return EAI_NONAME;
@@ -86,8 +100,7 @@ getaddrinfo(const char *nodename, const char *servname, const struct addrinfo *h
             if (*c || port > 0xffff)
                 return EAI_NONAME;
             port = htons(port);
-        } else
-            port = se->s_port;
+        }
     }
 
     {
