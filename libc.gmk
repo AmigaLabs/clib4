@@ -1048,6 +1048,7 @@ C_LIB := \
 	c.lib_rev.o \
 	$(SHARED_LIB_STUBS) \
 	ctype/ctype_.o \
+	time/tzname.o \
 	unistd/getopt.o \
 	unistd/getopt_long.o \
 	socket/in6addr_any.o \

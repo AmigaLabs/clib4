@@ -47,10 +47,8 @@ extern char **__get_tzname(void);
 #define _daylight (__get_daylight())
 #define _tzname   (__get_tzname())
 
-/* POSIX defines the external tzname being defined in time.h */
-#ifndef tzname
-#define tzname _tzname
-#endif
+/* POSIX: the names of the standard and the summer time zone, set by tzset() */
+extern char *tzname[2];
 
 struct tm {
     int tm_sec;   /* Number of seconds past the minute (0..59) */

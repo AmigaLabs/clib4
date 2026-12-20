@@ -20,14 +20,6 @@ __timezone_exit(void) {
     if (__clib4->__TimezoneBase != NULL) {
         DECLARE_TIMEZONEBASE_R(__clib4);
 
-        if (__clib4->__dyntz == TRUE) {
-            if (__clib4->__tzname[0]) free(__clib4->__tzname[0]);
-            if (__clib4->__tzname[1]) free(__clib4->__tzname[1]);
-            __clib4->__tzname[0] = NULL;
-            __clib4->__tzname[1] = NULL;
-            __clib4->__dyntz = FALSE;
-        }
-
         if (__clib4->__ITimezone != NULL) {
             DropInterface((struct Interface *) __clib4->__ITimezone);
             __clib4->__ITimezone = NULL;
@@ -43,6 +35,19 @@ __timezone_exit(void) {
 }
 
 /*
+ * Sets tzname[0] and tzname[1]. The names are copied into the buffers in
+ * struct _clib4, so the two pointers stay the same for the life of the
+ * program and only the strings change (see __tzname_buf in dos.h).
+ */
+void
+__timezone_set_names(struct _clib4 *__clib4, const char *stdname, const char *dstname) {
+    __clib4->__tzname[0] = __clib4->__tzname_buf[0];
+    __clib4->__tzname[1] = __clib4->__tzname_buf[1];
+    strlcpy(__clib4->__tzname_buf[0], stdname, sizeof(__clib4->__tzname_buf[0]));
+    strlcpy(__clib4->__tzname_buf[1], dstname, sizeof(__clib4->__tzname_buf[1]));
+}
+
+/*
  * The global time zone variables from timezone.library, as POSIX has them:
  * tzname[0] the standard zone's name, tzname[1] the summer one's, timezone the
  * standard offset in seconds west, daylight whether the zone has summer time
@@ -52,31 +57,17 @@ void
 __timezone_from_library(struct _clib4 *__clib4) {
     DECLARE_TIMEZONEBASE_R(__clib4);
     int32 stdoffset = 0, dstoffset = 0;
-
-    if (__clib4->__dyntz == TRUE) {
-        free(__clib4->__tzname[0]);
-        free(__clib4->__tzname[1]);
-    }
-    __clib4->__tzname[0] = malloc(MAX_TZSIZE + 1);
-    __clib4->__tzname[1] = malloc(MAX_TZSIZE + 1);
-    if (__clib4->__tzname[0] == NULL || __clib4->__tzname[1] == NULL) {
-        free(__clib4->__tzname[0]);
-        free(__clib4->__tzname[1]);
-        __clib4->__tzname[0] = (char *) "GMT";
-        __clib4->__tzname[1] = (char *) "GMT";
-        __clib4->__dyntz = FALSE;
-        return;
-    }
-    __clib4->__dyntz = TRUE;
-    __clib4->__tzname[0][0] = __clib4->__tzname[1][0] = '\0';
+    char stdname[MAX_TZSIZE + 1] = "";
+    char dstname[MAX_TZSIZE + 1] = "";
 
     GetTimezoneAttrs(NULL,
-                     TZA_TimezoneSTD, __clib4->__tzname[0],
-                     TZA_TimezoneDST, __clib4->__tzname[1],
+                     TZA_TimezoneSTD, stdname,
+                     TZA_TimezoneDST, dstname,
                      TZA_UTCOffsetSTD, &stdoffset,
                      TZA_UTCOffsetDST, &dstoffset,
                      TAG_DONE);
 
+    __timezone_set_names(__clib4, stdname, dstname);
     __clib4->__timezone = 60 * stdoffset;
     __clib4->__daylight = stdoffset != dstoffset;
 }
@@ -115,10 +106,7 @@ __timezone_init(void) {
         /* default values */
         __clib4->__timezone = 0;
         __clib4->__daylight = 0;
-        __clib4->__tzname[0] = (char *) "GMT";
-        __clib4->__tzname[1] = (char *) "AMT";
-        __clib4->__dyntz = FALSE;
-
+        __timezone_set_names(__clib4, "GMT", "AMT");
     }
 
     result = OK;

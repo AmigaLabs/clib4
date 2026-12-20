@@ -120,6 +120,7 @@ extern char * __number_to_string(unsigned int number,char * string,size_t max_le
 extern struct tm * __convert_time(struct _clib4 *__clib4, ULONG seconds, LONG gmt_offset, struct tm * tm);
 extern LONG __time_offset(struct _clib4 *__clib4, ULONG seconds, BOOL is_utc, int *isdst, const char **zone);
 extern void __timezone_from_library(struct _clib4 *__clib4);
+extern void __timezone_set_names(struct _clib4 *__clib4, const char *stdname, const char *dstname);
 extern int32 __get_gmt_offset(void);
 extern time_t __convert_datestamp_to_time(const struct DateStamp * ds);
 extern BOOL __convert_time_to_datestamp(time_t time_value,struct DateStamp * ds);
