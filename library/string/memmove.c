@@ -28,8 +28,7 @@ memmove(void *dest, const void *src, size_t len) {
         DECLARE_UTILITYBASE();
         /* memmove will use Exec MoveMem that is ALWAYS optimized for any platform */
         MoveMem((APTR) src, dest, len);
-    } else
-        __set_errno(EFAULT);
+    }
 
 out:
     return (result);
