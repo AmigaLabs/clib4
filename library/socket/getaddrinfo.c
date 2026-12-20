@@ -17,6 +17,18 @@ validate_family(int family) {
     return FALSE;
 }
 
+/* A service given as a decimal number is the port itself: there is nothing
+   to look up. */
+static inline bool
+is_port_number(const char *s) {
+    if (*s == '\0')
+        return FALSE;
+    for (; *s; s++)
+        if (*s < '0' || *s > '9')
+            return FALSE;
+    return TRUE;
+}
+
 /* Translate name of a service location and/or a service name to set of socket addresses. */
 int
 getaddrinfo(const char *nodename, const char *servname, const struct addrinfo *hints, struct addrinfo **res) {
@@ -68,7 +80,7 @@ getaddrinfo(const char *nodename, const char *servname, const struct addrinfo *h
         BOOL found = FALSE;
         const char *proto = (hints && hints->ai_socktype == SOCK_DGRAM) ? "udp" : "tcp";
 
-        if (hints == NULL || !(hints->ai_flags & AI_NUMERICSERV)) {
+        if ((hints == NULL || !(hints->ai_flags & AI_NUMERICSERV)) && !is_port_number(servname)) {
             struct servent se_buf;
             char se_strbuf[256] = {0};
             struct servent *se_res = NULL;
