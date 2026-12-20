@@ -105,6 +105,17 @@ extern struct DOSIFace *IDOS;
 extern struct ExecIFace *IExec;
 extern struct MMUIFace  *__IMMU; /* cached MMU interface from libInit */
 
+/* kill.c: raise the signals kill() left pending that are not in keep and
+ * not blocked; TRUE when one has a handler (run only if run_handlers) */
+extern BOOL __kill_deliver(struct _clib4 *__clib4, uint32 keep, BOOL run_handlers);
+
+/* The signal kill() from another program rings, for a wait on the main
+ * process (another thread does not own that bit) */
+static inline uint32
+__kill_wake_mask(struct _clib4 *__clib4) {
+	return ((struct Task *)__clib4->self == (IExec->FindTask)(NULL)) ? __clib4->__kill_wake_signal : 0;
+}
+
 /* Faster __check_abort version used when __clib4 is available in the caller function */
 inline void
 __check_abort_f(struct _clib4 *__clib4) {

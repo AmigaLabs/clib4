@@ -726,6 +726,12 @@ struct _clib4 {
     /* clib4.library's own way to remove the calling thread's ITIMER_REAL
      * timer: libpthread.a calls it when a thread ends. */
     void (*__itimer_kill)(void);
+    /* Signal bit of the main process that kill() from another program sets
+     * after it marked __kill_pending: pause(), sigsuspend(), the sleeps,
+     * sigtimedwait() and select()/poll() of the main process wait for it as
+     * well, so that the signal ends them at once (0: none could be
+     * allocated, the signal waits for __check_abort_f()). */
+    uint32_t __kill_wake_signal;
 };
 
 #ifndef __getClib4

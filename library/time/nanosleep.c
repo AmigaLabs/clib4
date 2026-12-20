@@ -31,7 +31,7 @@ nanosleep(const struct timespec *req, struct timespec *rem) {
 
     TIMESPEC_TO_TIMEVAL(&tv, req);
 
-    int result = __time_delay(TR_ADDREQUEST, &tv); // EINTR can be returned inside the call
+    int result = __time_delay(TR_ADDREQUEST, &tv, NULL); // EINTR can be returned inside the call
 	/* nanosleep result is expecting -1 on error with errno() set */
 	if (result != OK) {
 		__set_errno_r(__clib4, result);

@@ -755,7 +755,9 @@ select_waiter_wait(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *fil
     sw->tr->Time.Microseconds = 1000000 / TICKS_PER_SECOND;
     SendIO((struct IORequest *) sw->tr);
 
-    Wait(sw->pw.mask | timer_mask);
+    /* kill() from another program rings __kill_wake_signal: no need to wait
+       for the tick to see the signal */
+    Wait(sw->pw.mask | timer_mask | __kill_wake_mask(__clib4));
 
     if (!CheckIO((struct IORequest *) sw->tr))
         AbortIO((struct IORequest *) sw->tr);
@@ -785,18 +787,28 @@ select_waiter_end(struct _clib4 *__clib4, struct select_waiter *sw) {
 /* __check_abort_f() may leave __select() without returning: _exit() for a
  * break or an exit requested by another thread, or a signal handler that
  * longjmp()s, also one for a signal kill() left pending. The waiter lives on this stack, so it leaves the list first
- * whenever such a check can act, and comes back if the check returns. */
-static void
+ * whenever such a check can act, and comes back if the check returns.
+ * TRUE when a signal from kill() ran its handler: select()/poll() then end
+ * with EINTR, as for a caught signal. */
+static BOOL
 select_check_abort(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *file_read_fds, int total_file_fd) {
+    BOOL handled = FALSE;
+
     if (sw->signal != -1 &&
         (__clib4->__exit_requested || __clib4->__kill_pending != 0 ||
          (__clib4->__check_abort_enabled && (SetSignal(0, 0) & __clib4->__break_signal_mask) != 0))) {
         select_waiter_end(__clib4, sw);
+        handled = __kill_deliver(__clib4, 0, TRUE);
         __check_abort_f(__clib4);
         select_waiter_start(__clib4, sw, file_read_fds, total_file_fd);
-        return;
+        return handled;
     }
+    /* Registered: a kill() that came after the look above is seen on the
+       next pass (its wake signal ends the wait at once) */
+    if (sw->signal == -1)
+        handled = __kill_deliver(__clib4, 0, TRUE);
     __check_abort_f(__clib4);
+    return handled;
 }
 
 int
@@ -1044,7 +1056,11 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
 
             while (TRUE) {
                 /* Check for break signal. */
-                select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
+                if (select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd)) {
+                    __set_errno_r(__clib4, EINTR);
+                    result = -1;
+                    break;
+                }
 
                 /* A cancellation point: leave, free the sets, then act on it. */
                 if (__clib4->__thread_cancel_pending_hook != NULL && __clib4->__thread_cancel_pending_hook()) {
@@ -1079,7 +1095,11 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                 /* Stop if a break signal arrives. */
                 if ((result < 0 && __get_errno() == EINTR) || FLAG_IS_SET(break_mask, __clib4->__break_signal_mask)) {
                     SetSignal(__clib4->__break_signal_mask, __clib4->__break_signal_mask);
-                    select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
+                    if (select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd)) {
+                        __set_errno_r(__clib4, EINTR);
+                        result = -1;
+                        break;
+                    }
                 }
 
                 if (0 == result && signal_mask_ptr) {
@@ -1273,8 +1293,12 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
             }
         } else {
             ULONG break_mask;
+            /* kill() from another program rings it; not if the caller
+               waits for that bit itself */
+            ULONG kill_wake = __kill_wake_mask(__clib4) & ~signal_mask;
+            BOOL handled = FALSE;
 
-            break_mask = signal_mask;
+            break_mask = signal_mask | kill_wake;
 
             if (__clib4->__check_abort_enabled)
                 break_mask |= __clib4->__break_signal_mask;
@@ -1282,8 +1306,19 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
             result = __WaitSelect(total_socket_fd, socket_read_fds, socket_write_fds, socket_except_fds, (struct timeval *) timeout, &break_mask);
             if ((result < 0 && __get_errno() == EINTR) || FLAG_IS_SET(break_mask, __clib4->__break_signal_mask)) {
                 SetSignal(__clib4->__break_signal_mask, __clib4->__break_signal_mask);
-                select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
+                handled = select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
             }
+            if (!handled && kill_wake != 0 && (break_mask & kill_wake) != 0)
+                handled = __kill_deliver(__clib4, 0, TRUE);
+            /* Ended by the kill() signal with nothing ready: EINTR too, also
+               when its signal was ignored (the descriptor sets were not
+               kept for a second wait) */
+            if (result == 0 && (handled || (kill_wake != 0 && (break_mask & kill_wake) != 0 &&
+                                            (break_mask & signal_mask) == 0))) {
+                __set_errno_r(__clib4, EINTR);
+                result = -1;
+            }
+            break_mask &= ~kill_wake;
 
             if (signal_mask_ptr != NULL && (break_mask & signal_mask) != 0)
                 (*signal_mask_ptr) = signal_mask & break_mask;
@@ -1328,7 +1363,11 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
 
 
         while (TRUE) {
-            select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
+            if (select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd)) {
+                __set_errno_r(__clib4, EINTR);
+                result = -1;
+                break;
+            }
 
             /* A cancellation point: leave, free the sets, then act on it. */
             if (__clib4->__thread_cancel_pending_hook != NULL && __clib4->__thread_cancel_pending_hook()) {
