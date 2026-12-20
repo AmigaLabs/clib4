@@ -117,14 +117,17 @@ memcmp(const void *ptr1, const void *ptr2, size_t len) {
     assert(ptr1 != NULL && ptr2 != NULL);
     assert((int) len >= 0);
 
+    if (ptr1 == NULL || ptr2 == NULL) {
+        __set_errno(EFAULT);
+        return 0;
+    }
+
     if (ptr1 != ptr2 && len > 0) {
         const char *m1 = ptr1;
         const char *m2 = ptr2;
 
         result = __memcmp(m1, m2, len);
-
-    } else
-        __set_errno(EFAULT);
+    }
 
     return (result);
 }
