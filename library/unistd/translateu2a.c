@@ -450,8 +450,12 @@ __translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translati
                 for (i = j = 0; i < len; i++) {
                     if (i < len - 3 && name[i] == '/' && name[i + 1] == '.' && name[i + 2] == '.' &&
                         name[i + 3] == '/') {
+                        /* Each "/.." becomes a single '/'. The slash that ends this
+                           ".." is looked at next, as it may start another "/../"
+                           ('foo/bar/../../baz' -> 'foo/bar///baz'). */
                         replace[j++] = '/';
-                        i += 3;
+                        i += 2;
+                        continue;
                     }
 
                     replace[j++] = name[i];
