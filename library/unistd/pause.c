@@ -13,6 +13,12 @@ int pause(void) {
 	SetSignal(0, SIGBREAKF_CTRL_C | __clib4->_interrupting_alarm_signal | ( 1L << __clib4->__timer_port->mp_SigBit ) );
 	uint32 signals = Wait(SIGBREAKF_CTRL_C | __clib4->_interrupting_alarm_signal | ( 1L << __clib4->__timer_port->mp_SigBit ));
 	if (signals & SIGBREAKF_CTRL_C) {
+		/* exit() on another thread, or in a SIGALRM handler (on the timer
+		   process): leave with its value, not as a ^C break */
+		if (__clib4->__exit_requested && (struct Task *) __clib4->self == FindTask(NULL)) {
+			__clib4->__exit_requested = FALSE;
+			_exit(__clib4->__exit_value);
+		}
 		SHOWMSG("Received SIGINT");
 		raise(SIGINT);
 	}

@@ -10,6 +10,7 @@
  * - a periodic timer ticks N times, then setitimer() with 0 0 stops it
  * - a handler may arm the timer again with setitimer()
  * - usleep() after a SIGALRM sleeps its full time
+ * - ualarm() takes values of a second or more
  *
  * Each line goes to stdout and, on AmigaOS, to the serial port. Exit 0 when
  * all checks pass.
@@ -222,6 +223,26 @@ main(void) {
     r = getitimer(ITIMER_REAL, &cur);
     check("and it is disarmed at the end", r == 0 &&
           cur.it_value.tv_sec == 0 && cur.it_value.tv_usec == 0);
+
+    say("--- ualarm() of a second or more ---");
+    {
+        useconds_t u;
+        long t;
+
+        signal(SIGALRM, on_alarm);
+        alarms = 0;
+        t = now_ms();
+        u = ualarm(1500000, 0);
+        check("ualarm(1500000, 0) is taken (1 s 500000 us)", u == 0);
+        wait_ms(2200);
+        say("ualarm(1.5 s): %d SIGALRM, the first after %ld ms", (int) alarms, first_alarm_ms - t);
+        check("ualarm(1.5 s) raises SIGALRM once, after about 1.5 s", alarms == 1 &&
+              first_alarm_ms - t >= 1450 && first_alarm_ms - t < 1900);
+        ualarm(1200000, 0);
+        u = ualarm(0, 0);
+        say("ualarm(0, 0) after ualarm(1.2 s) returned %lu", (unsigned long) u);
+        check("ualarm(0, 0) returns the microseconds left", u > 1000000 && u <= 1200000);
+    }
 
     say("--- errors ---");
     memset(&it, 0, sizeof(it));

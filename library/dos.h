@@ -45,6 +45,8 @@ struct TimerNode {
     struct itimerval tn_New;
     uint32 tn_ProcessID;           /* Of tn_Process, to wait for its end */
     void *tn_Startup;              /* The owner's start message, while it starts */
+    void *tn_ExitJmp;              /* A jmp_buf of the timer process while a handler runs there:
+                                      exit() in the handler goes back to it (itimer_tasks.c) */
 };
 
 /* Category name handling variables.  */

@@ -147,6 +147,7 @@ struct itimer_msg {
 extern void __itimer_uptime(struct _clib4 *__clib4, struct timeval *tv);
 extern struct TimerNode *__itimer_find(struct _clib4 *__clib4, BOOL *on_timer);
 extern void __itimer_get(struct _clib4 *__clib4, struct TimerNode *node, struct itimerval *value);
+extern void __itimer_exit_from_handler(struct _clib4 *__clib4);
 
 static inline void
 fix_datestamp(struct DateStamp *ds) {

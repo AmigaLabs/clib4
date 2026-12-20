@@ -51,6 +51,64 @@
 
 extern struct TimeRequest *TimeReq;
 
+/*
+ * exit()/_exit()/abort() in a SIGALRM handler runs on the timer process. It
+ * must not end that process with RemTask() as it ends another thread: the
+ * owner would then wait forever for the reply to ITIMER_CMD_QUIT when it
+ * ends. So the timer process asks the main process to leave (as _exit() on a
+ * thread does, __exit_requested) and goes back into its own loop, disarmed,
+ * where it waits for ITIMER_CMD_QUIT like any timer.
+ */
+void
+__itimer_exit_from_handler(struct _clib4 *__clib4) {
+    struct Task *me = FindTask(NULL);
+    struct TimerNode *node;
+    void *jmp = NULL;
+
+    if (__clib4 == NULL || __clib4->__itimer_semaphore == NULL)
+        return;
+
+    ObtainSemaphore(__clib4->__itimer_semaphore);
+    for (node = (struct TimerNode *) __clib4->tmr_real_list.mlh_Head;
+         node->tn_Node.mln_Succ != NULL;
+         node = (struct TimerNode *) node->tn_Node.mln_Succ) {
+        if ((struct Task *) node->tn_Process == me) {
+            jmp = node->tn_ExitJmp;
+            break;
+        }
+    }
+    ReleaseSemaphore(__clib4->__itimer_semaphore);
+
+    /* Not a timer process, or not in a handler */
+    if (jmp == NULL)
+        return;
+
+    __clib4->__exit_requested = TRUE;
+    Signal((struct Task *) __clib4->self, SIGBREAKF_CTRL_C);
+
+    /* raise() blocked SIGALRM while the handler runs, and does not get to
+       unblock it */
+    __atomic_fetch_and(&__clib4->local_signals_blocked, ~sigmask(SIGALRM), __ATOMIC_SEQ_CST);
+    longjmp(*(jmp_buf *) jmp, 1);
+}
+
+/* Raise SIGALRM here. FALSE if the handler called exit(). */
+static BOOL
+itimer_raise(struct TimerNode *node) {
+    jmp_buf exit_jmp;
+
+    if (setjmp(exit_jmp) != 0) {
+        node->tn_ExitJmp = NULL;
+        return FALSE;
+    }
+
+    node->tn_ExitJmp = &exit_jmp;
+    raise(SIGALRM);
+    node->tn_ExitJmp = NULL;
+
+    return TRUE;
+}
+
 static BOOL
 tv_isset(const struct timeval *tv) {
     return tv->tv_sec != 0 || tv->tv_usec != 0;
@@ -134,6 +192,7 @@ itimer_real_task(void) {
     struct TimeRequest *tr = NULL;
     BOOL armed = FALSE;
     BOOL legacy_stop = FALSE;
+    BOOL exiting = FALSE;   /* A handler called exit(): the program is ending */
     uint32 port_mask, timer_mask;
 
     ENTER();
@@ -197,10 +256,17 @@ itimer_real_task(void) {
             ReleaseSemaphore(__clib4->__itimer_semaphore);
 
             SHOWMSG("Raise SIGALRM");
-            raise(SIGALRM);
-
+            if (!itimer_raise(node)) {
+                /* The handler called exit(). No more SIGALRM (armed stays
+                   FALSE from now on): wait for ITIMER_CMD_QUIT. */
+                exiting = TRUE;
+                ObtainSemaphore(__clib4->__itimer_semaphore);
+                node->tn_Changed = FALSE;
+                itimer_disarm(node, tr, &armed);
+                ReleaseSemaphore(__clib4->__itimer_semaphore);
+            }
             /* A blocked SIGALRM stays pending and interrupts nothing */
-            if (FLAG_IS_CLEAR(__clib4->__signals_blocked, sigmask(SIGALRM)) &&
+            else if (FLAG_IS_CLEAR(__clib4->__signals_blocked, sigmask(SIGALRM)) &&
                 __clib4->__signal_handler_table[SIGALRM - SIGHUP] != SIG_IGN &&
                 node->tn_Owner != NULL)
                 Signal(node->tn_Owner, __clib4->_interrupting_alarm_signal);
@@ -230,7 +296,8 @@ itimer_real_task(void) {
                 itimer_disarm(node, tr, &armed);
                 node->tn_Changed = FALSE;
                 node->tn_Value.it_interval = msg->im_Value.it_interval;
-                itimer_arm(__clib4, node, tr, &armed, &msg->im_Value.it_value);
+                if (!exiting)
+                    itimer_arm(__clib4, node, tr, &armed, &msg->im_Value.it_value);
                 ReleaseSemaphore(__clib4->__itimer_semaphore);
 
                 msg->im_Value = old;
