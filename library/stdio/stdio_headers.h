@@ -122,6 +122,11 @@ struct iob;
 /* And something for NIL: */
 #define ST_NIL (20060920)
 
+/* The protection bits that go with ST_CONSOLE and ST_NIL: read and write
+   for everyone, no execute. */
+#define DEVICE_PROTECTION (EXDF_NO_EXECUTE | EXDF_GRP_READ | EXDF_GRP_WRITE | EXDF_GRP_DELETE | \
+                           EXDF_OTR_READ | EXDF_OTR_WRITE | EXDF_OTR_DELETE)
+
 /* File is an unix socket. */
 #define ST_USOCKET (140420236)
 

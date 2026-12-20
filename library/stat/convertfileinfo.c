@@ -52,7 +52,14 @@ void __convert_file_info_to_stat(
 
 	flags = fib->Protection;
 
-	if (EXD_IS_PIPE(fib))
+	/* NIL: and console streams: the null device and terminals are
+	   character special files. Their examine data is made up and has no
+	   protection bits of its own; they can be read and written by
+	   everyone. */
+	if (fib->Type == ST_NIL || fib->Type == ST_CONSOLE) {
+		mode = S_IFCHR;
+		flags = DEVICE_PROTECTION;
+	} else if (EXD_IS_PIPE(fib))
 		mode = S_IFIFO;
 	else if (EXD_IS_SOCKET(fib))
 		mode = S_IFSOCK;
@@ -63,7 +70,7 @@ void __convert_file_info_to_stat(
 	else if (EXD_IS_SOFTLINK(fib))
 		mode = S_IFLNK;
 	else
-		mode = S_IFREG; // CHeck for ST_CONSOLE and ST_NIL that should became S_IFCHR
+		mode = S_IFREG;
 
 	if (FLAG_IS_CLEAR(flags, EXDF_NO_READ))
 		SET_FLAG(mode, S_IRUSR);
