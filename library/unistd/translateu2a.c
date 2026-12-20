@@ -92,6 +92,54 @@ __normalize_absolute_unix_path_name(const char *name, size_t len, char *out) {
     return j;
 }
 
+/* Check whether a relative Unix path name starts with more ".." components
+   than there are directories above the current directory ('../..' with the
+   current directory at 'Vol:dir'). Such a name climbs above the root of the
+   volume, which in the Unix view is the root directory "/". The levels are
+   counted with ParentDir(), as AmigaDOS resolves the name. Returns the
+   offset of the rest of the name after the ".." components if so, or -1. */
+static int
+leading_parents_reach_root(const char *name, size_t len) {
+    size_t i = 0;
+    int levels = 0;
+    BPTR lock, parent;
+
+    while (i + 2 <= len && name[i] == '.' && name[i + 1] == '.' && (i + 2 == len || name[i + 2] == '/')) {
+        levels++;
+
+        i += 2;
+        if (i < len)
+            i++;
+    }
+
+    if (levels == 0)
+        return -1;
+
+    lock = Lock("", SHARED_LOCK);
+    if (lock == BZERO)
+        return -1;
+
+    while (levels > 0) {
+        parent = ParentDir(lock);
+        UnLock(lock);
+
+        if (parent == BZERO) {
+            /* The parent of a volume's root is ZERO without an error. */
+            if (IoErr() != 0)
+                return -1;
+
+            return (int) i;
+        }
+
+        lock = parent;
+        levels--;
+    }
+
+    UnLock(lock);
+
+    return -1;
+}
+
 int
 __translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translation_info *nti) {
 
@@ -355,6 +403,28 @@ __translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translati
 
             name[len] = '\0';
             D(("name = '%s' (line %ld)", name, __LINE__));
+        }
+
+        /* A relative name that climbs above the root of the current
+           directory's volume reaches the root directory, which AmigaDOS
+           cannot name relative to the current directory: make it absolute
+           ('../Other/x' with the current directory at 'Vol:' -> '/Other/x',
+           and '..' there -> '/'). */
+        if (name[0] != '/') {
+            int rest = leading_parents_reach_root(name, len);
+
+            if (rest >= 0) {
+                volume_name[0] = '/';
+                memmove(&volume_name[1], &name[rest], len - rest);
+
+                len = len - rest + 1;
+
+                memmove(replace, volume_name, len);
+                name = replace;
+
+                name[len] = '\0';
+                D(("name = '%s' (line %ld)", name, __LINE__));
+            }
         }
 
         /* Check for absolute path. */
