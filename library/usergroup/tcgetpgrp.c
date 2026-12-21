@@ -11,14 +11,27 @@
  */
 pid_t
 tcgetpgrp(int fildes) {
-    pid_t result;
-    (void) (fildes);
+    pid_t result = -1;
+    struct _clib4 *__clib4 = __CLIB4;
 
     ENTER();
+
+    /* A terminal's foreground process group is the program's own: there
+       is no job control */
+    if (__get_file_descriptor(__clib4, fildes) == NULL) {
+        __set_errno_r(__clib4, EBADF);
+        goto out;
+    }
+    if (!isatty(fildes)) {
+        __set_errno_r(__clib4, ENOTTY);
+        goto out;
+    }
 
     CHECK_USERGROUP_LIBRARY(0);
 
     result = __getpgrp();
+
+out:
 
     __check_abort();
 
