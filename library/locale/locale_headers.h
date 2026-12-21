@@ -33,6 +33,10 @@
 #include "macros.h"
 #endif /* _MACROS_H */
 
+/* Builds the process' <ctype.h> class table and case maps for an LC_CTYPE
+ * encoding ("C", "C-ISO-8859-1", "C-UTF-8", ...): ctype/ctype_locale.c */
+extern void __ctype_set_charset(struct _clib4 *__clib4, const char *encoding);
+
 #ifndef _DEBUG_H
 #include "debug.h"
 #endif /* _DEBUG_H */

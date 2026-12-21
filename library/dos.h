@@ -64,6 +64,10 @@ struct TimerNode {
 /* Category name handling variables.  */
 #define NUM_LOCALES                (LC_MAX + 1)
 #define MAX_LOCALE_NAME_LEN        256
+/* "C" or "C-<codeset>": the LC_CTYPE encoding the wide character functions use */
+#define LOCALE_ENCODING_LEN        (ENCODING_LEN + 3)
+/* setlocale(LC_ALL, NULL) of a mixed locale: "LC_<category>=<name>" per category */
+#define LOCALE_ALL_NAME_LEN        1024
 /* arc4Random stuff */
 #define RANDOMDEV               "RANDOM:"
 #define KEYSIZE                    128
@@ -769,6 +773,22 @@ struct _clib4 {
      * localtime()'s tm_zone) stay valid and current. Kept last so that no
      * existing field changes offset. */
     char __tzname_buf[2][TZNAME_MAX + 1];
+
+    /* The encoding of the LC_CTYPE category, which _current_locale points
+     * to, and the name setlocale(LC_ALL, NULL) returns. Kept last so that
+     * no existing field changes offset. */
+    char __locale_ctype_encoding[LOCALE_ENCODING_LEN];
+    char __locale_all_name[LOCALE_ALL_NAME_LEN];
+
+    /* <ctype.h> in this process' LC_CTYPE (ctype/ctype_locale.c): the
+     * classes of the values -128..255 (__ctype_class_table[128 + c]; -1 is EOF,
+     * so always 0) and the case maps of tolower()/toupper(). setlocale()
+     * rewrites them in place; a program's __ctype_ptr points into the
+     * table (__get_ctype_table()). Kept last so that no existing field
+     * changes offset. */
+    char __ctype_class_table[128 + 256];
+    unsigned char __ctype_lower[256];
+    unsigned char __ctype_upper[256];
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again

@@ -9,6 +9,11 @@
 #include <proto/diskfont.h>
 #include <diskfont/diskfonttag.h>
 
+/* __cp_val_index(): the code pages the <ctype.h> tables know */
+extern int __cp_val_index(int val);
+
+static int canonical_codeset(const char *in, char *out, size_t size, int *mb_max);
+
 /* Determine MB_CUR_MAX from an opened locale's loc_CodeSet using
  * ObtainCharsetInfo() to get the MIME charset name, then set the
  * appropriate maximum multi-byte length. Also builds a "C-<encoding>"
@@ -31,24 +36,19 @@ __set_mb_cur_max_from_locale(struct _clib4 *__clib4, struct Locale *loc,
         const char *mime = (const char *) ObtainCharsetInfo(
             DFCS_NUMBER, codeset, DFCS_MIMENAME);
 
-        if (mime != NULL) {
-            /* Build "C-<MIMENAME>" for _current_locale compatibility */
+        char canonical[ENCODING_LEN + 1];
+
+        if (mime != NULL && canonical_codeset(mime, canonical, sizeof(canonical), &mb_max) == 0) {
+            /* A codeset clib4 supports, by the name its functions know */
+            snprintf(locale_name_out, locale_name_size, "C-%s", canonical);
+        } else if (mime != NULL) {
+            /* Another charset: "C-<MIMENAME>", for _current_locale */
             snprintf(locale_name_out, locale_name_size, "C-%s", mime);
 
-            /* Set MB_CUR_MAX based on the MIME charset name */
-            if (strcmp(mime, "UTF-8") == 0)
-                mb_max = 4;  /* RFC 3629 limits UTF-8 to 4 bytes */
-            else if (strncmp(mime, "ISO-8859", 8) == 0 ||
-                     strcmp(mime, "US-ASCII") == 0)
-                mb_max = 1;
-            else if (strcmp(mime, "Shift_JIS") == 0 ||
-                     strcmp(mime, "EUC-JP") == 0 ||
-                     strcmp(mime, "EUC-KR") == 0 ||
-                     strcmp(mime, "Big5") == 0 ||
-                     strcmp(mime, "GB2312") == 0)
+            if (strcmp(mime, "EUC-KR") == 0 ||
+                strcmp(mime, "Big5") == 0 ||
+                strcmp(mime, "GB2312") == 0)
                 mb_max = 2;
-            else if (strcmp(mime, "ISO-2022-JP") == 0)
-                mb_max = 8;
         } else {
             /* ObtainCharsetInfo failed — fall back to single-byte */
             snprintf(locale_name_out, locale_name_size, "C-ISO-8859-1");
@@ -61,41 +61,459 @@ __set_mb_cur_max_from_locale(struct _clib4 *__clib4, struct Locale *loc,
     return mb_max;
 }
 
-/* Determine MB_CUR_MAX from a "C-<encoding>" style locale name string.
- * This is the legacy path used when the locale name already contains an
- * encoding suffix (e.g. "C-UTF-8", "C-SJIS").
- */
+/* The value of a string of one to five decimal digits, else -1 */
 static int
-__mb_cur_max_from_name(const char *locale) {
-    int mb_max = 1;
-    const char *enc = NULL;
+codeset_number(const char *s) {
+    int n = 0, i;
 
-    /* Look for encoding after "C-" or "C." prefix */
-    if (locale[0] == 'C' && (locale[1] == '-' || locale[1] == '.'))
-        enc = locale + 2;
-    /* Also handle "XX_YY.encoding" POSIX format */
-    else if (strchr(locale, '.') != NULL)
-        enc = strchr(locale, '.') + 1;
+    for (i = 0; s[i] != '\0'; i++) {
+        if (s[i] < '0' || s[i] > '9' || i == 5)
+            return -1;
+        n = n * 10 + (s[i] - '0');
+    }
+    return (i > 0) ? n : -1;
+}
 
-    if (enc != NULL) {
-        switch (enc[0]) {
-            case 'U': case 'u': /* UTF-8 */
-                mb_max = 4;
+/* The name of a codeset clib4 supports, in the form the wide character
+ * functions and the <ctype.h> tables look for after "C-" ("UTF-8",
+ * "ISO-8859-15", "SJIS", "CP1252", ...), and its MB_CUR_MAX. Case, '-' and
+ * '_' are ignored in the name given ("utf8", "ISO8859-1", "Shift_JIS").
+ * Returns 0, or -1 for a codeset clib4 does not support. */
+static int
+canonical_codeset(const char *in, char *out, size_t size, int *mb_max) {
+    char s[ENCODING_LEN + 1];
+    size_t i, n = 0;
+    int num = -1;
+
+    for (i = 0; in[i] != '\0'; i++) {
+        char ch = in[i];
+
+        if (ch == '-' || ch == '_')
+            continue;
+        if (n == sizeof(s) - 1)
+            return -1;
+        s[n++] = (ch >= 'a' && ch <= 'z') ? (char) (ch - 'a' + 'A') : ch;
+    }
+    s[n] = '\0';
+
+    *mb_max = 1;
+    if (strcmp(s, "UTF8") == SAME) {
+        snprintf(out, size, "UTF-8");
+        *mb_max = 4;  /* RFC 3629 limits UTF-8 to 4 bytes */
+    } else if (strcmp(s, "SJIS") == SAME || strcmp(s, "SHIFTJIS") == SAME) {
+        snprintf(out, size, "SJIS");
+        *mb_max = 2;
+    } else if (strcmp(s, "EUCJP") == SAME) {
+        snprintf(out, size, "EUCJP");
+        *mb_max = 2;
+    } else if (strcmp(s, "JIS") == SAME || strcmp(s, "ISO2022JP") == SAME) {
+        snprintf(out, size, "JIS");
+        *mb_max = 8;
+    } else if (strcmp(s, "ASCII") == SAME || strcmp(s, "USASCII") == SAME ||
+               strcmp(s, "ANSIX3.41968") == SAME) {
+        snprintf(out, size, "US-ASCII");
+    } else if (strncmp(s, "ISO8859", 7) == SAME) {
+        num = codeset_number(s + 7);
+        if (num < 1 || num > 16 || num == 12)
+            return -1;
+        snprintf(out, size, "ISO-8859-%d", num);
+    } else {
+        if (strncmp(s, "CP", 2) == SAME)
+            num = codeset_number(s + 2);
+        else if (strncmp(s, "WINDOWS", 7) == SAME)
+            num = codeset_number(s + 7);
+        else if (strncmp(s, "IBM", 3) == SAME)
+            num = codeset_number(s + 3);
+        if (num < 0 || __cp_val_index(num) < 0)
+            return -1;
+        snprintf(out, size, "CP%d", num);
+    }
+
+    return 0;
+}
+
+/* The longest name setlocale() reports for one category */
+#define LOCALE_REPORTED_NAME_LEN 64
+
+/* The category names used in the name of a mixed locale, by category */
+static const char *const category_names[NUM_LOCALES] = {
+    "LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LC_MESSAGES",
+    "LC_PAPER", "LC_NAME", "LC_ADDRESS", "LC_TELEPHONE", "LC_MEASUREMENT", "LC_IDENTIFICATION"
+};
+
+/* ISO 639-1 codes for locale.library's language names. A language name
+ * is matched on its first characters, which are plain ASCII. */
+static const struct {
+    const char *language;
+    const char *code;
+} language_codes[] = {
+    { "english", "en" },
+    { "deutsch", "de" },
+    { "fran", "fr" },
+    { "italiano", "it" },
+    { "espa", "es" },
+    { "nederlands", "nl" },
+    { "svenska", "sv" },
+    { "norsk", "nb" },
+    { "dansk", "da" },
+    { "suomi", "fi" },
+    { "polski", "pl" },
+    { "portugu", "pt" },
+    { "magyar", "hu" },
+    { "catal", "ca" },
+    { "hrvatski", "hr" },
+    { "srpski", "sr" },
+    { "slovensko", "sl" },
+    { "russian", "ru" },
+    { "greek", "el" },
+    { "turkish", "tr" },
+    { "czech", "cs" },
+    { "slovak", "sk" },
+    { "eesti", "et" },
+    { "japanese", "ja" },
+    { "korean", "ko" },
+    { "chinese", "zh" },
+};
+
+/* ISO 3166 two-letter codes for the three-letter country codes
+ * locale.library keeps in loc_CountryCode */
+static const char country_codes[][6] = {
+    "ARG" "AR", "AUS" "AU", "AUT" "AT", "BEL" "BE", "BGR" "BG", "BRA" "BR",
+    "CAN" "CA", "CHE" "CH", "CHN" "CN", "CZE" "CZ", "DEU" "DE", "DNK" "DK",
+    "ESP" "ES", "EST" "EE", "FIN" "FI", "FRA" "FR", "GBR" "GB", "GRC" "GR",
+    "HRV" "HR", "HUN" "HU", "IRL" "IE", "ISL" "IS", "ITA" "IT", "JPN" "JP",
+    "KOR" "KR", "LTU" "LT", "LUX" "LU", "LVA" "LV", "MEX" "MX", "NLD" "NL",
+    "NOR" "NO", "NZL" "NZ", "POL" "PL", "PRT" "PT", "ROU" "RO", "RUS" "RU",
+    "SRB" "RS", "SVK" "SK", "SVN" "SI", "SWE" "SE", "TUR" "TR", "TWN" "TW",
+    "UKR" "UA", "USA" "US", "ZAF" "ZA",
+};
+
+/* What a locale name selects, worked out before it is made current */
+struct locale_choice {
+    struct Locale *loc;                         /* NULL for the C locale */
+    char name[LOCALE_REPORTED_NAME_LEN];        /* the name setlocale() reports */
+    char encoding[LOCALE_ENCODING_LEN];         /* "C" or "C-<codeset>" */
+    int mb_max;
+};
+
+/* The name of a locale opened from locale.library, in the form
+ * "<language>[_<TERRITORY>].<codeset>" (e.g. "en_GB.ISO-8859-1"), made from
+ * its language, its country code and the codeset in its encoding name.
+ * A name of this form is not a locale.library name, so setlocale() opens
+ * the system default locale for it again: the name of the default locale
+ * selects that locale. */
+static void
+name_from_locale(struct Locale *loc, const char *encoding, char *name, size_t size) {
+    char language[16];
+    char territory[4];
+    const char *s = (loc->loc_LanguageName != NULL) ? (const char *) loc->loc_LanguageName : "";
+    uint32 country = loc->loc_CountryCode;
+    size_t i, n;
+    int shift;
+
+    /* The language: its ISO 639 code, else the language name in lower case */
+    language[0] = '\0';
+    for (i = 0; i < sizeof(language_codes) / sizeof(language_codes[0]); i++) {
+        if (strncasecmp(s, language_codes[i].language, strlen(language_codes[i].language)) == SAME) {
+            strcpy(language, language_codes[i].code);
+            break;
+        }
+    }
+    if (language[0] == '\0') {
+        for (n = 0; s[n] != '\0' && s[n] != '.' && n < sizeof(language) - 1; n++) {
+            if (!((s[n] >= 'a' && s[n] <= 'z') || (s[n] >= 'A' && s[n] <= 'Z')))
                 break;
-            case 'J': case 'j': /* JIS */
-                mb_max = 8;
+            language[n] = s[n] | 0x20;
+        }
+        language[n] = '\0';
+        if (n < 2)
+            strcpy(language, "und");
+    }
+
+    /* The territory: the country code packed into loc_CountryCode, of two
+     * or (as locale.library sets it) three letters, as a two-letter code */
+    n = 0;
+    for (shift = 24; shift >= 0; shift -= 8) {
+        char c = (char) ((country >> shift) & 0xff);
+
+        if (c == '\0')
+            continue;
+        if (c < 'A' || c > 'Z' || n == 3) {
+            n = 0;
+            break;
+        }
+        territory[n++] = c;
+    }
+    territory[n] = '\0';
+    if (n == 3) {
+        for (i = 0; i < sizeof(country_codes) / sizeof(country_codes[0]); i++) {
+            if (strncmp(country_codes[i], territory, 3) == SAME) {
+                strcpy(territory, country_codes[i] + 3);
                 break;
-            case 'E': case 'e': /* EUC-JP */
-            case 'S': case 's': /* SJIS / Shift_JIS */
-                mb_max = 2;
-                break;
-            case 'I': case 'i': /* ISO-8859-* */
-            default:
-                mb_max = 1;
+            }
+        }
+        if (i == sizeof(country_codes) / sizeof(country_codes[0]))
+            territory[0] = '\0';
+    } else if (n != 2) {
+        territory[0] = '\0';
+    }
+
+    snprintf(name, size, "%s%s%s.%s", language, territory[0] ? "_" : "", territory,
+             (strncmp(encoding, "C-", 2) == SAME) ? encoding + 2 : "ISO-8859-1");
+}
+
+/* A POSIX locale name, "<language>[_<TERRITORY>][.<codeset>][@<modifier>]",
+ * that is no locale.library name. locale.library has the data of the system
+ * default locale only, so the name is honoured when its language and
+ * territory are the default locale's ("en_GB" or "en" when the default is
+ * "en_GB.ISO-8859-1"), with any codeset clib4 supports; the modifier is
+ * ignored. Any other name cannot be honoured, and setlocale() returns NULL
+ * (POSIX). */
+static int
+choose_posix_locale(struct _clib4 *__clib4, const char *locale, struct locale_choice *c) {
+    DECLARE_LOCALEBASE_R(__clib4);
+    char default_name[LOCALE_REPORTED_NAME_LEN];
+    const char *end, *dot;
+    size_t len, default_len, default_language_len;
+
+    end = strchr(locale, '@');
+    if (end == NULL)
+        end = locale + strlen(locale);
+    dot = memchr(locale, '.', (size_t) (end - locale));
+    if (dot == NULL)
+        dot = end;
+    len = (size_t) (dot - locale);
+
+    c->loc = OpenLocale(NULL);
+    if (c->loc == NULL)
+        return ENOENT;
+    c->mb_max = __set_mb_cur_max_from_locale(__clib4, c->loc, c->encoding, sizeof(c->encoding));
+    name_from_locale(c->loc, c->encoding, default_name, sizeof(default_name));
+
+    /* The language and territory, or the language alone, of the default */
+    default_len = strcspn(default_name, ".");
+    default_language_len = strcspn(default_name, "_.");
+    if (len == 0 || strncasecmp(locale, default_name, len) != SAME ||
+        (len != default_len && len != default_language_len))
+        goto fail;
+
+    if (*dot == '.') {
+        char codeset[ENCODING_LEN + 1];
+        char canonical[ENCODING_LEN + 1];
+        size_t n = (size_t) (end - dot - 1);
+
+        if (n == 0 || n > ENCODING_LEN)
+            goto fail;
+        memcpy(codeset, dot + 1, n);
+        codeset[n] = '\0';
+        if (canonical_codeset(codeset, canonical, sizeof(canonical), &c->mb_max) != 0)
+            goto fail;
+        snprintf(c->encoding, sizeof(c->encoding), "C-%s", canonical);
+    }
+
+    /* Reported with the language and territory as given, the codeset by
+     * its canonical name */
+    snprintf(c->name, sizeof(c->name), "%.*s.%s", (int) len, locale,
+             (strncmp(c->encoding, "C-", 2) == SAME) ? c->encoding + 2 : "ISO-8859-1");
+    return 0;
+
+fail:
+    CloseLocale(c->loc);
+    c->loc = NULL;
+    return ENOENT;
+}
+
+/* Works out what a locale name selects for one category. The locale.library
+ * locale it opens, if any, belongs to the caller. Returns 0, or an errno
+ * value if the name cannot be honoured. */
+static int
+choose_locale(struct _clib4 *__clib4, const char *locale, struct locale_choice *c) {
+    DECLARE_LOCALEBASE_R(__clib4);
+
+    c->loc = NULL;
+    c->mb_max = 1;
+
+    if (strcmp(locale, "C") == SAME || strcmp(locale, "POSIX") == SAME) {
+        /* The C locale: no locale.library locale */
+        strcpy(c->name, "C");
+        strcpy(c->encoding, "C");
+    } else if (locale[0] == 'C' && (locale[1] == '-' || locale[1] == '.')) {
+        /* The C locale with a codeset (e.g. "C.UTF-8", "C-ISO-8859-1"), named
+         * "C.<codeset>"; its encoding is "C-<codeset>", the form the wide
+         * character functions look for. */
+        const char *codeset = locale + 2;
+
+        if (codeset[0] == '\0')
+            return ENOENT;
+        if (strlen(codeset) > ENCODING_LEN)
+            return ENAMETOOLONG;
+
+        char canonical[ENCODING_LEN + 1];
+
+        if (canonical_codeset(codeset, canonical, sizeof(canonical), &c->mb_max) != 0)
+            return ENOENT;
+
+        snprintf(c->name, sizeof(c->name), "C.%s", canonical);
+        snprintf(c->encoding, sizeof(c->encoding), "C-%s", canonical);
+    } else {
+        /* "" is the system default locale (POSIX). Any other name is tried
+         * as a locale.library locale name, then as a POSIX name
+         * (choose_posix_locale()). */
+        if (strlen(locale) >= MAX_LOCALE_NAME_LEN)
+            return ENAMETOOLONG;
+
+        if (LocaleBase == NULL)
+            return ENOENT;
+
+        if (locale[0] != '\0') {
+            c->loc = OpenLocale((STRPTR) locale);
+            if (c->loc == NULL)
+                return choose_posix_locale(__clib4, locale, c);
+        } else {
+            c->loc = OpenLocale(NULL);
+            if (c->loc == NULL)
+                return ENOENT;
+        }
+
+        c->mb_max = __set_mb_cur_max_from_locale(__clib4, c->loc, c->encoding, sizeof(c->encoding));
+        name_from_locale(c->loc, c->encoding, c->name, sizeof(c->name));
+    }
+
+    return 0;
+}
+
+static void
+release_choice(struct _clib4 *__clib4, struct locale_choice *c) {
+    DECLARE_LOCALEBASE_R(__clib4);
+
+    if (c->loc != NULL) {
+        CloseLocale(c->loc);
+        c->loc = NULL;
+    }
+}
+
+/* Makes a choice current for one category (not LC_ALL). Only LC_CTYPE sets
+ * the encoding of the wide character functions and MB_CUR_MAX. */
+static void
+set_category(struct _clib4 *__clib4, int category, struct locale_choice *c) {
+    DECLARE_LOCALEBASE_R(__clib4);
+
+    /* Close this single locale unless it's actually just a
+     * copy of the 'all' locale entry.
+     */
+    if (__clib4->__locale_table[category] != NULL &&
+        __clib4->__locale_table[category] != __clib4->__locale_table[LC_ALL]) {
+        assert(LocaleBase != NULL);
+        CloseLocale(__clib4->__locale_table[category]);
+    }
+
+    __clib4->__locale_table[category] = c->loc;
+    strcpy(__clib4->__locale_name_table[category], c->name);
+
+    if (category == LC_CTYPE) {
+        strcpy(__clib4->__locale_ctype_encoding, c->encoding);
+        __clib4->_current_locale = __clib4->__locale_ctype_encoding;
+        MB_CUR_MAX = c->mb_max;
+        __ctype_set_charset(__clib4, __clib4->__locale_ctype_encoding);
+    }
+}
+
+/* The name setlocale(LC_ALL, NULL) returns: the categories' name if they
+ * all have the same one, otherwise "LC_COLLATE=<name>;LC_CTYPE=<name>;..."
+ * with every category, which setlocale(LC_ALL, ...) accepts back. */
+static void
+update_all_name(struct _clib4 *__clib4) {
+    char *all = __clib4->__locale_all_name;
+    BOOL same = TRUE;
+    size_t len;
+    int i;
+
+    for (i = LC_ALL + 1; i < NUM_LOCALES; i++) {
+        if (strcmp(__clib4->__locale_name_table[i], __clib4->__locale_name_table[LC_ALL + 1]) != SAME) {
+            same = FALSE;
+            break;
         }
     }
 
-    return mb_max;
+    if (same) {
+        strcpy(all, __clib4->__locale_name_table[LC_ALL + 1]);
+    } else {
+        all[0] = '\0';
+        for (i = LC_ALL + 1, len = 0; i < NUM_LOCALES && len < LOCALE_ALL_NAME_LEN; i++)
+            len += snprintf(all + len, LOCALE_ALL_NAME_LEN - len, "%s%s=%s", (i > LC_ALL + 1) ? ";" : "",
+                            category_names[i], __clib4->__locale_name_table[i]);
+    }
+
+    strcpy(__clib4->__locale_name_table[LC_ALL], (same) ? all : "");
+}
+
+/* setlocale(LC_ALL, "LC_COLLATE=<name>;LC_CTYPE=<name>;...") as returned
+ * for a mixed locale: every category named is set, the others are left
+ * as they are; nothing changes if a part is wrong. Returns 0 or an errno
+ * value. */
+static int
+set_mixed_locale(struct _clib4 *__clib4, const char *locale) {
+    struct locale_choice choice[NUM_LOCALES];
+    BOOL given[NUM_LOCALES];
+    char value[LOCALE_REPORTED_NAME_LEN];
+    const char *s = locale;
+    int error = 0;
+    int i;
+
+    for (i = 0; i < NUM_LOCALES; i++) {
+        given[i] = FALSE;
+        choice[i].loc = NULL;
+    }
+
+    while (*s != '\0') {
+        const char *equals = strchr(s, '=');
+        const char *end;
+        size_t len;
+
+        if (equals == NULL) {
+            error = ENOENT;
+            break;
+        }
+
+        for (i = LC_ALL + 1; i < NUM_LOCALES; i++) {
+            if (strlen(category_names[i]) == (size_t) (equals - s) && strncmp(s, category_names[i], equals - s) == SAME)
+                break;
+        }
+        if (i == NUM_LOCALES || given[i]) {
+            error = ENOENT;
+            break;
+        }
+
+        end = strchr(equals + 1, ';');
+        if (end == NULL)
+            end = equals + 1 + strlen(equals + 1);
+
+        len = end - (equals + 1);
+        if (len >= sizeof(value)) {
+            error = ENAMETOOLONG;
+            break;
+        }
+        memcpy(value, equals + 1, len);
+        value[len] = '\0';
+
+        error = choose_locale(__clib4, value, &choice[i]);
+        if (error != 0)
+            break;
+        given[i] = TRUE;
+
+        s = (*end == ';') ? end + 1 : end;
+    }
+
+    for (i = LC_ALL + 1; i < NUM_LOCALES; i++) {
+        if (!given[i])
+            continue;
+        if (error == 0)
+            set_category(__clib4, i, &choice[i]);
+        else
+            release_choice(__clib4, &choice[i]);
+    }
+
+    return error;
 }
 
 /* setlocale() — set or query the program's locale.
@@ -104,18 +522,20 @@ __mb_cur_max_from_name(const char *locale) {
  * - NULL locale: query current locale name without changing it
  * - "": activate system default locale via OpenLocale(NULL)
  * - "C" or "POSIX": use the C locale (no AmigaOS locale)
- * - "C-<encoding>": C locale with explicit charset for wchar functions
+ * - "C.<codeset>" (or "C-<codeset>"): C locale with explicit charset for wchar functions
  * - Other names: try OpenLocale() directly, fall back to system default
  *
- * The locale name stored internally uses "C-<MIMENAME>" format
- * (e.g. "C-UTF-8", "C-ISO-8859-1") for compatibility with clib4's
- * wchar functions which parse _current_locale to determine encoding.
+ * The names returned are "C", "C.<codeset>" or, for a locale.library
+ * locale, "<language>[_<TERRITORY>].<codeset>", and each selects the same
+ * locale when it is passed back. The encoding of LC_CTYPE is kept apart in
+ * "C-<MIMENAME>" form (e.g. "C-UTF-8", "C-ISO-8859-1") for clib4's wchar
+ * functions, which parse _current_locale to determine it.
  */
 char *
 setlocale(int category, const char *locale) {
     char *result = NULL;
     struct _clib4 *__clib4 = __CLIB4;
-    DECLARE_LOCALEBASE_R(__clib4);
+    int error;
 
     ENTER();
 
@@ -136,136 +556,57 @@ setlocale(int category, const char *locale) {
     }
 
     if (locale != NULL) {
-        struct Locale *loc = NULL;
-        /* Name to store in __locale_name_table for _current_locale
-         * compatibility with wchar functions.
-         */
-        char effective_name[MAX_LOCALE_NAME_LEN];
-        int mb_max = 1;
-
-        /* Empty string means "use system default locale" (POSIX spec).
-         * Map this to OpenLocale(NULL) which returns the user's
-         * configured locale from Locale preferences.
-         */
-        if (locale[0] == '\0') {
-            if (LocaleBase != NULL) {
-                loc = OpenLocale(NULL);
-                if (loc == NULL) {
-                    SHOWMSG("couldn't open default locale");
-                    __set_errno(ENOENT);
-                    goto out;
-                }
-                /* Derive encoding from the locale's CodeSet and build
-                 * a "C-<MIMENAME>" string for wchar compatibility.
-                 */
-                mb_max = __set_mb_cur_max_from_locale(
-                    __clib4, loc, effective_name, sizeof(effective_name));
-            } else {
-                /* No locale.library — stay with C locale */
-                strcpy(effective_name, "C-UTF-8");
-            }
-        } else if (strcmp(locale, "C") == SAME ||
-                   strcmp(locale, "POSIX") == SAME) {
-            /* Explicit C/POSIX locale — no AmigaOS locale needed */
-            strcpy(effective_name, "C");
-            mb_max = 1;
-        } else if (strcmp(locale, "C-UTF-8") == SAME ||
-                   (locale[0] == 'C' && (locale[1] == '-' || locale[1] == '.'))) {
-            /* C locale with explicit encoding (e.g. "C-UTF-8", "C.UTF-8",
-             * "C-SJIS", "C-ISO-8859-1"). Keep as-is for wchar compat.
-             */
-            if (strlen(locale) >= MAX_LOCALE_NAME_LEN) {
-                SHOWMSG("locale name is too long");
-                __set_errno(ENAMETOOLONG);
-                goto out;
-            }
-            strcpy(effective_name, locale);
-            mb_max = __mb_cur_max_from_name(locale);
+        if (category == LC_ALL && strchr(locale, '=') != NULL) {
+            error = set_mixed_locale(__clib4, locale);
         } else {
-            /* Non-C locale name. Could be:
-             * - POSIX style: "en_US.UTF-8", "de_DE.ISO-8859-1"
-             * - AmigaOS style: "english", "deutsch"
-             * Try OpenLocale() with the name as-is for AmigaOS names.
-             * For POSIX names, extract the language part before '_' or '.'
-             * and try that as an AmigaOS locale name.
-             */
-            if (strlen(locale) >= MAX_LOCALE_NAME_LEN) {
-                SHOWMSG("locale name is too long");
-                __set_errno(ENAMETOOLONG);
-                goto out;
-            }
+            struct locale_choice choice;
 
-            if (LocaleBase != NULL) {
-                loc = OpenLocale((STRPTR) locale);
+            error = choose_locale(__clib4, locale, &choice);
+            if (error == 0) {
+                if (category == LC_ALL) {
+                    int i;
 
-                /* If direct open failed, try extracting AmigaOS language
-                 * name from POSIX-style locale (e.g. "en_US.UTF-8" → "english")
-                 */
-                if (loc == NULL) {
-                    /* Try the system default as fallback — better than
-                     * failing entirely for unrecognized locale names.
-                     */
-                    loc = OpenLocale(NULL);
+                    SHOWMSG("closing all locales");
+                    __close_all_locales(__clib4);
+
+                    SHOWMSG("reinitializing all locales");
+
+                    for (i = 0; i < NUM_LOCALES; i++) {
+                        __clib4->__locale_table[i] = choice.loc;
+                        strcpy(__clib4->__locale_name_table[i], choice.name);
+                    }
+
+                    strcpy(__clib4->__locale_ctype_encoding, choice.encoding);
+                    __clib4->_current_locale = __clib4->__locale_ctype_encoding;
+                    MB_CUR_MAX = choice.mb_max;
+                    __ctype_set_charset(__clib4, __clib4->__locale_ctype_encoding);
+                } else {
+                    SHOWMSG("reinitializing the locale");
+
+                    set_category(__clib4, category, &choice);
                 }
-
-                if (loc == NULL) {
-                    SHOWMSG("couldn't open the locale");
-                    __set_errno(ENOENT);
-                    goto out;
-                }
-
-                /* Derive encoding from opened locale's CodeSet */
-                mb_max = __set_mb_cur_max_from_locale(
-                    __clib4, loc, effective_name, sizeof(effective_name));
-            } else {
-                /* No locale.library available */
-                __set_errno(ENOENT);
-                goto out;
             }
         }
 
-        MB_CUR_MAX = mb_max;
+        if (error != 0) {
+            SHOWMSG("couldn't set the locale");
 
-        if (category == LC_ALL) {
-            int i;
-
-            SHOWMSG("closing all locales");
-            __close_all_locales(__clib4);
-
-            SHOWMSG("reinitializing all locales");
-
-            for (i = 0; i < NUM_LOCALES; i++) {
-                __clib4->__locale_table[i] = loc;
-                strcpy(__clib4->__locale_name_table[i], effective_name);
-            }
-        } else {
-            SHOWMSG("closing the locale");
-
-            /* Close this single locale unless it's actually just a
-             * copy of the 'all' locale entry.
-             */
-            if (__clib4->__locale_table[category] != NULL &&
-                __clib4->__locale_table[category] != __clib4->__locale_table[LC_ALL]) {
-                assert(LocaleBase != NULL);
-                CloseLocale(__clib4->__locale_table[category]);
-            }
-
-            SHOWMSG("reinitializing the locale");
-
-            __clib4->__locale_table[category] = loc;
-            strcpy(__clib4->__locale_name_table[category], effective_name);
+            __set_errno(error);
+            goto out;
         }
+
+        update_all_name(__clib4);
     }
 
-    result = __clib4->__locale_name_table[category];
+    result = (category == LC_ALL) ? __clib4->__locale_all_name : __clib4->__locale_name_table[category];
     SHOWSTRING(result);
 
 out:
     __clib4->_current_category = category;
-    __clib4->_current_locale = result;
 
     __locale_unlock(__clib4);
 
     RETURN(result);
     return result;
 }
+

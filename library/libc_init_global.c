@@ -110,7 +110,7 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
         .__nan = 0,
         /* Set locale stuff */
         ._current_category = LC_ALL,
-        ._current_locale = "C-UTF-8",
+        ._current_locale = "C",
         .__mb_cur_max = 1,
         .__disable_dos_requesters = FALSE,
         .__expand_wildcard_args = TRUE,
