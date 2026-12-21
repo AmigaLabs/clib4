@@ -696,7 +696,11 @@ fts_build(FTS *sp, int type) {
      */
     cderrno = 0;
     if (nlinks || type == BREAD) {
-        if (fts_safe_changedir(sp, cur, dirfd(dirp), NULL)) {
+        /* A stream from opendir() has no descriptor: change into the
+           directory by the name it was opened with */
+        int dir_fd = dirfd(dirp);
+
+        if (fts_safe_changedir(sp, cur, dir_fd, dir_fd < 0 ? cur->fts_accpath : NULL)) {
             if (nlinks && type == BREAD)
                 cur->fts_errno = errno;
             cur->fts_flags |= FTS_DONTCHDIR;
