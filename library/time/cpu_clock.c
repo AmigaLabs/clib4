@@ -44,6 +44,10 @@ static uint64 timebase_hz;
 
 static inline uint64
 read_timebase(void) {
+#if defined(__arm__) || defined(__aarch64__)
+    /* Not reached: on ARM __cpu_clock_start() counts no task. */
+    return 0;
+#else
     uint32 hi, lo, hi2;
 
     do {
@@ -53,6 +57,7 @@ read_timebase(void) {
     } while (hi != hi2);
 
     return ((uint64) hi << 32) | lo;
+#endif
 }
 
 /* The record of TASK, a task with the hooks set. */
@@ -98,6 +103,13 @@ __cpu_clock_start(struct __cpu_clock *cc) {
     cc->total = 0;
     cc->switches = 0;
     cc->counting = FALSE;
+
+#if defined(__arm__) || defined(__aarch64__)
+    /* The ARM exec does not call tc_Launch and tc_Switch: CPU time stays the time since
+       the program started. */
+    (void) __clib4;
+    return FALSE;
+#endif
 
     if (timebase_hz == 0)
         GetCPUInfoTags(GCIT_TimeBaseSpeed, &timebase_hz, TAG_DONE);
