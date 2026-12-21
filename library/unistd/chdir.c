@@ -50,8 +50,9 @@ chdir(const char *path_name) {
 
             __restore_path_name(&path_name, &path_name_nti);
 
-            /* ZZZ this must not fail */
-            __set_current_path(path_name);
+            /* The name may be relative ('..' at a volume's root), but this
+               is the root directory: getcwd() must report "/". */
+            __set_current_path("/");
 
             result = OK;
 

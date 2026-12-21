@@ -42,6 +42,110 @@
 
 // extern int __search_expand_command_path(char const **name_ptr, char *replacement_buffer, size_t replacement_buffer_size);
 
+/* Resolve the "." and ".." components of an absolute Unix path name
+   ('/foo/./bar/../baz' -> '/foo/baz'), dropping empty components and
+   trailing slashes. ".." of the root directory is the root directory
+   itself, so '/foo/../..' and '/..' become '/'. The result is written to
+   'out', which may be the same buffer as 'name' (it is never longer than
+   'name'); returns its length. */
+size_t
+__normalize_absolute_unix_path_name(const char *name, size_t len, char *out) {
+    size_t i = 0, j = 0;
+
+    while (i < len) {
+        size_t start, component_len;
+
+        while (i < len && name[i] == '/')
+            i++;
+
+        start = i;
+
+        while (i < len && name[i] != '/')
+            i++;
+
+        component_len = i - start;
+
+        if (component_len == 0 || (component_len == 1 && name[start] == '.'))
+            continue;
+
+        if (component_len == 2 && name[start] == '.' && name[start + 1] == '.') {
+            /* Remove the last component written, with its leading slash. */
+            while (j > 0 && out[j - 1] != '/')
+                j--;
+
+            if (j > 0)
+                j--;
+
+            continue;
+        }
+
+        out[j++] = '/';
+        memmove(&out[j], &name[start], component_len);
+        j += component_len;
+    }
+
+    if (j == 0)
+        out[j++] = '/';
+
+    out[j] = '\0';
+
+    return j;
+}
+
+/* Check whether a relative Unix path name starts with more ".." components
+   than there are directories above the current directory ('../..' with the
+   current directory at 'Vol:dir'). Such a name climbs above the root of the
+   volume, which in the Unix view is the root directory "/". The levels are
+   counted with ParentDir(), as AmigaDOS resolves the name. Returns the
+   offset of the rest of the name after the ".." components if so, or -1. */
+static int
+leading_parents_reach_root(const char *name, size_t len) {
+    size_t i = 0;
+    int levels = 0;
+    BPTR lock, parent;
+
+    while (i + 2 <= len && name[i] == '.' && name[i + 1] == '.' && (i + 2 == len || name[i + 2] == '/')) {
+        levels++;
+
+        i += 2;
+        if (i < len)
+            i++;
+    }
+
+    if (levels == 0)
+        return -1;
+
+    lock = Lock("", SHARED_LOCK);
+    if (lock == BZERO)
+        return -1;
+
+    while (levels > 0) {
+        parent = ParentDir(lock);
+
+        if (parent == BZERO) {
+            /* The parent of a volume's root is ZERO without an error. The
+               error is read before UnLock(), which may change it. */
+            LONG error = IoErr();
+
+            UnLock(lock);
+
+            if (error != 0)
+                return -1;
+
+            return (int) i;
+        }
+
+        UnLock(lock);
+
+        lock = parent;
+        levels--;
+    }
+
+    UnLock(lock);
+
+    return -1;
+}
+
 int
 __translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translation_info *nti) {
 
@@ -307,8 +411,37 @@ __translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translati
             D(("name = '%s' (line %ld)", name, __LINE__));
         }
 
+        /* A relative name that climbs above the root of the current
+           directory's volume reaches the root directory, which AmigaDOS
+           cannot name relative to the current directory: make it absolute
+           ('../Other/x' with the current directory at 'Vol:' -> '/Other/x',
+           and '..' there -> '/'). */
+        if (name[0] != '/') {
+            int rest = leading_parents_reach_root(name, len);
+
+            if (rest >= 0) {
+                volume_name[0] = '/';
+                memmove(&volume_name[1], &name[rest], len - rest);
+
+                len = len - rest + 1;
+
+                memmove(replace, volume_name, len);
+                name = replace;
+
+                name[len] = '\0';
+                D(("name = '%s' (line %ld)", name, __LINE__));
+            }
+        }
+
         /* Check for absolute path. */
         if (name[0] == '/') {
+            /* Resolve '.' and '..' first: the first component becomes the
+               volume name below, and AmigaDOS cannot go above a volume's root
+               ('/foo/../bar' is '/bar', and '/..' is '/'). */
+            len = __normalize_absolute_unix_path_name(name, len, replace);
+            name = replace;
+            D(("name = '%s' (line %ld)", name, __LINE__));
+
             if (len == 1) {
                 SHOWMSG("this is the root directory");
 
@@ -450,8 +583,12 @@ __translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translati
                 for (i = j = 0; i < len; i++) {
                     if (i < len - 3 && name[i] == '/' && name[i + 1] == '.' && name[i + 2] == '.' &&
                         name[i + 3] == '/') {
+                        /* Each "/.." becomes a single '/'. The slash that ends this
+                           ".." is looked at next, as it may start another "/../"
+                           ('foo/bar/../../baz' -> 'foo/bar///baz'). */
                         replace[j++] = '/';
-                        i += 3;
+                        i += 2;
+                        continue;
                     }
 
                     replace[j++] = name[i];
