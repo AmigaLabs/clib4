@@ -85,6 +85,9 @@ extern BOOL __ensure_usergroup_library(struct _clib4 *__clib4);
 #define __initgroups(name, basegid) __CLIB4->__IUserGroup->initgroups(name, basegid)
 #define __getpwnam(login) __CLIB4->__IUserGroup->getpwnam(login)
 #define __getpwuid(uid) __CLIB4->__IUserGroup->getpwuid(uid)
+
+/* getpwnam_r() and getpwuid_r(): look up by name, or by uid when name is NULL. */
+extern int __getpw_r(const char *name, uid_t uid, struct passwd *pw, char *buffer, size_t bufsize, struct passwd **result);
 #define __setpwent() __CLIB4->__IUserGroup->setpwent()
 #define __getpwent() __CLIB4->__IUserGroup->getpwent()
 #define __endpwent() __CLIB4->__IUserGroup->endpwent()
