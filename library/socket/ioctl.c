@@ -230,6 +230,30 @@ ioctl(int sockfd, int request, ... /* char *arg */) {
     __set_errno(0);
     DECLARE_SOCKETBASE_NOLAZY_R(__clib4);
 
+    /* Close-on-exec is a property of the descriptor, whatever it refers
+       to: the same flag fcntl(F_SETFD, FD_CLOEXEC) sets and clears. */
+    if (request == (int) FIOCLEX || request == (int) FIONCLEX) {
+        fd = __get_file_descriptor(__clib4, sockfd);
+        if (fd == NULL) {
+            __set_errno(EBADF);
+            goto out;
+        }
+
+        __fd_lock(fd);
+
+        /* The flag lives in the table entry of the descriptor given, not
+           in the entry of the original it may be a duplicate of. */
+        if (request == (int) FIOCLEX)
+            SET_FLAG(__clib4->__fd[sockfd]->fd_Flags, FDF_CLOEXEC);
+        else
+            CLEAR_FLAG(__clib4->__fd[sockfd]->fd_Flags, FDF_CLOEXEC);
+
+        __fd_unlock(fd);
+
+        result = OK;
+        goto out;
+    }
+
     if (request != TIOCGWINSZ && request != TIOCSWINSZ) {
         if (FLAG_IS_SET(__clib4->__fd[sockfd]->fd_Flags, FDF_IS_SOCKET)) {
             assert(sockfd >= 0 && sockfd < __clib4->__num_fd);
@@ -292,8 +316,27 @@ ioctl(int sockfd, int request, ... /* char *arg */) {
 
             if (request == (int) FIONBIO) {
                 const int *option = (const int *) param;
+                BOOL non_blocking = ((*option) != 0);
+                BOOL is_non_blocking = FLAG_IS_SET(fd->fd_Flags, FDF_NON_BLOCKING) ? TRUE : FALSE;
 
-                if ((*option) != 0)
+                /* A pipe reads and writes without waiting only when its PIPE:
+                 * handle is in non-blocking mode, so switch the handle as
+                 * fcntl(F_SETFL, O_NONBLOCK) does, not just the flag. */
+                if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) && non_blocking != is_non_blocking) {
+                    struct file_action_message fam;
+
+                    fam.fam_Action = file_action_set_blocking;
+                    fam.fam_Arg = !non_blocking;
+                    fam.fam_Error = 0;
+
+                    if ((*fd->fd_Action)(__clib4, fd, &fam) < 0) {
+                        __set_errno(fam.fam_Error);
+                        __fd_unlock(fd);
+                        goto out;
+                    }
+                }
+
+                if (non_blocking)
                     SET_FLAG(fd->fd_Flags, FDF_NON_BLOCKING);
                 else
                     CLEAR_FLAG(fd->fd_Flags, FDF_NON_BLOCKING);
@@ -310,8 +353,10 @@ ioctl(int sockfd, int request, ... /* char *arg */) {
                 }
             } else {
                 /* Say so rather than claim success: a caller that cannot tell
-                 * "unsupported" from "done" has no way to fall back. */
-                __set_errno(EINVAL);
+                 * "unsupported" from "done" has no way to fall back. ENOTTY
+                 * is the error POSIX gives for a request the descriptor does
+                 * not support, and the one callers test for. */
+                __set_errno(ENOTTY);
             }
 
             __fd_unlock(fd);
