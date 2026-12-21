@@ -756,6 +756,13 @@ struct _clib4 {
     BOOL (*__cpu_count_start)(struct __cpu_clock *cc);
     void (*__cpu_count_stop)(struct __cpu_clock *cc);
     uint64 (*__cpu_threads_hook)(void);
+    /* Where bsdsocket.library writes its errno once the stack sets errno
+     * through the error hook instead (__thread_safe_errno_h_errno). The
+     * stack writes this variable after every call, failed or not, from
+     * every task that shares the program's socket base, so it must not be
+     * any task's errno. Nothing reads it. Kept last so that no existing
+     * field changes offset. */
+    LONG __socket_errno_sink;
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again
