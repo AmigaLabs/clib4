@@ -6,7 +6,9 @@
 #include "stdio_headers.h"
 #endif /* _STDIO_HEADERS_H */
 
+#ifdef ARIAOS4
 #include "../shared_library/reap.h"
+#endif
 
 // #ifndef _STDIO_PROTOS_H
 #include "stdio_protos.h"
@@ -388,9 +390,11 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                         SHOWMSG("Closing file...");
 
 						if (FLAG_IS_CLEAR(fd->fd_Flags, FDF_NO_CLOSE_BPTR)) {
-                       		if (FLAG_IS_SET(fd->fd_Flags, FDF_IN_LEDGER)) {
-                       			__reap_untracked(__clib4);
-                       		}
+#ifdef ARIAOS4
+                            if (FLAG_IS_SET(fd->fd_Flags, FDF_IN_LEDGER)) {
+                                __reap_untracked(__clib4);
+                            }
+#endif
                        		/* NIL: is handled by dos.library itself, without a handler (its
                        		 * fh_MsgPort is NULL). Close() frees such a handle but returns
                        		 * zero without setting IoErr(), so that result is not a failure.
@@ -530,8 +534,10 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                 is_aliased = FALSE;
 
                 if (fd->fd_DefaultFile != BZERO) {
+#ifdef ARIAOS4
                     if (FLAG_IS_SET(fd->fd_Flags, FDF_IN_LEDGER))
                         __reap_untracked(__clib4);
+#endif
                     UnLock(fd->fd_DefaultFile);
                     fd->fd_DefaultFile = BZERO;
                 }

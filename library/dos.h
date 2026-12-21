@@ -793,10 +793,10 @@ struct _clib4 {
     char __ctype_class_table[128 + 256];
     unsigned char __ctype_lower[256];
     unsigned char __ctype_upper[256];
-    /* How many files, locks and scans of this program are in the kernel's ledger now.
-     * (raspi2-arm) Appended after development's fields so that their offsets
-     * match upstream; libpthread.a and clib4.library are built from this
-     * same header, so they agree on it. */
+    /* How many files, locks and scans of this program are in the ARiAOS4
+     * kernel's ledger now (shared_library/reap.c). Used by ARiAOS4 builds
+     * only, but present in every build, so that struct _clib4 has the same
+     * layout everywhere. Kept last so that no existing field changes offset. */
     volatile uint32 __reap_tracked;
 };
 

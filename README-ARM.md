@@ -1,9 +1,17 @@
-# clib4 on ARM (Raspberry Pi 2, little endian)
+# clib4 on ARM (ARMv7 and AArch64, little endian)
 
-clib4 also builds for ARMv7 little endian, the target of the Raspberry Pi 2 port of the
-AROS4 kernel (`TARGETARCH=arm`). The PowerPC build is unchanged: every ARM change is gated on
-`__arm__`, `__BYTE_ORDER__` or `TARGETARCH=arm`, and the PowerPC objects are checked byte for
-byte against a baseline after each change.
+clib4 also builds for ARMv7 little endian (`TARGETARCH=arm`, Raspberry Pi 2 to 4) and for
+AArch64 with 32-bit pointers (`TARGETARCH=arm64`, Raspberry Pi 5), the targets of ARiAOS4.
+
+- ARM code is gated on `#if defined(__arm__) || defined(__aarch64__)` (or `__BYTE_ORDER__`
+  for byte order) in the sources, and on `TARGETARCH` in the makefiles.
+- Code that needs the ARiAOS4 kernel (its `execext` interface, the ledger of what a program
+  closed from outside leaves behind, in `shared_library/reap.c`) is gated on `ARIAOS4`. ARM
+  builds always define it; a PowerPC build for ARiAOS4 defines it with `ARIAOS4=1`. Only then
+  is `EXECEXT_INCLUDE` (the kernel's headers) needed.
+- A stock AmigaOS 4 PowerPC build defines neither, and is development's build. The ABI is the
+  same in every build: `struct _clib4` keeps `__reap_tracked`, and the interface keeps
+  `__reap_start_thread` (offset 4548), which outside ARiAOS4 is a plain `CreateNewProcTagList()`.
 
 ## Shape of the port
 

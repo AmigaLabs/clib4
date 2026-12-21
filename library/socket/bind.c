@@ -85,7 +85,9 @@ bind(int sockfd, const struct sockaddr *name, socklen_t namelen) {
                 /* Insert unix socket filename and port into unix sockets map */
                 newSock.port = port;
                 newSock.fd = fd;
+#ifdef ARIAOS4
                 newSock.owner = __clib4;
+#endif
                 hashmap_set(res->uxSocketsMap, &newSock);
                 ReleaseSemaphore(&res->mapLock);
                 result = __bind(fd->fd_Socket, (struct sockaddr *) &serv_addr, sizeof(serv_addr));

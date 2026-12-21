@@ -69,7 +69,9 @@
 struct UnixSocket {
     int            port;
     struct fd     *fd;
+#ifdef ARIAOS4
     struct _clib4 *owner;
+#endif
     char           name[PATH_MAX];
 };
 

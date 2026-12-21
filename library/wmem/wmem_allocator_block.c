@@ -142,11 +142,19 @@
         ((SIZE) + (WMEM_ALIGN_AMOUNT-1)))
 
 /* When required, allocate more memory from the OS in chunks of this size.
- * A program closed from outside keeps the blocks of its heap that anything still
- * names, each whole, so the size of a block is what such a program can cost:
+ * 8MB is a pretty arbitrary value - it's big enough that it should last a while
+ * and small enough that a mostly-unused one doesn't waste *too* much. It's
+ * also a nice power of two, of course.
+ *
+ * On ARiAOS4 a program closed from outside keeps the blocks of its heap that anything
+ * still names, each whole, so the size of a block is what such a program can cost:
  * 256 KB lasts a small program its whole run and keeps that cost small. A request
  * that does not fit in one block gets a jumbo block of its own size. */
+#ifdef ARIAOS4
 #define WMEM_BLOCK_SIZE (256 * 1024)
+#else
+#define WMEM_BLOCK_SIZE (8 * 1024 * 1024)
+#endif
 
 /* The header for an entire OS-level 'block' of memory */
 typedef struct _wmem_block_hdr_t {
@@ -206,19 +214,23 @@ typedef struct _wmem_block_pre_t {
     wmem_block_chunk_t *chunk;
 } wmem_block_pre_t;
 
+#ifdef ARIAOS4
 /* The OS blocks, apart from the list inside them: a program closed from outside is read from here. */
 typedef struct _wmem_os_block_t {
     void   *addr;
     size_t  size;
 } wmem_os_block_t;
+#endif
 
 typedef struct _wmem_block_allocator_t {
     wmem_block_hdr_t *block_list;
     wmem_block_chunk_t *master_head;
     wmem_block_chunk_t *recycler_head;
+#ifdef ARIAOS4
     uint32_t os_count;
     bool os_lost;                   /* one had no room, and the table no longer names them all */
     wmem_os_block_t os_blocks[WMEM_OS_BLOCKS];
+#endif
     /* Every block of block_list again, sorted by address, so that free() and
      * realloc() can tell their own chunks by a binary search instead of a
      * walk of the whole list. Should it fail to grow, sorted_lost is set
@@ -234,6 +246,7 @@ typedef struct _wmem_block_allocator_t {
     wmem_block_hdr_t *spare;
 } wmem_block_allocator_t;
 
+#ifdef ARIAOS4
 static void
 wmem_block_os_add(wmem_block_allocator_t *allocator, void *addr, size_t size) {
     if (allocator->os_count >= WMEM_OS_BLOCKS) {
@@ -255,6 +268,10 @@ wmem_block_os_remove(wmem_block_allocator_t *allocator, void *addr) {
             return;
         }
 }
+#else
+#define wmem_block_os_add(allocator, addr, size) ((void) 0)
+#define wmem_block_os_remove(allocator, addr) ((void) 0)
+#endif
 
 /* Index of the first sorted block above 'addr'. */
 static uint32_t
@@ -1469,8 +1486,10 @@ wmem_block_allocator_init(wmem_allocator_t *allocator) {
     block_allocator->block_list = NULL;
     block_allocator->master_head = NULL;
     block_allocator->recycler_head = NULL;
+#ifdef ARIAOS4
     block_allocator->os_count = 0;
     block_allocator->os_lost = false;
+#endif
     block_allocator->sorted = NULL;
     block_allocator->sorted_count = 0;
     block_allocator->sorted_size = 0;
@@ -1478,6 +1497,7 @@ wmem_block_allocator_init(wmem_allocator_t *allocator) {
     block_allocator->spare = NULL;
 }
 
+#ifdef ARIAOS4
 int
 wmem_block_os_blocks(const wmem_allocator_t *allocator, void **addr, size_t *size, int max) {
     const wmem_block_allocator_t *block_allocator;
@@ -1584,3 +1604,4 @@ wmem_block_live_ranges(const wmem_allocator_t *allocator, wmem_live_fn say, void
  * vi: set shiftwidth=4 tabstop=8 expandtab:
  * :indentSize=4:tabSize=8:noTabs=true:
  */
+#endif /* ARIAOS4 */

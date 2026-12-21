@@ -16,10 +16,10 @@ All **deprecated** OS4 functions are replaced by modern OS4 one
 
 For the original README follow this <a href="https://github.com/adtools/clib2">link</a>
 
-## ARM (Raspberry Pi 2, little endian)
+## ARM (ARiAOS4, little endian)
 
-clib4 also builds for ARMv7 little endian, the target of the Raspberry Pi 2 port of the
-AROS4 kernel (`TARGETARCH=arm`). The ARM build is described in [README-ARM.md](README-ARM.md):
+clib4 also builds for ARMv7 (`TARGETARCH=arm`) and AArch64 (`TARGETARCH=arm64`) little
+endian, the targets of ARiAOS4. The ARM build is described in [README-ARM.md](README-ARM.md):
 it is the same design as PowerPC, a `clib4.library` shared library plus stub `libc.a` and
 `libm.a`, with the library built as a relocatable object that `elf.library` loads from `LIBS:`.
 

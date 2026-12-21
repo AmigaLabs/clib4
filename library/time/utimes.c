@@ -33,7 +33,7 @@ utimes(const char *name, const struct timeval *tvp) {
             return -1;
         }
 
-        /* timezone.library may be missing (ARM, and AROS4 on PowerPC too):
+        /* timezone.library may be missing (ARM, and ARiAOS4 on PowerPC too):
            __get_gmt_offset() asks it when it is open and falls back to the locale. */
         __gmtoffset = __get_gmt_offset();
 

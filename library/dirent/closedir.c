@@ -6,7 +6,9 @@
 #include "dirent_headers.h"
 #endif /* _DIRENT_HEADERS_H */
 
+#ifdef ARIAOS4
 #include "../shared_library/reap.h"
+#endif
 
 #ifndef _STDLIB_MEMORY_H
 #include "stdlib_memory.h"
@@ -116,8 +118,10 @@ closedir(DIR *directory_pointer) {
             __free_r(__clib4, node);
     }
 
+#ifdef ARIAOS4
     while (dh->dh_InLedger-- > 0)
         __reap_untracked(__clib4);
+#endif
 
     if (dh->dh_Context != NULL) {
         ReleaseDirContext(dh->dh_Context);

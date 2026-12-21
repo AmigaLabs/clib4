@@ -34,8 +34,18 @@ UNAME := $(shell uname)
 
 INSTALL_PREFIX ?= /usr/ppc-amigaos/SDK/clib4
 
-# The kernel's own interface, for what closes a program from outside (shared_library/reap.c).
+# ARiAOS4 builds (-DARIAOS4): always for ARM and AArch64, and for PowerPC with ARIAOS4=1.
+# They use the ARiAOS4 kernel's own interface (execext), for what closes a program from
+# outside (shared_library/reap.c). A stock AmigaOS 4 build needs neither.
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
+ARIAOS4 := 1
+endif
+ifeq ($(ARIAOS4),1)
 EXECEXT_INCLUDE ?= $(abspath ../../rom/kernel/include)
+ifeq ($(wildcard $(EXECEXT_INCLUDE)/execext/execext.h),)
+$(error ARIAOS4=1 needs the ARiAOS4 kernel headers: set EXECEXT_INCLUDE (no execext/execext.h in $(EXECEXT_INCLUDE)))
+endif
+endif
 
 CC := ppc-amigaos-gcc
 CXX := ppc-amigaos-g++
@@ -145,7 +155,6 @@ INCLUDES   := -I$(LIB_DIR)/include \
 				-I$(LIB_DIR)/usergroup \
 				-I$(LIB_DIR)/search \
 				-I$(LIB_DIR)/shared_library \
--idirafter $(EXECEXT_INCLUDE) \
 				-I$(LIB_DIR)/socket \
 				-I$(LIB_DIR)/stat \
 				-I$(LIB_DIR)/stdio \
@@ -225,6 +234,11 @@ else
 	DLIBS += $(BUILD_DIR)/lib/libdebug.a
 endif
 
+
+ifeq ($(ARIAOS4),1)
+OPTIONS    += -DARIAOS4
+INCLUDES   += -idirafter $(EXECEXT_INCLUDE)
+endif
 
 CFLAGS     := $(WARNINGS) $(OPTIMIZE) $(OPTIONS) $(INCLUDES) -D__USE_INLINE__
 CFLAGS_N   := $(WARNINGS) $(OPTIMIZE) $(OPTIONS) $(INCLUDES)

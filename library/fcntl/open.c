@@ -6,7 +6,9 @@
 #include "fcntl_headers.h"
 #endif /* _FCNTL_HEADERS_H */
 
+#ifdef ARIAOS4
 #include "../shared_library/reap.h"
+#endif
 
 #ifndef _STDLIB_MEMORY_H
 #include "stdlib_memory.h"
@@ -33,7 +35,7 @@ __open_r(struct _clib4 *__clib4, const char *path_name, int open_flag, ... /* mo
     BPTR lock = BZERO, dir_lock = BZERO;
     BPTR handle = BZERO;
     BOOL create_new_file = FALSE;
-#if defined(__arm__) || defined(__aarch64__)
+#ifdef ARIAOS4
     BOOL existing_file = FALSE;
 #endif
     LONG is_interactive;
@@ -232,16 +234,16 @@ __open_r(struct _clib4 *__clib4, const char *path_name, int open_flag, ... /* mo
 
             UnLock(dir_lock);
             dir_lock = BZERO;
-#if defined(__arm__) || defined(__aarch64__)
+#ifdef ARIAOS4
             existing_file = TRUE;
 #endif
         }
         open_mode = MODE_OLDFILE;
-#if defined(__arm__) || defined(__aarch64__)
+#ifdef ARIAOS4
         /* MODE_OLDFILE is a shared, read-only open on the FAT handler (AROS
          * lineage), which refuses every write. Once the file is known to exist,
          * a write-enabled open takes MODE_READWRITE (it creates only a missing
-         * file, and this one is there). PowerPC keeps MODE_OLDFILE. */
+         * file, and this one is there). Stock AmigaOS 4 keeps MODE_OLDFILE. */
         if (existing_file && (access_mode == O_WRONLY || access_mode == O_RDWR))
             open_mode = MODE_READWRITE;
 #endif
@@ -394,8 +396,10 @@ directory:
 
     SET_FLAG(fd->fd_Flags, FDF_IN_USE);
 
+#ifdef ARIAOS4
     if (handle != BZERO ? __reap_track_file(__clib4, handle) : (dir_lock != BZERO && __reap_track_lock(__clib4, dir_lock)))
         SET_FLAG(fd->fd_Flags, FDF_IN_LEDGER);
+#endif
 
     result = fd_slot_number;
     handle = BZERO;

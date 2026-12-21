@@ -22,6 +22,7 @@ extern "C" {
 void
 wmem_block_allocator_init(wmem_allocator_t *allocator);
 
+#ifdef ARIAOS4
 /* How many OS blocks the table of a block allocator holds. */
 #define WMEM_OS_BLOCKS  256
 #define WMEM_OS_NOTABLE (-1)    /* no block allocator, or none to read */
@@ -42,6 +43,7 @@ typedef void (*wmem_live_fn)(void *data, int kind, void *addr, size_t size);
  * no write: for a program nobody of runs. Returns the number of blocks, or WMEM_OS_NOTABLE or WMEM_OS_LOST. */
 int
 wmem_block_live_ranges(const wmem_allocator_t *allocator, wmem_live_fn say, void *data);
+#endif /* ARIAOS4 */
 
 /* Exposed only for testing purposes */
 void

@@ -32,11 +32,16 @@
  *
  * Sockets are bsdsocket's to close: from here they would close on the wrong context.
  *
- * Written for AROS4. No part of this file is derived from any AmigaOS implementation.
+ * Written for ARiAOS4. No part of this file is derived from any AmigaOS implementation.
+ *
+ * The body is built only when ARIAOS4 is defined. Other builds get the stubs at the end of this
+ * file: the same entry points, so struct _clib4 and the interface are the same in every build.
  */
 #undef __USE_INLINE__
 #define __NOLIBBASE__
 #define __NOGLOBALIFACE__
+
+#ifdef ARIAOS4
 
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -1136,3 +1141,27 @@ BOOL __reap_stop(void)
     }
     return TRUE;
 }
+
+#else /* !ARIAOS4 */
+
+#include <proto/dos.h>
+
+#include "reap.h"
+
+extern struct DOSIFace *IDOS;
+
+/* Without the ARiAOS4 kernel nothing is recorded: a thread is a plain process. */
+void __reap_init(void) {}
+BOOL __reap_stop(void) { return TRUE; }
+void __reap_program_add(struct _clib4 *__clib4) { (void) __clib4; }
+void __reap_program_remove(struct _clib4 *__clib4) { (void) __clib4; }
+void __reap_thread_next(struct _clib4 *__clib4, APTR entry) { (void) __clib4; (void) entry; }
+void __reap_thread_started(void) {}
+APTR __reap_start_thread(APTR entry, const struct TagItem *tags) { (void) entry; return IDOS->CreateNewProcTagList(tags); }
+void __reap_threads_done(void) {}
+BOOL __reap_track_file(struct _clib4 *__clib4, BPTR file) { (void) __clib4; (void) file; return FALSE; }
+BOOL __reap_track_lock(struct _clib4 *__clib4, BPTR lock) { (void) __clib4; (void) lock; return FALSE; }
+BOOL __reap_track_dir(struct _clib4 *__clib4, APTR context) { (void) __clib4; (void) context; return FALSE; }
+void __reap_untracked(struct _clib4 *__clib4) { (void) __clib4; }
+
+#endif /* ARIAOS4 */

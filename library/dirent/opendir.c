@@ -6,7 +6,9 @@
 #include "dirent_headers.h"
 #endif /* _DIRENT_HEADERS_H */
 
+#ifdef ARIAOS4
 #include "../shared_library/reap.h"
+#endif
 
 static struct Node *
 find_by_name(struct List *list, const char *name) {
@@ -168,10 +170,12 @@ opendir(const char *path_name) {
 
     SHOWMSG("OK, done");
 
+#ifdef ARIAOS4
     if (dh->dh_DirLock != BZERO && __reap_track_lock(__clib4, dh->dh_DirLock))
         dh->dh_InLedger++;
     if (dh->dh_Context != NULL && __reap_track_dir(__clib4, dh->dh_Context))
         dh->dh_InLedger++;
+#endif
 
     assert(__clib4->__directory_list.mlh_Head != NULL);
 

@@ -37,7 +37,9 @@ struct DirectoryHandle
 	BOOL					dh_ScanVolumeList;
     int                     dh_Fd;              // For fdopendir()
 	ino_t					dh_ObjectID;
+#ifdef ARIAOS4
 	int						dh_InLedger;		// How many of its objects the kernel's ledger holds
+#endif
 };
 
 extern void __dirent_lock(struct _clib4 *__clib4);

@@ -104,7 +104,9 @@
 struct UnixSocket {
     int            port;
     struct fd     *fd;
+#ifdef ARIAOS4
     struct _clib4 *owner;
+#endif
     char           name[PATH_MAX];
 };
 
@@ -764,7 +766,9 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
             /* At this point exe is fully initialized */
             __clib4->__fully_initialized = TRUE;
             __clib4->__lib_open_count = 1;
+#ifdef ARIAOS4
             __reap_program_add(__clib4);
+#endif
             SHOWMSG("Library initialized");
         }
     }
@@ -817,9 +821,13 @@ BPTR libExpunge(struct LibraryManagerInterface *Self) {
      * the resource below is what libOpen() and libClose() find each
      * process' context through: freed under running programs, a close skips
      * its process' teardown and the next open makes no context at all.
-     * The reaper must also stop first (__reap_stop()): while it cannot,
-     * programs still use the resource and all of it stays. */
+     * On ARiAOS4 the reaper must also stop first (__reap_stop()): while it
+     * cannot, programs still use the resource and all of it stays. */
+#ifdef ARIAOS4
     if (libBase->libNode.lib_OpenCnt || !__reap_stop()) {
+#else
+    if (libBase->libNode.lib_OpenCnt) {
+#endif
         libBase->libNode.lib_Flags |= LIBF_DELEXP;
         return result;
     }
@@ -911,8 +919,10 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
         }
         __clib4->__lib_open_count = 0;
 
+#ifdef ARIAOS4
         /* Closed from outside from here on, it is left to dos alone: this context is about to go. */
         __reap_program_remove(__clib4);
+#endif
 
         /* Call external destructors only for -nostartfiles executables.
          * For normal executables, call_main() already calls _end_ctors(__EXT_DTOR_LIST__).
@@ -947,8 +957,10 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
         clib4_exit();
         SHOWMSG("Done. All clib4 exit functions called");
 
+#ifdef ARIAOS4
         /* Its threads are done with: the task is in no thread group, and the shell that ran it is no thread of it. */
         __reap_threads_done();
+#endif
 
         /* Now safe to restore task priority and deallocate resources */
         /* Restore the task priority. */
@@ -1284,7 +1296,9 @@ struct Clib4Library *libInit(struct Clib4Library *libBase, BPTR seglist, struct 
         }
     }
 
+#ifdef ARIAOS4
     __reap_init();
+#endif
 
     Clib4Base = libBase;
 

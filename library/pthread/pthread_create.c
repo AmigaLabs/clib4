@@ -36,9 +36,12 @@
 
 #include "common.h"
 #include "pthread.h"
+#ifdef ARIAOS4
 #include "../shared_library/reap.h"
+#endif
 
 extern struct DOSIFace *_IDOS;
+#ifdef ARIAOS4
 extern struct Interface *IClib4;      /* clib4.library's main interface, as the stubs use it */
 
 /* The first clib4.library that starts a program's threads itself (__reap_start_thread, interface offset 4548). */
@@ -53,6 +56,7 @@ library_starts_threads(void) {
     return lib != NULL && (lib->lib_Version > START_THREAD_VERSION ||
                            (lib->lib_Version == START_THREAD_VERSION && lib->lib_Revision >= START_THREAD_REVISION));
 }
+#endif
 
 /*
  * __clib4_swapcall(self, swapfn, sss, body, arg): swapfn(self, sss), the
@@ -606,9 +610,11 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
         };
 
         /* An older library: started here, in no thread group; that library's own search still finds the thread. */
+#ifdef ARIAOS4
         if (library_starts_threads())
             inf->task = (struct Process *)__reap_start_thread((APTR)StarterFunc, tags);
         else
+#endif
             inf->task = CreateNewProcTagList(tags);
     }
 
