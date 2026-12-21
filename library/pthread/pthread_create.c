@@ -37,7 +37,7 @@
 #include "common.h"
 #include "pthread.h"
 #ifdef ARIAOS4
-#include "../shared_library/reap.h"
+#include "../shared_library/interface.h"
 #endif
 
 extern struct DOSIFace *_IDOS;
@@ -612,7 +612,8 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
         /* An older library: started here, in no thread group; that library's own search still finds the thread. */
 #ifdef ARIAOS4
         if (library_starts_threads())
-            inf->task = (struct Process *)__reap_start_thread((APTR)StarterFunc, tags);
+            /* Through the interface, not libc.a's stub: a program may link another libc.a. */
+            inf->task = (struct Process *)((struct Clib4IFace *) IClib4)->__reap_start_thread((APTR)StarterFunc, tags);
         else
 #endif
             inf->task = CreateNewProcTagList(tags);
