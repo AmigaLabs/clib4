@@ -68,6 +68,24 @@ fdopen(int file_descriptor, const char *type) {
         SET_FLAG(file_flags, IOBF_LITTLE_ENDIAN);
     }
 
+    /* The stream cannot do what the descriptor does not allow: a "w" stream
+       on a descriptor open for reading only would fail at its first write.
+       Fail here instead, with EINVAL, as other systems do; the descriptor
+       stays open. A descriptor that records neither access is taken as
+       it is. */
+    if (FLAG_IS_SET(fd->fd_Flags, FDF_READ) || FLAG_IS_SET(fd->fd_Flags, FDF_WRITE)) {
+        int access = open_mode & (O_RDONLY | O_WRONLY | O_RDWR);
+        BOOL need_read = (access == O_RDONLY || access == O_RDWR);
+        BOOL need_write = (access == O_WRONLY || access == O_RDWR);
+
+        if ((need_read && FLAG_IS_CLEAR(fd->fd_Flags, FDF_READ)) ||
+            (need_write && FLAG_IS_CLEAR(fd->fd_Flags, FDF_WRITE))) {
+            __set_errno(EINVAL);
+            RETURN(NULL);
+            return NULL;
+        }
+    }
+
     /* Allocate a free FILE slot from the glue list. */
     __stdio_lock(__clib4);
     fp = __sfp(__clib4);
