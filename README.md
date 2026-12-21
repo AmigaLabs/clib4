@@ -16,12 +16,84 @@ All **deprecated** OS4 functions are replaced by modern OS4 one
 
 For the original README follow this <a href="https://github.com/adtools/clib2">link</a>
 
-## ARM (ARiAOS4, little endian)
+## ARM (ARiAOS4)
 
-clib4 also builds for ARMv7 (`TARGETARCH=arm`) and AArch64 (`TARGETARCH=arm64`) little
-endian, the targets of ARiAOS4. The ARM build is described in [README-ARM.md](README-ARM.md):
-it is the same design as PowerPC, a `clib4.library` shared library plus stub `libc.a` and
-`libm.a`, with the library built as a relocatable object that `elf.library` loads from `LIBS:`.
+clib4 also builds for ARM, the other targets of ARiAOS4. The PowerPC build for AmigaOS 4 is
+not changed by any of this.
+
+| Target | Make option | Machine | Build tree |
+|--------|-------------|---------|------------|
+| ARMv7, little endian, soft float | `TARGETARCH=arm` | Raspberry Pi 2, 3 and 4 | `build/arm` |
+| AArch64, 32-bit pointers (`-mabi=ilp32`) | `TARGETARCH=arm64` | Raspberry Pi 5 | `build/arm64` |
+
+The design is the PowerPC one:
+- `clib4.library` is the C library, in `LIBS:`.
+- `libc.a` and `libm.a` hold only the stubs that jump through the library's interface.
+- `libpthread.a` and `crtbegin.o`/`crtend.o` are linked into each program.
+
+The interface offsets are the PowerPC ones, so both architectures share one vector table.
+On ARM the library is a relocatable object (`ld -r`), the form `elf.library` loads.
+
+### Building
+
+You need the `arm-amigaos` (or `aarch64-amigaos`) cross toolchain, and the ARiAOS4 tree
+the library is built in: its `src/sdk` (`SDKROOT`) and its kernel headers
+(`EXECEXT_INCLUDE`). The defaults are the paths of clib4 as the `src/libs/clib4` submodule
+of ARiAOS4.
+
+```bash
+make -f GNUmakefile.os4 TARGETARCH=arm arm-clib4 arm-libc -j8
+make -f GNUmakefile.os4 TARGETARCH=arm64 arm-clib4 arm-libc -j8
+```
+
+The result is:
+- `build/arm/clib4.library`, with its symbols in `clib4.library.debug`;
+- `build/arm/lib/` with `libc.a`, `libm.a`, `libpthread.a`, `crtbegin.o` and `crtend.o`.
+
+Do not use the `all` target for ARM: it runs `gitver`, which rewrites `library/c.lib_rev.h`.
+
+Programs are linked as ET_REL commands. The `arm-clib4-gcc` wrapper of ariaos4-libs does
+it for you (set `ARIAOS4_TREE` to the tree). By hand, the order is:
+1. `crtbegin.o`;
+2. the program;
+3. `libpthread.a`, if the program uses threads;
+4. `libc.a`, `libm.a` and libgcc, in one group;
+5. `crtend.o`, last.
+
+[README-ARM.md](README-ARM.md) has the details.
+
+### ARIAOS4 and the source guards
+
+- **ARM code** is behind `#if defined(__arm__) || defined(__aarch64__)` in the sources, and
+  behind `TARGETARCH` in the makefiles.
+- **ARiAOS4 code** is behind `#ifdef ARIAOS4`. This is what needs the ARiAOS4 kernel's own
+  interface (`execext`): the ledger in `shared_library/reap.c`, which closes the files,
+  locks, threads and memory of a program killed from outside.
+- **Who defines `ARIAOS4`:** ARM builds always do. A PowerPC build for ARiAOS4 does it with
+  `ARIAOS4=1`, and needs `EXECEXT_INCLUDE` only then. A stock AmigaOS 4 build defines
+  neither.
+- **The ABI is the same in every build.** `struct _clib4` keeps `__reap_tracked` at its
+  end, and the interface keeps `__reap_start_thread` at offset 4548, which is a plain
+  `CreateNewProcTagList()` outside ARiAOS4. So a program built for one runs with the
+  library of the other.
+
+Under ARIAOS4 two more things change:
+- The wmem block allocator takes 256 KB blocks from the system instead of 8 MB, and keeps a
+  table of them for the reaper.
+- A write-enabled `open()` of an existing file uses `MODE_READWRITE`, because ARiAOS4's FAT
+  handler shares `MODE_OLDFILE` read-only.
+
+### Differences from PowerPC
+
+- **Byte order.** ARM is little endian: `BYTE_ORDER` comes from `__BYTE_ORDER__`, and
+  `htonl()` and friends swap.
+- **Floating point.** ARMv7 is soft float, and there `long double` is `double`: the 128-bit
+  `long double` functions forward to the `double` ones. The PowerPC double-double support
+  is not built.
+- **`ucontext`.** `getcontext()` and friends return `ENOSYS`.
+- **Not built on ARM:** `libprofile` and the AltiVec, SPE and 4xx `cpu/` variants.
+- **CPU time.** The ARM exec does not call `tc_Launch`/`tc_Switch`, so `clock()`,
+  `times()`, `getrusage()` and the CPU-time clocks give the time since the program started.
 
 ## Limitations and caveats
 

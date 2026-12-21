@@ -33,9 +33,9 @@ The ARM port has the same three parts as the PowerPC one:
 
 - **Byte order.** `BYTE_ORDER` comes from `__BYTE_ORDER__`. Network order is produced with
   `htonl()`/`ntohl()`, which swap on ARM and are the identity on PowerPC. Code that read a
-  double's words or searched strings a word at a time was fixed for little endian. A
-  write-enabled `open()` of an existing file uses `MODE_READWRITE`, because `MODE_OLDFILE` is a
-  read-only share on the FAT handler.
+  double's words or searched strings a word at a time was fixed for little endian. Under
+  `ARIAOS4`, a write-enabled `open()` of an existing file uses `MODE_READWRITE`, because
+  `MODE_OLDFILE` is a read-only share on ARiAOS4's FAT handler.
 - **Floating point.** Soft float (`-mfloat-abi=soft`). On ARM `long double` is the 64-bit
   `double`, so the functions that read a 128-bit layout (`asinl`, `acosl`, `atanl`, `atan2l`,
   `copysignl`, `roundevenl`, `__isnormall`) forward to the `double` ones
