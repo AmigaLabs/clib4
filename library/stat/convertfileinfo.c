@@ -61,11 +61,19 @@ void __convert_file_info_to_stat(
 	if (fib->Type == ST_NIL || fib->Type == ST_CONSOLE) {
 		mode = S_IFCHR;
 		flags = DEVICE_PROTECTION;
-	} else if (EXD_IS_PIPE(fib))
+	} else if (EXD_IS_PIPE(fib)) {
+		/* The PIPE: handler gives each end of a pipe made-up protection
+		   bits (the write end none, the read end read only). A pipe can
+		   be read and written by its owner, as elsewhere. */
 		mode = S_IFIFO;
-	else if (EXD_IS_SOCKET(fib))
+		flags = PIPE_PROTECTION;
+	} else if (fib->Type == ST_SOCKET || EXD_IS_SOCKET(fib)) {
+		/* clib4's socket hook reports its own type, ST_SOCKET, which
+		   EXD_IS_SOCKET() does not know. A socket has no protection of its
+		   own; everyone may use it, as elsewhere. */
 		mode = S_IFSOCK;
-	else if (EXD_IS_FILE(fib))
+		flags = SOCKET_PROTECTION;
+	} else if (EXD_IS_FILE(fib))
 		mode = S_IFREG;
 	else if (EXD_IS_DIRECTORY(fib))
 		mode = S_IFDIR;
