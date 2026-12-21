@@ -148,6 +148,23 @@ extern int __send_r(struct _clib4 *__clib4, int sockfd, const void *buff, size_t
 
 #include <interfaces/bsdsocket.h>
 
+/* bsdsocket.library's database functions (gethostbyname(), getservbyname(),
+   getservbyport(), getprotobyname(), getprotobynumber(), getnetbyname(),
+   getnetbyaddr()) keep their state and their result in the library base, and
+   all threads of a program share one base (SBTC_CAN_SHARE_LIBRARY_BASES).
+   Two tasks must not be in them at the same time: with Roadshow both can
+   wait for ever. Each call is made with socket_lock held. A caller that
+   reads the result must hold socket_lock (it nests) until it has copied what
+   it needs, because the next call from any thread overwrites it. */
+#define __SOCKET_DB_CALL(call) ({ \
+	struct _clib4 *__db_clib4 = __CLIB4; \
+	if (__db_clib4->socket_lock != NULL) \
+		ObtainSemaphore(__db_clib4->socket_lock); \
+	__typeof__(call) __db_result = (call); \
+	if (__db_clib4->socket_lock != NULL) \
+		ReleaseSemaphore(__db_clib4->socket_lock); \
+	__db_result; })
+
 /* A socket call that fails sets errno in the program's _errno (the socket
  * base is shared), unless the stack calls our error hook (Roadshow): then
  * copy it to the calling thread's own errno. */
@@ -185,14 +202,14 @@ extern void __socket_errno_to_thread(void);
 //#define __Inet_NetOf(in) __CLIB4->__ISocket->Inet_NetOf(in)
 //#define __Inet_MakeAddr(net, host) __CLIB4->__ISocket->Inet_MakeAddr(net , host)
 //#define __inet_network(cp) __CLIB4->__ISocket->inet_network(cp)
-#define __gethostbyname(name) __CLIB4->__ISocket->gethostbyname(name)
+#define __gethostbyname(name) __SOCKET_DB_CALL(__CLIB4->__ISocket->gethostbyname(name))
 //#define __gethostbyaddr(addr, len, type) __CLIB4->__ISocket->gethostbyaddr(addr , len , type)
-#define __getnetbyname(name) __CLIB4->__ISocket->getnetbyname(name)
-#define __getnetbyaddr(net, type) __CLIB4->__ISocket->getnetbyaddr(net , type)
-#define __getservbyname(name, proto) __CLIB4->__ISocket->getservbyname(name , proto)
-#define __getservbyport(port, proto) __CLIB4->__ISocket->getservbyport(port , proto)
-#define __getprotobyname(name) __CLIB4->__ISocket->getprotobyname(name)
-#define __getprotobynumber(proto) __CLIB4->__ISocket->getprotobynumber(proto)
+#define __getnetbyname(name) __SOCKET_DB_CALL(__CLIB4->__ISocket->getnetbyname(name))
+#define __getnetbyaddr(net, type) __SOCKET_DB_CALL(__CLIB4->__ISocket->getnetbyaddr(net , type))
+#define __getservbyname(name, proto) __SOCKET_DB_CALL(__CLIB4->__ISocket->getservbyname(name , proto))
+#define __getservbyport(port, proto) __SOCKET_DB_CALL(__CLIB4->__ISocket->getservbyport(port , proto))
+#define __getprotobyname(name) __SOCKET_DB_CALL(__CLIB4->__ISocket->getprotobyname(name))
+#define __getprotobynumber(proto) __SOCKET_DB_CALL(__CLIB4->__ISocket->getprotobynumber(proto))
 #define __vsyslog(pri, msg, args) __CLIB4->__ISocket->vsyslog(pri , msg , args)
 #define __syslog(pri, msg, tag1...) __CLIB4->__ISocket->syslog(pri , msg , ## tag1)
 #define __Dup2Socket(old_socket, new_socket) __SOCKET_ERRNO(__CLIB4->__ISocket->Dup2Socket(old_socket , new_socket))
