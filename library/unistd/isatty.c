@@ -27,6 +27,7 @@ isatty(int file_descriptor) {
     fd = __get_file_descriptor(__clib4, file_descriptor);
     if (fd == NULL) {
         __set_errno(EBADF);
+        result = 0;
         goto out;
     }
 
@@ -35,6 +36,7 @@ isatty(int file_descriptor) {
     if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_SOCKET)) {
         __fd_unlock(fd);
         __set_errno(ENOTTY);
+        result = 0;
         goto out;
     }
 
