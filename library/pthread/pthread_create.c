@@ -237,6 +237,11 @@ StarterFunc() {
      * NULL, causing GetThreadId to fail or match a stale slot. */
     inf->task = startedTask;
 
+    /* Count this thread's CPU time: clib4.library finds the record through
+     * tc_UserData, which points to the ThreadInfo it begins. */
+    if (__CLIB4->__cpu_count_start != NULL)
+        __CLIB4->__cpu_count_start(&inf->cpu);
+
     /* Started by another thread: no DOS child of the main process, so exit
      * waits for this process by its id. Recorded before the reply, so the
      * id is in place before pthread_create() returns. */
@@ -321,6 +326,13 @@ swapped_back:
             
     /* NOW acquire thread_sem to atomically set DESTRUCT and search for joiner */
     MutexObtain(thread_sem);
+
+    /* The thread's CPU time stays the program's: kept with the ended
+     * threads', under thread_sem, as __pthread_cpu_ticks() reads them. */
+    if (inf->cpu.counting) {
+        __CLIB4->__cpu_count_stop(&inf->cpu);
+        __pthread_cpu_ended += inf->cpu.total;
+    }
 
     D(("StarterFunc[%s]: Acquired thread_sem for exit\n", inf->name));
 

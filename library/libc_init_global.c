@@ -93,6 +93,9 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
         /* ITIMER_REAL timers and sigtimedwait() waiters */
         .__itimer_semaphore = __create_semaphore(),
         .__itimer_kill = killitimer,
+        /* CPU time of the threads (libpthread) */
+        .__cpu_count_start = __cpu_clock_start,
+        .__cpu_count_stop = __cpu_clock_stop,
         /* Initialize random signal and state */
         .__random_lock = __create_semaphore(),
         .n = 31,

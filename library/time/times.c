@@ -6,31 +6,31 @@
 #include "time_headers.h"
 #endif /* _TIME_HEADERS_H */
 
+#ifndef _STDLIB_HEADERS_H
+#include "stdlib_headers.h"
+#endif /* _STDLIB_HEADERS_H */
+
 clock_t
 times(struct tms *tp)
 {
-    struct rusage ru;
-    time_t tim;
+    struct _clib4 *__clib4 = __CLIB4;
+    struct timespec cpu;
+    struct timeval up;
 
-    if (getrusage(RUSAGE_SELF, &ru) < 0)
-        return (clock_t)-1;
+    DECLARE_TIMERBASE_R(__clib4);
 
-    tp->tms_utime = (clock_t)ru.ru_utime.tv_sec * CLK_TCK + (ru.ru_utime.tv_usec * CLK_TCK) / 1000000;
-    tp->tms_stime = (clock_t)ru.ru_stime.tv_sec * CLK_TCK + (ru.ru_stime.tv_usec * CLK_TCK) / 1000000;
-
-    if (getrusage(RUSAGE_CHILDREN, &ru) < 0)
-        return (clock_t)-1;
-
+    /* The CPU time of the program. AmigaOS does not tell user from system
+       time, and keeps none for programs this one started. */
+    __cpu_time(__clib4, FALSE, &cpu);
+    tp->tms_utime = (clock_t) ((uint64) cpu.tv_sec * CLK_TCK + cpu.tv_nsec / (1000000000 / CLK_TCK));
+    tp->tms_stime = 0;
     tp->tms_cutime = 0;
     tp->tms_cstime = 0;
 
-    if ((tim = time(NULL)) == (time_t)-1)
-        return (clock_t)-1;
+    /* The elapsed real time from a point in the past (the system start), in
+       clock ticks. It wraps around in a 32-bit clock_t: only differences of
+       two calls are meaningful. */
+    GetUpTime((struct TimeVal *) &up);
 
-    /* The value we are supposed to return does not fit in 32 bits.
-      Still, it is useful if you are interested in time differences
-      in CLK_TCKths of a second.
-   */
-
-    return (clock_t)tim * CLK_TCK;
+    return (clock_t) ((uint64) up.tv_sec * CLK_TCK + (uint64) up.tv_usec * CLK_TCK / 1000000);
 }

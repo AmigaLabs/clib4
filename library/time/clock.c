@@ -31,11 +31,10 @@ void clock_init(void) {
 
 clock_t
 clock(void) {
-    struct tms tim_s;
-    clock_t res;
+    struct timespec cpu;
 
-    if ((res = times(&tim_s)) != -1U)
-        res = (tim_s.tms_utime + tim_s.tms_stime + tim_s.tms_cutime + tim_s.tms_cstime);
+    /* The CPU time of the program, all its threads */
+    __cpu_time(__CLIB4, FALSE, &cpu);
 
-    return res;
+    return (clock_t) ((uint64) cpu.tv_sec * CLOCKS_PER_SEC + cpu.tv_nsec / (1000000000 / CLOCKS_PER_SEC));
 }

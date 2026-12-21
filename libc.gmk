@@ -686,6 +686,7 @@ C_TIME := \
 	time/asctime.o \
 	time/asctime_r.o \
 	time/clock.o \
+	time/cpu_clock.o \
 	time/clock_getres.o \
 	time/clock_gettime.o \
 	time/clock_gettime64.o \

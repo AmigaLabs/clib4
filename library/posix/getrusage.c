@@ -35,23 +35,21 @@ getrusage(int who, struct rusage *rusage) {
     SHOWVALUE(who);
     SHOWPOINTER(rusage);
 
-    long clock[2];
     int status = 0;
-    struct TimerIFace *ITimer = __clib4->__ITimer;
 
     switch (who) {
         case RUSAGE_SELF: {
-                GetSysTime((struct TimeVal *) clock);
-                clock[0] -= __clib4->clock.tv_sec;
-                clock[1] -= __clib4->clock.tv_usec;
-                if (clock[1] < 0) {
-                    clock[1] += 1000000;
-                    clock[0]--;
-                }
+                struct timespec cpu;
+
+                /* The CPU time of the program, all its threads. AmigaOS does
+                   not tell user from system time: it is all user time. */
+                __cpu_time(__clib4, FALSE, &cpu);
 
                 memcpy(rusage, &__clib4->ru, sizeof(struct rusage));
-                rusage->ru_utime.tv_sec = clock[0];
-                rusage->ru_utime.tv_usec = clock[1];
+                rusage->ru_utime.tv_sec = cpu.tv_sec;
+                rusage->ru_utime.tv_usec = cpu.tv_nsec / 1000;
+                rusage->ru_stime.tv_sec = 0;
+                rusage->ru_stime.tv_usec = 0;
             }
             break;
 

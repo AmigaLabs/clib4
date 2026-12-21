@@ -747,6 +747,9 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
             SHOWMSG("Looking for external destructors");
             find_external_ctors_dtors(__clib4);
 
+            /* Count the main task's CPU time (clock(), getrusage()) */
+            __cpu_clock_start(&__clib4->__cpu_main);
+
             /* At this point exe is fully initialized */
             __clib4->__fully_initialized = TRUE;
             __clib4->__lib_open_count = 1;
@@ -941,6 +944,9 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
             __clib4->__shm_tracking_count = 0;
             IPCUnlock(&res->shmcx.keymap);
         }
+
+        /* The count's hooks use __clib4 through pr_UID: they stop first */
+        __cpu_clock_stop(&__clib4->__cpu_main);
 
         SHOWMSG("Calling reent_exit on _clib4");
         __clib4->__fully_initialized = FALSE;

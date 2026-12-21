@@ -23,6 +23,18 @@
 #include <exec/lists.h>
 #include <exec/semaphores.h>
 
+/* The CPU time of one task of a program, counted by exec's tc_Launch and
+ * tc_Switch hooks (see time/cpu_clock.c): time base ticks in the slices it
+ * ran, up to its last switch. Only the task's own hooks write it; switches
+ * changes with each slice, so that a reader can tell that it was switched
+ * out while it read. */
+struct __cpu_clock {
+    volatile uint64 launched;      /* The time base when the task last got the CPU */
+    volatile uint64 total;         /* Ticks counted so far */
+    volatile uint32 switches;      /* Changes at each switch */
+    volatile BOOL counting;        /* The hooks are set */
+};
+
 /* Node structure for timer list. One per thread that armed an ITIMER_REAL
  * timer (setitimer(), alarm()); the list is __clib4->tmr_real_list, guarded
  * by __clib4->__itimer_semaphore. The node, its reply port and the timer
@@ -732,7 +744,38 @@ struct _clib4 {
      * well, so that the signal ends them at once (0: none could be
      * allocated, the signal waits for __check_abort_f()). */
     uint32_t __kill_wake_signal;
+
+    /* CPU time: the main task's count, and clib4.library's functions that
+     * start and stop counting the calling task in a record (libpthread does
+     * it for each thread, whose ThreadInfo begins with one). libpthread sets
+     * __cpu_threads_hook to a function that gives the ticks of all threads
+     * but the main one, ended ones included; NULL without libpthread. Kept
+     * last so that no existing field changes offset. */
+    struct __cpu_clock __cpu_main;
+    BOOL (*__cpu_count_start)(struct __cpu_clock *cc);
+    void (*__cpu_count_stop)(struct __cpu_clock *cc);
+    uint64 (*__cpu_threads_hook)(void);
 };
+
+/* The ticks in CC, the record of a task that is not running now: read again
+ * if a switch came in between. */
+static inline uint64
+__cpu_clock_ticks(const struct __cpu_clock *cc) {
+    uint32 switches;
+    uint64 total;
+
+    do {
+        switches = cc->switches;
+        total = cc->total;
+    } while (switches != cc->switches);
+
+    return total;
+}
+
+extern BOOL __cpu_clock_start(struct __cpu_clock *cc);
+extern void __cpu_clock_stop(struct __cpu_clock *cc);
+extern void __cpu_time(struct _clib4 *__clib4, BOOL thread, struct timespec *ts);
+extern void __cpu_time_resolution(struct timespec *ts);
 
 #ifndef __getClib4
 extern struct _clib4 *__getClib4(void);
