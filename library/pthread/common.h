@@ -82,6 +82,9 @@ typedef struct {
 } CleanupHandler;
 
 typedef struct {
+    /* This thread's CPU time. First, as clib4.library's counting hooks find
+     * it through the thread's tc_UserData, which points to the ThreadInfo. */
+    struct __cpu_clock cpu;
     void *(*start)(void *);
     void *arg;
     struct Process *parent;
@@ -139,6 +142,7 @@ extern struct Library *_DOSBase;
 extern struct DOSIFace *_IDOS;
 
 extern APTR thread_sem;
+extern uint64 __pthread_cpu_ended;
 extern struct MinList join_list; /* Global list of threads currently waiting to join */
 extern ThreadInfo threads[PTHREAD_THREADS_MAX];
 /* Process ids of the threads started by another thread (not by the main

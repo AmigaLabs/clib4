@@ -15,10 +15,19 @@ clock_gettime(clockid_t clk_id, struct timespec *t) {
 
     struct _clib4 *__clib4 = __CLIB4;
 
-    /* Check the supported flags.  */
-    if ((clk_id & ~(CLOCK_MONOTONIC | CLOCK_REALTIME | CLOCK_MONOTONIC_RAW)) != 0) {
-        __set_errno_r(__clib4, EINVAL);
-        return -1;
+    switch (clk_id) {
+        case CLOCK_REALTIME:
+        case CLOCK_MONOTONIC:
+        case CLOCK_MONOTONIC_RAW:
+            break;
+        case CLOCK_PROCESS_CPUTIME_ID:
+        case CLOCK_THREAD_CPUTIME_ID:
+            /* The CPU time of the program, or of the calling thread */
+            __cpu_time(__clib4, clk_id == CLOCK_THREAD_CPUTIME_ID, t);
+            return 0;
+        default:
+            __set_errno_r(__clib4, EINVAL);
+            return -1;
     }
 
 	/* Our clock is always present for reading */

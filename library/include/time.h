@@ -28,8 +28,8 @@ __BEGIN_DECLS
 /* Monotonic system-wide clock, not adjusted for frequency scaling.  */
 #define CLOCK_MONOTONIC_RAW (clockid_t) 4
 
-#define CLOCK_PROCESS_CPUTIME_ID (clockid_t)2 /* Not used in clock_ functions yet */
-#define CLOCK_THREAD_CPUTIME_ID (clockid_t)3  /* Not used in clock_ functions yet */
+#define CLOCK_PROCESS_CPUTIME_ID (clockid_t)2 /* CPU time of the program */
+#define CLOCK_THREAD_CPUTIME_ID (clockid_t)3  /* CPU time of the calling thread */
 
 #define NSEC_PER_SEC 1000000000ull
 #define TIMER_ABSTIME 0x01
