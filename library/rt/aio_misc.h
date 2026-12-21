@@ -23,18 +23,6 @@
 #include <pthread.h>
 
 #include "../pthread/common.h"
-#include "clist.h"
-
-/* Used by aio functions */
-extern struct SignalSemaphore *__aio_lock;
-extern CList *aio_threads;
-
-typedef struct AioThread {
-    struct MinNode node;
-    struct Process *thread;
-    struct aiocb *aiocbp;
-    int fileDes;
-} AioThread;
 
 /* Extend the operation enum.  */
 enum {
