@@ -742,6 +742,16 @@ struct _clib4 {
      * no existing field changes offset. */
     char __locale_ctype_encoding[LOCALE_ENCODING_LEN];
     char __locale_all_name[LOCALE_ALL_NAME_LEN];
+
+    /* <ctype.h> in this process' LC_CTYPE (ctype/ctype_locale.c): the
+     * classes of the values -128..255 (__ctype_class_table[128 + c]; -1 is EOF,
+     * so always 0) and the case maps of tolower()/toupper(). setlocale()
+     * rewrites them in place; a program's __ctype_ptr points into the
+     * table (__get_ctype_table()). Kept last so that no existing field
+     * changes offset. */
+    char __ctype_class_table[128 + 256];
+    unsigned char __ctype_lower[256];
+    unsigned char __ctype_upper[256];
 };
 
 #ifndef __getClib4

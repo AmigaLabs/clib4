@@ -44,4 +44,16 @@ int __iso_8859_index(const char *charset_ext);
 int __cp_val_index(int val);
 
 int __cp_index(const char *charset_ext);
+
+/* <ctype.h>'s punctuation class bit, _P. stdlib/mprec.h, which
+ * stdlib_headers.h includes, defines _P as the precision of a double. */
+#define __CTYPE_PUNCT 020
+
+/* The class bits of c (-128..255) in the calling process' LC_CTYPE */
+static inline int
+__ctype_class(int c) {
+	if (c < -128 || c > 255)
+		return 0;
+	return (unsigned char) __CLIB4->__ctype_class_table[128 + c];
+}
 #endif /* _CTYPE_HEADERS_H */

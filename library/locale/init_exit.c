@@ -174,6 +174,7 @@ void locale_init(void) {
     strcpy(__clib4->__locale_ctype_encoding, "C");
     __clib4->_current_locale = __clib4->__locale_ctype_encoding;
     __clib4->__mb_cur_max = 1;
+    __ctype_set_charset(__clib4, "C");
 
     strncpy(__clib4->gettext_domain, "messages", NAME_MAX);
 

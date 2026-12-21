@@ -315,6 +315,7 @@ set_category(struct _clib4 *__clib4, int category, struct locale_choice *c) {
         strcpy(__clib4->__locale_ctype_encoding, c->encoding);
         __clib4->_current_locale = __clib4->__locale_ctype_encoding;
         MB_CUR_MAX = c->mb_max;
+        __ctype_set_charset(__clib4, __clib4->__locale_ctype_encoding);
     }
 }
 
@@ -479,6 +480,7 @@ setlocale(int category, const char *locale) {
                     strcpy(__clib4->__locale_ctype_encoding, choice.encoding);
                     __clib4->_current_locale = __clib4->__locale_ctype_encoding;
                     MB_CUR_MAX = choice.mb_max;
+                    __ctype_set_charset(__clib4, __clib4->__locale_ctype_encoding);
                 } else {
                     SHOWMSG("reinitializing the locale");
 

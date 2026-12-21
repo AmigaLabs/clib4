@@ -1223,6 +1223,7 @@ static void *CLIB4_VECTORS[] = {
         (void *) (preadv),                                /* 4528 */
         (void *) (pwritev),                               /* 4532 */
         (void *) (dup3),                                  /* 4536 */
+        (void *) (__get_ctype_table),                     /* 4540 */
 
         (void *)-1
 };

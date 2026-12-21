@@ -50,6 +50,8 @@ C_BYTESWAP := \
 
 C_CTYPE := \
 	ctype/ctype_.o \
+	ctype/ctype_locale.o \
+	ctype/sb_charsets.o \
 	ctype/isalnum.o \
 	ctype/isalpha.o \
 	ctype/isascii.o \
@@ -1047,7 +1049,7 @@ SHARED_LIB_STUBS := \
 C_LIB := \
 	c.lib_rev.o \
 	$(SHARED_LIB_STUBS) \
-	ctype/ctype_.o \
+	ctype/ctype_ptr.o \
 	unistd/getopt.o \
 	unistd/getopt_long.o \
 	socket/in6addr_any.o \
