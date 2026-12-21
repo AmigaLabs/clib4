@@ -6,13 +6,15 @@
 #include "unistd_headers.h"
 #endif /* _UNISTD_HEADERS_H */
 
+/* The parent of the program's main process, in every thread (see getpid()) */
 pid_t
 getppid(void) {
     pid_t result;
 
     ENTER();
 
-    struct Task *t = FindTask(NULL);
+    struct _clib4 *__clib4 = __CLIB4;
+    struct Task *t = (__clib4 != NULL && __clib4->self != NULL) ? (struct Task *) __clib4->self : FindTask(NULL);
 
     if (t->tc_Node.ln_Type != NT_PROCESS) {
         result = 0;
