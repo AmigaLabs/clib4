@@ -801,10 +801,13 @@ struct _clib4 {
     /* The task priority at this program's start, put back when it ends. */
     int32 __old_priority;
 
-    /* Counts the signals delivered to a handler of this program. A call
-     * that waits in a loop (a blocking pipe read or write) notes it before
-     * it waits and fails with EINTR when it has changed. */
+    /* Count the signals delivered to a handler of this program: all of
+     * them (select() and poll() fail with EINTR after any), and those whose
+     * handler was installed without SA_RESTART (a blocking pipe read or
+     * write fails with EINTR only after one of those, and starts again
+     * after the others). A call that waits notes them before it waits. */
     volatile uint32_t __signals_caught;
+    volatile uint32_t __signals_interrupting;
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again

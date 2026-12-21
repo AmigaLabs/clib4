@@ -85,6 +85,32 @@ static void __wait_console_input(struct _clib4 *__clib4, struct fd *fd, BPTR fil
  * can tell only for a pipe made by pipe() or pipe2() whose read end it has
  * (pipe_id != 0): the PIPE: handler reports the bytes held as the read
  * end's file size. */
+/* Whether a blocking pipe wait has to end: a handler without SA_RESTART
+ * has run since it began (on the timer process, for SIGALRM), or a ^C, a
+ * kill() or an exit() on another thread is pending. Acts on none of them:
+ * the wait runs with the descriptor's lock held, which the signal's action
+ * (the exit path closes every descriptor) or a handler may need. The hook
+ * acts on them with __check_abort_f() after it has let go of the lock
+ * (__fd_hook_entry()). */
+static BOOL
+pipe_wait_interrupted(struct _clib4 *__clib4, uint32_t interrupting) {
+    BOOL main_task = ((struct Task *) __clib4->self == FindTask(NULL));
+
+    if (__clib4->__signals_interrupting != interrupting)
+        return TRUE;
+    if (main_task && (__clib4->__exit_requested || __clib4->__kill_pending != 0))
+        return TRUE;
+    if (__clib4->__check_abort_enabled && (SetSignal(0, 0) & __clib4->__break_signal_mask) != 0)
+        return TRUE;
+
+    return FALSE;
+}
+
+/* The bytes the pipe holds, -1 if this process cannot tell, -2 if the stdio
+ * lock is taken now. The writer holds its descriptor's lock, and close(),
+ * fflush() and others take the stdio lock first and a descriptor's lock
+ * after it: so this only tries the stdio lock, and the writer waits a tick
+ * and asks again when it is taken. */
 static int64_t
 pipe_bytes_held(struct _clib4 *__clib4, uint32 pipe_id) {
     int64_t held = -1;
@@ -93,7 +119,8 @@ pipe_bytes_held(struct _clib4 *__clib4, uint32 pipe_id) {
     if (pipe_id == 0)
         return -1;
 
-    __stdio_lock(__clib4);
+    if (__clib4->stdio_lock != NULL && !AttemptSemaphore(__clib4->stdio_lock))
+        return -2;
 
     for (i = 0; i < __clib4->__num_fd; i++) {
         struct fd *other = __clib4->__fd[i];
@@ -114,14 +141,21 @@ pipe_bytes_held(struct _clib4 *__clib4, uint32 pipe_id) {
         }
     }
 
-    __stdio_unlock(__clib4);
+    if (__clib4->stdio_lock != NULL)
+        ReleaseSemaphore(__clib4->stdio_lock);
 
     return held;
 }
 
+/* After this many ticks of a stdio lock held by another thread, a write of
+ * up to PIPE_BUF bytes stops waiting to know how much the pipe holds and
+ * writes what fits. */
+#define PIPE_HELD_BUSY_TICKS 50
+
 static int64_t
-write_blocking_pipe(struct _clib4 *__clib4, BPTR file, const char *data, LONG size, uint32 pipe_id, int *error) {
-    uint32_t signals_caught = __clib4->__signals_caught;
+write_blocking_pipe(struct _clib4 *__clib4, BPTR file, const char *data, LONG size, uint32 pipe_id,
+                    uint32_t interrupting, int *error, BOOL *interrupted) {
+    int busy_ticks = 0;
     int64_t done = 0;
     LONG n;
     int32 r;
@@ -138,6 +172,8 @@ write_blocking_pipe(struct _clib4 *__clib4, BPTR file, const char *data, LONG si
 
             if (held >= 0)
                 fits = (BOOL) (PIPE_CAPACITY - held >= (int64_t) size);
+            else if (held == -2 && busy_ticks++ < PIPE_HELD_BUSY_TICKS)
+                fits = FALSE;
         }
 
         if (fits) {
@@ -164,8 +200,8 @@ write_blocking_pipe(struct _clib4 *__clib4, BPTR file, const char *data, LONG si
         /* Full: wait a tick for the reader */
         Delay(1);
 
-        __check_abort_f(__clib4);
-        if (__clib4->__signals_caught != signals_caught) {
+        if (pipe_wait_interrupted(__clib4, interrupting)) {
+            (*interrupted) = TRUE;
             if (done == 0) {
                 (*error) = EINTR;
                 done = EOF;
@@ -179,7 +215,9 @@ write_blocking_pipe(struct _clib4 *__clib4, BPTR file, const char *data, LONG si
     return done;
 }
 
-int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *fam) {
+static int64_t
+fd_hook_once(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *fam,
+             uint32_t interrupting, BOOL *interrupted) {
     struct ExamineData *exd = NULL;
     BOOL fib_is_valid = FALSE;
     struct FileHandle *fh;
@@ -272,7 +310,6 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                            in blocking mode waits inside the handler for data, where
                            no signal reaches it, so the handle reads in non-blocking
                            mode here and is put back afterwards. */
-                        uint32_t signals_caught = __clib4->__signals_caught;
                         int32 mode = SetBlockingMode(file, SBM_NON_BLOCKING);
                         BOOL restore_mode = (mode != 0 && mode != -1);
 
@@ -288,8 +325,8 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                             /* result < 0: no data yet — wait 50 ms then retry */
                             WaitForChar(file, 50000);
 
-                            __check_abort_f(__clib4);
-                            if (__clib4->__signals_caught != signals_caught) {
+                            if (pipe_wait_interrupted(__clib4, interrupting)) {
+                                (*interrupted) = TRUE;
                                 fam->fam_Error = EINTR;
                                 result = EOF;
                                 break;
@@ -406,7 +443,8 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                     int error = 0;
 
                     result = write_blocking_pipe(__clib4, file, fam->fam_Data, fam->fam_Size,
-                                                 (fd->fd_Original != NULL ? fd->fd_Original : fd)->fd_PipeId, &error);
+                                                 (fd->fd_Original != NULL ? fd->fd_Original : fd)->fd_PipeId,
+                                                 interrupting, &error, interrupted);
                     if (result == EOF && error != 0) {
                         fam->fam_Error = error;
                         goto out;
@@ -978,4 +1016,33 @@ out:
 
     RETURN(result);
     return (result);
+}
+
+/* A blocking pipe read or write that a signal, ^C, kill() or exit() cut
+ * short returns from fd_hook_once() with *interrupted set, after the
+ * descriptor's lock is released. Only now is the signal acted on: its
+ * action may close this descriptor (the exit path) and its handler may use
+ * it. Then, as POSIX has it, the call fails with EINTR if a handler
+ * installed without SA_RESTART ran, and starts again if only others ran (or
+ * none: an ignored ^C). A write that had written part of its data returns
+ * that count. */
+int64_t
+__fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *fam) {
+    for (;;) {
+        uint32_t interrupting = __clib4->__signals_interrupting;
+        BOOL interrupted = FALSE;
+        int64_t result = fd_hook_once(__clib4, fd, fam, interrupting, &interrupted);
+
+        if (!interrupted)
+            return result;
+
+        __check_abort_f(__clib4);
+
+        if (result != EOF)
+            return result;
+        if (__clib4->__signals_interrupting != interrupting) {
+            fam->fam_Error = EINTR;
+            return EOF;
+        }
+    }
 }
