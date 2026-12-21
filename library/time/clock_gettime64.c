@@ -25,12 +25,15 @@ clock_gettime64(clockid_t clk_id, struct timespec64 *t) {
     DECLARE_TIMERBASE_R(__clib4);
     DECLARE_TIMEZONEBASE_R(__clib4);
 
-    struct timeval tv;
+    /* timer.device's seconds are unsigned 32 bit (since 1978 for the system
+       time), so they reach past 2038 */
+    struct TimeVal tv;
+    int64_t seconds;
     int32 gmtoffset = 0;
     int8 dstime = -1;
 
     //Set default value for tv
-    tv.tv_sec = tv.tv_usec = 0;
+    tv.Seconds = tv.Microseconds = 0;
 
 	if (clk_id == CLOCK_MONOTONIC || clk_id == CLOCK_MONOTONIC_RAW) {
         /*
@@ -47,8 +50,9 @@ clock_gettime64(clockid_t clk_id, struct timespec64 *t) {
         */
 
         if (ITimer) {
-            GetUpTime((struct TimeVal *) &tv);
+            GetUpTime(&tv);
         }
+        seconds = (int64_t) tv.Seconds;
     } else {
         /*
         A settable system-wide clock that measures real (i.e., wall-clock) time.
@@ -58,34 +62,17 @@ clock_gettime64(clockid_t clk_id, struct timespec64 *t) {
         }
 
         if (ITimer) {
-            GetSysTime((struct TimeVal *) &tv);
+            GetSysTime(&tv);
         }
 
         /* 2922 is the number of days between 1.1.1970 and 1.1.1978 */
-        tv.tv_sec += (2922 * 24 * 60 + gmtoffset) * 60;
+        seconds = (int64_t) tv.Seconds + (2922 * 24 * 60 + (int64_t) gmtoffset) * 60;
     }
 
-    /* Use a 32 bit timespec to calculate the result */
-    struct timespec tr;
-    tr.tv_sec = tv.tv_sec;
-    tr.tv_nsec = tv.tv_usec * 1000;
-
-    /* Normalize: ensure tv_nsec is in [0, 999999999] range.
-     * GetSysTime may occasionally return Microseconds >= 1000000
-     * during timer rollover, causing tv_nsec to be out of range or
-     * even negative (signed overflow from usec * 1000). */
-    if (tr.tv_nsec >= 1000000000L) {
-        tr.tv_sec += tr.tv_nsec / 1000000000L;
-        tr.tv_nsec = tr.tv_nsec % 1000000000L;
-    }
-    if (tr.tv_nsec < 0) {
-        tr.tv_sec--;
-        tr.tv_nsec += 1000000000L;
-    }
-
-
-    /* And then convert it to a 64bit timespec */
-    *t = valid_timespec_to_timespec64(tr);
+    /* GetSysTime may occasionally return Microseconds >= 1000000 during
+     * timer rollover: carry it into the seconds. */
+    t->tv_sec = seconds + tv.Microseconds / 1000000;
+    t->tv_nsec = (long) (tv.Microseconds % 1000000) * 1000;
 
     RETURN(0);
     return 0;
