@@ -111,8 +111,22 @@ kill(pid_t pid, int signal_number) {
 
     if (pid > 0) {
         if (pid == getpid()) {
+            struct _clib4 *__clib4 = __CLIB4;
+
             SHOWMSG("This is a kill for our process");
-            result = raise(signal_number);
+            if (signal_number != 0 && signal_number < 32 && __clib4->self != NULL &&
+                __clib4->__kill_wake_signal != 0 && (struct Task *) __clib4->self != FindTask(NULL)) {
+                /* From another thread: the signal is for the process, so it
+                 * is left pending for the main process as a kill() from
+                 * another program is, and rings it: a pause(), sigsuspend(),
+                 * sleep or wait there ends, and otherwise it is raised at the
+                 * next __check_abort_f(). */
+                __atomic_fetch_or(&__clib4->__kill_pending, 1U << signal_number, __ATOMIC_SEQ_CST);
+                Signal((struct Task *) __clib4->self, __clib4->__kill_wake_signal);
+                result = 0;
+            } else {
+                result = raise(signal_number);
+            }
             SHOWVALUE(result);
         } else {
             SHOWMSG("This is a kill for a different process. Search it");
