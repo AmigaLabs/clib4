@@ -12,7 +12,11 @@ ttyname(int file_descriptor) {
 
     ENTER();
 
-    if (ttyname_r(file_descriptor, __clib4->tty_file_name, sizeof(__clib4->tty_file_name)) != 0) {
+    int error = ttyname_r(file_descriptor, __clib4->tty_file_name, sizeof(__clib4->tty_file_name));
+
+    if (error != 0) {
+        /* ttyname_r() returns the error; ttyname() sets errno */
+        __set_errno_r(__clib4, error);
         RETURN(NULL);
         return NULL;
     }
