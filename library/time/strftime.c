@@ -243,10 +243,13 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
 
                 assert(1 <= tm->tm_mday && tm->tm_mday <= 31);
                 assert(0 <= tm->tm_mon && tm->tm_mon <= 11);
-                assert(0 <= tm->tm_year);
 
                 iso8601_calendar_week_and_year(tm->tm_mday, tm->tm_mon + 1, tm->tm_year + 1900, NULL, &year_number);
-                __number_to_string(year_number % 100, buffer, sizeof(buffer), 2);
+                year_number %= 100;
+                if (year_number < 0)
+                    year_number = -year_number;
+
+                __number_to_string((unsigned int) year_number, buffer, sizeof(buffer), 2);
                 store_string_via_hook(buffer, 2, hook);
                 break;
 
@@ -255,11 +258,9 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
 
                 assert(1 <= tm->tm_mday && tm->tm_mday <= 31);
                 assert(0 <= tm->tm_mon && tm->tm_mon <= 11);
-                assert(0 <= tm->tm_year);
 
                 iso8601_calendar_week_and_year(tm->tm_mday, tm->tm_mon + 1, tm->tm_year + 1900, NULL, &year_number);
-                __number_to_string(year_number, buffer, sizeof(buffer), 0);
-                store_string_via_hook(buffer, -1, hook);
+                store_signed_number_via_hook(year_number, 1, hook);
                 break;
 
                 /* Abbreviated month name ("Jan"; C99). */
@@ -386,7 +387,6 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
 
                 assert(1 <= tm->tm_mday && tm->tm_mday <= 31);
                 assert(0 <= tm->tm_mon && tm->tm_mon <= 11);
-                assert(0 <= tm->tm_year);
 
                 iso8601_calendar_week_and_year(tm->tm_mday, tm->tm_mon + 1, tm->tm_year + 1900, &week_number, NULL);
                 __number_to_string(week_number, buffer, sizeof(buffer), 2);
