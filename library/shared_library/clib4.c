@@ -1189,6 +1189,7 @@ struct Clib4Library *libInit(struct Clib4Library *libBase, BPTR seglist, struct 
 
             iexec->InitSemaphore(&res->semaphore);
             iexec->InitSemaphore(&res->mapLock);
+            iexec->InitSemaphore(&res->appendLock);
             res->debugLevel = getDebugLevel(SysBase);
             D(bug("(libInit) Current Exec debug level: %ld\n", res->debugLevel));
             /* Initialize clib4 children hashmap */
