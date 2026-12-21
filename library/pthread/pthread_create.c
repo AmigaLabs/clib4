@@ -519,12 +519,13 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
             inf->attr.stacksize += inf->attr.guardsize;
     }
 
-    // let's trick CreateNewProc into allocating a larger buffer for the name
+    // let's trick CreateNewProc into allocating a larger buffer for the name;
+    // the thread's own name (pthread_getname_np()) has no padding
     snprintf(name, sizeof(name), "pthread id #%d", threadnew);
+    strncpy(inf->name, name, NAMELEN);
     oldlen = strlen(name);
     memset(name + oldlen, ' ', sizeof(name) - oldlen - 1);
     name[sizeof(name) - 1] = '\0';
-    strncpy(inf->name, name, NAMELEN);
 
     /* A stream the process does not have is none for the thread either. */
     fileIn  = Input() ? DupFileHandle(Input()) : BZERO;
