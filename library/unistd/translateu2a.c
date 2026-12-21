@@ -146,11 +146,40 @@ leading_parents_reach_root(const char *name, size_t len) {
     return -1;
 }
 
-int
-__translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translation_info *nti) {
+/* Check whether the first component of a relative path name is the name of
+   a mounted volume or an assignment, without accessing it (no requester). */
+static BOOL
+first_component_is_volume(const char *name, size_t len) {
+    char dos_name[256];
+    size_t i;
+    struct DosList *dol;
+    BOOL found;
+
+    for (i = 0; i < len && name[i] != '/'; i++)
+        continue;
+
+    if (i == 0 || i >= sizeof(dos_name))
+        return FALSE;
+
+    memcpy(dos_name, name, i);
+    dos_name[i] = '\0';
+
+    dol = LockDosList(LDF_VOLUMES | LDF_ASSIGNS | LDF_READ);
+    found = (BOOL) (FindDosEntry(dol, dos_name, LDF_VOLUMES | LDF_ASSIGNS) != NULL);
+    UnLockDosList(LDF_VOLUMES | LDF_ASSIGNS | LDF_READ);
+
+    return found;
+}
+
+/* is_command is TRUE when the name is a command name, which is looked up
+   along the shell's search path if it has no '/' in it, and is then never
+   resolved from the current directory. */
+static int
+translate_unix_to_amiga_name(char const **name_ptr, struct name_translation_info *nti, BOOL is_command) {
 
     // printf("[path translate :] name_ptr [%s]\n", *name_ptr);
 
+    struct _clib4 *__clib4 = __CLIB4;
     int result = ERROR;
     char *name;
 
@@ -424,6 +453,31 @@ __translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translati
                 memmove(&volume_name[1], &name[rest], len - rest);
 
                 len = len - rest + 1;
+
+                memmove(replace, volume_name, len);
+                name = replace;
+
+                name[len] = '\0';
+                D(("name = '%s' (line %ld)", name, __LINE__));
+            } else if (__clib4->__current_path_name[0] == '/' && __clib4->__current_path_name[1] == '\0' &&
+                       !(is_command && memchr(name, '/', len) == NULL) &&
+                       ((len == 1 && name[0] == '.') || first_component_is_volume(name, len))) {
+                /* The current directory is the root directory, which has
+                   no lock: the process is in the boot volume's root. A
+                   name that starts with a volume name, or ".", is looked up
+                   in the root directory ('Vol/x' -> '/Vol/x'). Other names
+                   are left alone. A command name without a '/' is never
+                   changed here, as it is looked up along the search path
+                   even when an assignment of that name exists. */
+                if (len + 1 >= sizeof(nti->substitute)) {
+                    __set_errno(ENAMETOOLONG);
+                    goto out;
+                }
+
+                volume_name[0] = '/';
+                memmove(&volume_name[1], name, len);
+
+                len++;
 
                 memmove(replace, volume_name, len);
                 name = replace;
@@ -705,4 +759,14 @@ out:
     /*POPDEBUGLEVEL();*/
 
     return (result);
+}
+
+int
+__translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translation_info *nti) {
+    return translate_unix_to_amiga_name(name_ptr, nti, FALSE);
+}
+
+int
+__translate_unix_to_amiga_command_name(char const **name_ptr, struct name_translation_info *nti) {
+    return translate_unix_to_amiga_name(name_ptr, nti, TRUE);
 }

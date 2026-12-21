@@ -83,7 +83,7 @@ spawnvpe_fork(
     /* The child's command name (its argv[0]) is the name it was called
      * with, also when that is a link: programs like git select what to
      * do from it. Only the program that is loaded comes from the link. */
-    if (__translate_unix_to_amiga_path_name(&command_name, &nti_command)) {
+    if (__translate_unix_to_amiga_command_name(&command_name, &nti_command)) {
         __set_errno(EINVAL);
         return ret;
     }
@@ -98,10 +98,10 @@ spawnvpe_fork(
     }
 
     /* Translate path from Unix to Amiga format */
-    int error = __translate_unix_to_amiga_path_name(&name, &nti_name);
+    int error = __translate_unix_to_amiga_command_name(&name, &nti_name);
     if (error) {
         __set_errno(EINVAL);
-        D(("__translate_unix_to_amiga_path_name failed: %s\n", strerror(error)));
+        D(("__translate_unix_to_amiga_command_name failed: %s\n", strerror(error)));
         return ret;
     }
 
