@@ -232,7 +232,7 @@ struct _clib4 {
     char *__tzname[2];     /* Current timezone names.  */
     int __daylight;        /* If daylight-saving time is ever in use.  */
     long int __timezone;   /* Seconds west of UTC.  */
-    int __dyntz;           /* Set to TRUE if created with malloc */
+    int __dyntz;           /* Not used: the names are in __tzname_buf */
     struct SignalSemaphore *timezone_lock;
 
     /*
@@ -763,6 +763,12 @@ struct _clib4 {
      * any task's errno. Nothing reads it. Kept last so that no existing
      * field changes offset. */
     LONG __socket_errno_sink;
+    /* The time zone names __tzname[0] and __tzname[1] point to. The buffers
+     * keep their address for the life of the program and tzset() only
+     * rewrites their contents, so copies of the pointers (libc's tzname[],
+     * localtime()'s tm_zone) stay valid and current. Kept last so that no
+     * existing field changes offset. */
+    char __tzname_buf[2][TZNAME_MAX + 1];
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again
