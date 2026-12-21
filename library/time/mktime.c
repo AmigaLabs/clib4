@@ -12,18 +12,13 @@
 
 time_t
 mktime(struct tm *tm) {
-    DECLARE_UTILITYBASE();
-    struct ClockData clock_data;
-    ULONG seconds;
     time_t result = (time_t) - 1;
-    LONG combined_seconds;
-    int month, year;
+    long long seconds;
     struct _clib4 *__clib4 = __CLIB4;
 
     ENTER();
 
     assert(tm != NULL);
-    assert(UtilityBase != NULL);
 
     if (tm == NULL) {
         SHOWMSG("invalid tm parameter");
@@ -32,74 +27,30 @@ mktime(struct tm *tm) {
         goto out;
     }
 
-    /* Normalize the year and month. */
-    year = tm->tm_year + 1900;
-    month = tm->tm_mon + 1;
-
-    if (month < 0 || month > 12) {
-        int y;
-
-        y = month / 12;
-
-        month -= y * 12;
-        year += y;
-    }
-
-    if (month < 1) {
-        month += 12;
-        year -= 1;
-    }
-
-    /* The year must be valid. Amiga time begins with January 1st, 1978. */
-    if (year < 1978) {
-        SHOWVALUE(year);
-        SHOWMSG("invalid year");
-        goto out;
-    }
-
-    /* Convert the first day of the month in the given year
-       into the corresponding number of seconds. */
-    memset(&clock_data, 0, sizeof(clock_data));
-
-    clock_data.mday = 1;
-    clock_data.month = month;
-    clock_data.year = year;
-
-    seconds = Date2Amiga(&clock_data);
-
-    /* Put the combined number of seconds involved together,
-       covering the seconds/minutes/hours of the day as well
-       as the number of days of the month. This will be added
-       to the number of seconds for the date. */
-    combined_seconds = tm->tm_sec + 60 * (tm->tm_min + 60 * (tm->tm_hour + 24 * (tm->tm_mday - 1)));
-
-    /* If the combined number of seconds is negative, adding it
-     * to the number of seconds for the date should not produce
-     * a negative value.
-     */
-    if (combined_seconds < 0 && seconds < (ULONG)(-combined_seconds)) {
-        SHOWVALUE(seconds);
-        SHOWVALUE(combined_seconds);
-        SHOWMSG("invalid combined number of seconds");
-        goto out;
-    }
-
-    seconds += combined_seconds;
+    /* The local time as Unix seconds, every field normalised (months beyond
+       11, days beyond the month's end, negative values...); any year works,
+       not only those of the AmigaOS calendar (1978 onwards). */
+    seconds = __tm_to_secs(tm);
 
     /* The data in 'struct tm *tm' was given in local time. We need
        to convert the result into UTC, at the offset in force then
        (tm_isdst, when it is not negative, says whether it is summer time). */
     {
         int isdst = tm->tm_isdst;
-        seconds += __time_offset(__clib4, seconds, FALSE, &isdst, NULL);
+        seconds += __time_offset(__clib4, seconds - UNIX_TIME_OFFSET, FALSE, &isdst, NULL);
     }
 
-    /* Adjust for the difference between the Unix and the
-       AmigaOS epochs, which differ by 8 years. */
-    result = seconds + UNIX_TIME_OFFSET;
+    /* POSIX: a time that time_t cannot hold is EOVERFLOW */
+    if (seconds < LONG_MIN || seconds > LONG_MAX) {
+        __set_errno_r(__clib4, EOVERFLOW);
+        goto out;
+    }
+
+    result = (time_t) seconds;
 
     /* Finally, normalize the provided time and date information. */
-    localtime_r(&result, tm);
+    if (localtime_r(&result, tm) == NULL)
+        result = (time_t) - 1;
 
 out:
 

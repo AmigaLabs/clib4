@@ -10,17 +10,15 @@
 #include "locale_headers.h"
 #endif /* _LOCALE_HEADERS_H */
 
-/* Seconds from the start of the year SECONDS (AmigaOS seconds) falls in. */
-static ULONG
-__year_position(ULONG seconds) {
-    struct ClockData cd;
-    DECLARE_UTILITYBASE();
+/* Seconds from the start of the year SECONDS (AmigaOS seconds, which are
+ * negative before 1978) falls in. */
+static long long
+__year_position(long long seconds) {
+    struct tm tm;
 
-    Amiga2Date(seconds, &cd);
-    cd.month = 1;
-    cd.mday = 1;
-    cd.hour = cd.min = cd.sec = 0;
-    return seconds - Date2Amiga(&cd);
+    if (__secs_to_tm(seconds + UNIX_TIME_OFFSET, &tm) < 0)
+        return 0;
+    return 86400LL * tm.tm_yday + 3600 * tm.tm_hour + 60 * tm.tm_min + tm.tm_sec;
 }
 
 /*
@@ -37,7 +35,7 @@ __year_position(ULONG seconds) {
  * (tzset) and then the locale's GMT offset give a fixed offset.
  */
 LONG
-__time_offset(struct _clib4 *__clib4, ULONG seconds, BOOL is_utc, int *isdst, const char **zone) {
+__time_offset(struct _clib4 *__clib4, long long seconds, BOOL is_utc, int *isdst, const char **zone) {
     DECLARE_TIMEZONEBASE_R(__clib4);
     int32 std_ofs = 0, dst_ofs = 0;
     uint32 start = 0, end = 0;
@@ -55,10 +53,10 @@ __time_offset(struct _clib4 *__clib4, ULONG seconds, BOOL is_utc, int *isdst, co
         if (std_ofs != dst_ofs && start != end) {
             /* The rule is in local standard time (start) and summer time (end):
                compare in standard time, with the end moved back by the shift. */
-            ULONG local = is_utc ? seconds - 60 * std_ofs : seconds;
-            ULONG pos = __year_position(local);
-            ULONG spos = __year_position(start);
-            ULONG epos = __year_position(end) - 60 * (std_ofs - dst_ofs);
+            long long local = is_utc ? seconds - 60 * std_ofs : seconds;
+            long long pos = __year_position(local);
+            long long spos = __year_position(start);
+            long long epos = __year_position(end) - 60 * (std_ofs - dst_ofs);
 
             if (isdst != NULL && *isdst >= 0 && !is_utc)
                 in_dst = *isdst > 0;
@@ -93,54 +91,28 @@ __time_offset(struct _clib4 *__clib4, ULONG seconds, BOOL is_utc, int *isdst, co
 /*
  * The broken-down time of SECONDS (UTC, Unix seconds) at GMT_OFFSET seconds
  * west of UTC. The caller sets tm_isdst, tm_zone and tm_gmtoff; here they are
- * left as for UTC.
+ * left as for UTC. Any time_t works, before 1970 too: the calendar is worked
+ * out here rather than by utility.library, whose dates begin in 1978.
+ * Returns NULL with errno EOVERFLOW if the year does not fit in tm_year.
  */
 struct tm *
-__convert_time(struct _clib4 *__clib4, ULONG seconds, LONG gmt_offset, struct tm *tm) {
-    struct ClockData clock_data;
-    struct tm *result;
-    DECLARE_UTILITYBASE();
+__convert_time(struct _clib4 *__clib4, time_t seconds, LONG gmt_offset, struct tm *tm) {
+    struct tm *result = NULL;
 
     ENTER();
 
-    assert(UtilityBase != NULL);
+    if (__secs_to_tm((long long) seconds - gmt_offset, tm) < 0) {
+        __set_errno_r(__clib4, EOVERFLOW);
+        goto out;
+    }
 
-    /* We need to convert the time from Unix-style UTC
-     * back into Amiga style local time.
-     *
-     * First, the Unix time offset will have to go.
-     */
-    if (seconds < UNIX_TIME_OFFSET)
-        seconds = 0;
-    else
-        seconds -= UNIX_TIME_OFFSET;
-
-    /* Now the local time offset will have to go. */
-    seconds -= gmt_offset;
-
-    /* Convert the number of seconds into a more useful format. */
-    Amiga2Date(seconds, &clock_data);
-
-    /* The 'struct clockdata' layout and contents are very similar
-     * to the 'struct tm' contents. We don't have to convert much,
-     * except for the 'tm.tm_yday' field below.
-     */
-    tm->tm_sec = clock_data.sec;
-    tm->tm_min = clock_data.min;
-    tm->tm_hour = clock_data.hour;
-    tm->tm_mday = clock_data.mday;
-    tm->tm_mon = clock_data.month - 1;
-    tm->tm_year = clock_data.year - 1900;
-    tm->tm_wday = clock_data.wday;
     tm->tm_isdst = 0;
     tm->tm_zone = "GMT";
     tm->tm_gmtoff = 0;
 
-    /* Now figure out how many days have passed since January 1st. */
-    tm->tm_yday = __calculate_days_per_date(clock_data.year, clock_data.month, clock_data.mday) -
-                  __calculate_days_per_date(clock_data.year, 1, 1);
-
     result = tm;
+
+out:
 
     RETURN(result);
     return (result);
