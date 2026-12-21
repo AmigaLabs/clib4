@@ -41,9 +41,9 @@
 extern struct DOSIFace *_IDOS;
 extern struct Interface *IClib4;      /* clib4.library's main interface, as the stubs use it */
 
-/* The first clib4.library that starts a program's threads itself (__reap_start_thread, interface offset 4540). */
+/* The first clib4.library that starts a program's threads itself (__reap_start_thread, interface offset 4548). */
 #define START_THREAD_VERSION    2
-#define START_THREAD_REVISION   6
+#define START_THREAD_REVISION   7
 
 /* An older clib4.library has no vector there: the call would jump through what follows its vector table. */
 static BOOL
@@ -282,8 +282,13 @@ StarterFunc() {
      * GetCurrentThreadInfo() work before the parent's pthread_create
      * has returned and assigned inf->task.  Without this, a fast child
      * can call pthread_self()/pthread_join() while inf->task is still
-     * NULL, causing GetThreadId to fail or match a stale slot. */
+     * NULL, causing GetThreadSlot to fail or match a stale slot. */
     inf->task = startedTask;
+
+    /* Count this thread's CPU time: clib4.library finds the record through
+     * tc_UserData, which points to the ThreadInfo it begins. */
+    if (__CLIB4->__cpu_count_start != NULL)
+        __CLIB4->__cpu_count_start(&inf->cpu);
 
     /* Started by another thread: no DOS child of the main process, so exit
      * waits for this process by its id. Recorded before the reply, so the
@@ -370,6 +375,13 @@ swapped_back:
     /* NOW acquire thread_sem to atomically set DESTRUCT and search for joiner */
     MutexObtain(thread_sem);
 
+    /* The thread's CPU time stays the program's: kept with the ended
+     * threads', under thread_sem, as __pthread_cpu_ticks() reads them. */
+    if (inf->cpu.counting) {
+        __CLIB4->__cpu_count_stop(&inf->cpu);
+        __pthread_cpu_ended += inf->cpu.total;
+    }
+
     D(("StarterFunc[%s]: Acquired thread_sem for exit\n", inf->name));
 
     /* A thread that detached itself while ending (GLib's thread cleanup
@@ -394,7 +406,7 @@ swapped_back:
         /* Clear task pointer to prevent ABA false matches.
          * After the process exits, the OS may reuse the Process struct
          * memory for a newly created thread.  If this slot still held
-         * the old pointer, GetThreadId / GetCurrentThreadInfo could
+         * the old pointer, GetThreadSlot / GetCurrentThreadInfo could
          * match the stale entry, returning the wrong ThreadInfo and
          * corrupting the join_list (leading to infinite-loop deadlock).
          * The joiner identifies us by thread_id, not task pointer. */
@@ -466,7 +478,7 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
     ThreadInfo *inf;
     char name[NAMELEN] = {0};
     size_t oldlen;
-    pthread_t threadnew;
+    pthread_t slot, threadnew;
     struct Task *thisTask = FindTask(NULL);
     struct DOSIFace *IDOS = _IDOS;
 	BPTR fileIn  = BZERO;
@@ -480,16 +492,17 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
 
     // grab an empty thread slot and reserve it atomically
     MutexObtain(thread_sem);
-    threadnew = GetThreadId(NULL);
-    if (threadnew == PTHREAD_THREADS_MAX) {
+    slot = GetThreadSlot(NULL);
+    if (slot == PTHREAD_THREADS_MAX) {
         MutexRelease(thread_sem);
         return EAGAIN;
     }
+    threadnew = PTHREAD_SLOT_TO_ID(slot);
 
     // Reserve the slot before releasing the lock to prevent race conditions
     inf = GetThreadInfo(threadnew);
     _pthread_clear_threadinfo(inf);
-    inf->status = THREAD_STATE_RUNNING; // Prevents another GetThreadId(NULL) from returning this slot
+    inf->status = THREAD_STATE_RUNNING; // Prevents another GetThreadSlot(NULL) from returning this slot
     inf->thread_id = threadnew;  /* Save our pthread_t ID */
     inf->errno_value = 0;
 
@@ -500,7 +513,7 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
         __pthread_unparented_pids[threadnew] = 0;
     }
 
-    D(("pthread_create: slot %d reserved (task %p)\n", threadnew, inf->task));
+    D(("pthread_create: slot %d reserved (task %p)\n", slot, inf->task));
     inf->start = start;
     inf->arg = arg;
     inf->parent = (struct Process *) thisTask;
@@ -554,12 +567,13 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
             inf->attr.stacksize += inf->attr.guardsize;
     }
 
-    // let's trick CreateNewProc into allocating a larger buffer for the name
+    // let's trick CreateNewProc into allocating a larger buffer for the name;
+    // the thread's own name (pthread_getname_np()) has no padding
     snprintf(name, sizeof(name), "pthread id #%d", threadnew);
+    strncpy(inf->name, name, NAMELEN);
     oldlen = strlen(name);
     memset(name + oldlen, ' ', sizeof(name) - oldlen - 1);
     name[sizeof(name) - 1] = '\0';
-    strncpy(inf->name, name, NAMELEN);
 
     /* A stream the process does not have is none for the thread either. */
     fileIn  = Input() ? DupFileHandle(Input()) : BZERO;

@@ -44,6 +44,13 @@ pwrite(int fd_num, const void *buf, size_t n, off_t off) {
         goto out;
     }
 
+    /* POSIX: a pipe, a FIFO or a socket has no file offset to write at */
+    if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) || FLAG_IS_SET(fd->fd_Flags, FDF_IS_SOCKET)) {
+        __stdio_unlock(__clib4);
+        __set_errno(ESPIPE);
+        goto out;
+    }
+
     __fd_lock(fd);
     __stdio_unlock(__clib4);
 

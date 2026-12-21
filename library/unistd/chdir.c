@@ -41,17 +41,35 @@ chdir(const char *path_name) {
         if (__translate_unix_to_amiga_path_name(&path_name, &path_name_nti) != 0)
             goto out;
 
-        /* The pseudo root directory is a very special case indeed. We
-            * just accept it and don't pretend to have obtained a lock
-            * on anything.
+        /* The pseudo root directory is a very special case indeed. There
+            * is no lock for it, so the process is given the zero lock (the
+            * root of the boot volume) as its current directory. That holds
+            * nothing, so the directory the process was in before is no
+            * longer in use and can be removed.
             */
         if (path_name_nti.is_root) {
             SHOWMSG("this is the / directory");
 
+            if (__clib4->__current_directory_changed) {
+                BPTR old_dir;
+
+                old_dir = SetCurrentDir(BZERO);
+
+                if (__clib4->__unlock_current_directory && old_dir != BZERO)
+                    UnLock(old_dir);
+            } else {
+                __clib4->__original_current_directory = SetCurrentDir(BZERO);
+
+                __clib4->__current_directory_changed = TRUE;
+            }
+
+            __clib4->__unlock_current_directory = TRUE;
+
             __restore_path_name(&path_name, &path_name_nti);
 
-            /* ZZZ this must not fail */
-            __set_current_path(path_name);
+            /* The name may be relative ('..' at a volume's root), but this
+               is the root directory: getcwd() must report "/". */
+            __set_current_path("/");
 
             result = OK;
 

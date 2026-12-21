@@ -227,6 +227,11 @@ typedef struct _wmem_block_allocator_t {
     uint32_t sorted_count;
     uint32_t sorted_size;
     bool sorted_lost;
+    /* The last block that free() left empty and kept. A block that becomes
+     * empty is given back to the OS only while this one is still empty, so
+     * that an allocate/free loop at the end of a full block reuses a block
+     * instead of getting and releasing one on every turn. */
+    wmem_block_hdr_t *spare;
 } wmem_block_allocator_t;
 
 static void
@@ -900,6 +905,14 @@ wmem_block_remove_from_block_list(wmem_block_allocator_t *allocator,
     wmem_block_sorted_remove(allocator, block);
 }
 
+/* Is the whole of this (normal) block one free chunk? */
+static bool
+wmem_block_is_empty(wmem_block_hdr_t *block) {
+    wmem_block_chunk_t *chunk = WMEM_BLOCK_TO_CHUNK(block);
+
+    return !chunk->used && !chunk->jumbo && chunk->last;
+}
+
 /* Initializes a single unused chunk at the beginning of the block, and
  * adds that chunk to the free list. */
 static void
@@ -1150,9 +1163,10 @@ wmem_block_free(void *private_data, void *ptr) {
     wmem_block_cycle_recycler(allocator);
 
     /* If the merged chunk now covers the entire block (prev==0, last==true),
-     * the block is completely unused.  Return it to the OS -- but keep at
-     * least one block alive so that a tight alloc/free loop does not
-     * continuously request and release OS memory (thrashing).
+     * the block is completely unused.  Return it to the OS only if another
+     * block is already empty, and keep it otherwise, so that at most one
+     * empty block stays allocated and a tight alloc/free loop at the end of
+     * a full block does not request and release OS memory on every turn.
      * Guard against cross-thread frees: a recycler chunk always has a
      * non-NULL free-header prev (circular-list invariant).  If prev is NULL
      * the chunk belongs to a different allocator's master list and must not
@@ -1160,6 +1174,12 @@ wmem_block_free(void *private_data, void *ptr) {
     if (chunk->prev == 0 && chunk->last) {
         wmem_block_hdr_t *block = WMEM_CHUNK_TO_BLOCK(chunk);
         bool safe_to_release = false;
+
+        if (allocator->spare == NULL || allocator->spare == block ||
+            !wmem_block_is_empty(allocator->spare)) {
+            allocator->spare = block;
+            return;
+        }
 
         /* There must be at least one OTHER block in the list. */
         if (block->prev != NULL || block->next != NULL) {
@@ -1314,6 +1334,7 @@ wmem_block_gc(void *private_data) {
     cur = allocator->block_list;
     allocator->block_list = NULL;
     allocator->sorted_count = 0;        /* the kept blocks are added back */
+    allocator->spare = NULL;            /* empty blocks are all released */
     ENTER();
     while (cur) {
         SHOWMSG("found block");
@@ -1454,6 +1475,7 @@ wmem_block_allocator_init(wmem_allocator_t *allocator) {
     block_allocator->sorted_count = 0;
     block_allocator->sorted_size = 0;
     block_allocator->sorted_lost = false;
+    block_allocator->spare = NULL;
 }
 
 int

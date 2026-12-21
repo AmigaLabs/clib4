@@ -26,7 +26,7 @@ strcasecmp(const char *_s1, const char *_s2) {
     if (s1 != s2) {
         unsigned char c1, c2;
 
-        while ((c1 = toupper(*s1++)) == (c2 = toupper(*s2++))) {
+        while ((c1 = tolower(*s1++)) == (c2 = tolower(*s2++))) {
             if (c1 == '\0')
                 break;
         }

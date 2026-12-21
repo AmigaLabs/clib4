@@ -14,6 +14,8 @@
 #include "time_headers.h"
 #endif /* _TIME_HEADERS_H */
 
+#include <strings.h>
+
 // #define FILE_INFO_DEBUG if you want to track file info conversion
 
 // define FILE_INFO_DEBUG
@@ -52,18 +54,33 @@ void __convert_file_info_to_stat(
 
 	flags = fib->Protection;
 
-	if (EXD_IS_PIPE(fib))
+	/* NIL: and console streams: the null device and terminals are
+	   character special files. Their examine data is made up and has no
+	   protection bits of its own; they can be read and written by
+	   everyone. */
+	if (fib->Type == ST_NIL || fib->Type == ST_CONSOLE) {
+		mode = S_IFCHR;
+		flags = DEVICE_PROTECTION;
+	} else if (EXD_IS_PIPE(fib)) {
+		/* The PIPE: handler gives each end of a pipe made-up protection
+		   bits (the write end none, the read end read only). A pipe can
+		   be read and written by its owner, as elsewhere. */
 		mode = S_IFIFO;
-	else if (EXD_IS_SOCKET(fib))
+		flags = PIPE_PROTECTION;
+	} else if (fib->Type == ST_SOCKET || EXD_IS_SOCKET(fib)) {
+		/* clib4's socket hook reports its own type, ST_SOCKET, which
+		   EXD_IS_SOCKET() does not know. A socket has no protection of its
+		   own; everyone may use it, as elsewhere. */
 		mode = S_IFSOCK;
-	else if (EXD_IS_FILE(fib))
+		flags = SOCKET_PROTECTION;
+	} else if (EXD_IS_FILE(fib))
 		mode = S_IFREG;
 	else if (EXD_IS_DIRECTORY(fib))
 		mode = S_IFDIR;
 	else if (EXD_IS_SOFTLINK(fib))
 		mode = S_IFLNK;
 	else
-		mode = S_IFREG; // CHeck for ST_CONSOLE and ST_NIL that should became S_IFCHR
+		mode = S_IFREG;
 
 	if (FLAG_IS_CLEAR(flags, EXDF_NO_READ))
 		SET_FLAG(mode, S_IRUSR);
@@ -168,4 +185,34 @@ void __stat_fallback_ino(struct stat *st, BPTR lock, BPTR file)
 		h *= 16777619UL;
 	}
 	st->st_ino = (h != 0) ? (ino_t)h : 1;
+}
+
+/*
+ * Examine data for a name that cannot be locked although it names a
+ * device.
+ *
+ * NIL: is handled by dos.library itself and is not in the device list,
+ * so Lock() fails with ERROR_OBJECT_NOT_FOUND although the name can be
+ * opened. A handler that is not a file system, such as CON: or RAW:,
+ * rejects Lock() with ERROR_ACTION_NOT_KNOWN. Both name a character
+ * device, which is described as fstat() describes a stream opened on it.
+ * PIPE: rejects Lock() the same way, but a pipe is not a character
+ * device and a pipe name does not exist before it is opened, so it is
+ * not taken. Returns FALSE if the name is no such device.
+ */
+BOOL __examine_device_name(const char *name, LONG lock_error, struct ExamineData *exd)
+{
+	memset(exd, 0, sizeof(*exd));
+
+	if (strcasecmp(name, "NIL:") == SAME)
+		exd->Type = ST_NIL;
+	else if (lock_error == ERROR_ACTION_NOT_KNOWN && strncasecmp(name, "PIPE:", 5) != SAME)
+		exd->Type = ST_CONSOLE;
+	else
+		return FALSE;
+
+	exd->Protection = DEVICE_PROTECTION;
+	DateStamp(&exd->Date);
+
+	return TRUE;
 }

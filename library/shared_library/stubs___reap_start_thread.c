@@ -1,2 +1,2 @@
 #include "stubs_common.h"
-Clib4Call(__reap_start_thread, 4540);
+Clib4Call(__reap_start_thread, 4548);

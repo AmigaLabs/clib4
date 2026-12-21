@@ -42,7 +42,7 @@ pthread_exit(void *value_ptr) {
     pthread_t thread = pthread_self();
 	CleanupHandler *handler;
     ThreadInfo *inf = GetThreadInfo(thread);
-	if (thread == 0) {
+	if (inf == &threads[0]) {
 		/* POSIX: pthread_exit from the main thread should terminate the calling
 		 * thread while allowing other threads to continue running, then perform
 		 * process cleanup equivalent to exit(). On AmigaOS we cannot detach the

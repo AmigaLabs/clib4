@@ -25,6 +25,8 @@
 #endif /* _SOCKET_HEADERS_H */
 
 #include <strings.h>
+
+#include "clib4.h"
 #include <limits.h>
 
 /*
@@ -79,7 +81,9 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
     int64_t result = EOF;
     BOOL is_aliased;
     BOOL is_stdio = FALSE;
+    BOOL is_nil = FALSE;
     BOOL fd_locked = FALSE;
+    struct Clib4Resource *append_lock_res = NULL;
     BPTR file;
 
     __check_abort_f(__clib4);
@@ -241,6 +245,14 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                 if (FLAG_IS_SET(fd->fd_Flags, FDF_APPEND)) {
                     SHOWMSG("appending data");
 
+                    /* No other append to a file may come between the seek
+                       and the write, from this program or another one */
+                    if (FLAG_IS_CLEAR(fd->fd_Flags, FDF_PIPE | FDF_IS_SOCKET | FDF_IS_INTERACTIVE)) {
+                        append_lock_res = (struct Clib4Resource *) OpenResource(RESOURCE_NAME);
+                        if (append_lock_res != NULL)
+                            ObtainSemaphore(&append_lock_res->appendLock);
+                    }
+
                     /* Make sure that if we get a value of -1 out of Seek() to check whether this was an error or a numeric overflow. */
                     int64_t position = ChangeFilePosition(file, 0, OFFSET_END);
                     if (position != CHANGE_FILE_ERROR) {
@@ -264,6 +276,11 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                 D(("write %ld bytes to position %ld from 0x%08lx", fam->fam_Size, GetFilePosition(file), fam->fam_Data));
 
                 result = Write(file, fam->fam_Data, fam->fam_Size);
+
+                if (append_lock_res != NULL) {
+                    ReleaseSemaphore(&append_lock_res->appendLock);
+                    append_lock_res = NULL;
+                }
 
                 if (result == EOF) {
                     LONG ioerr = IoErr();
@@ -374,7 +391,14 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                        		if (FLAG_IS_SET(fd->fd_Flags, FDF_IN_LEDGER)) {
                        			__reap_untracked(__clib4);
                        		}
-                       		if (CANNOT Close(fd->fd_File)) {
+                       		/* NIL: is handled by dos.library itself, without a handler (its
+                       		 * fh_MsgPort is NULL). Close() frees such a handle but returns
+                       		 * zero without setting IoErr(), so that result is not a failure.
+                       		 * Look before Close(): it frees the handle in every case. */
+                       		fh = BADDR(fd->fd_File);
+                       		is_nil = (BOOL) (fh->fh_MsgPort == NULL);
+
+                       		if (CANNOT Close(fd->fd_File) && NOT is_nil) {
                             	fam->fam_Error = __translate_io_error_to_errno(IoErr());
                             	SHOWMSG("CANNOT Close(fd->fd_File)");
 
@@ -546,6 +570,13 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
 
         case file_action_seek:
             SHOWMSG("file_action_seek");
+
+            /* A pipe has no file position: POSIX lseek() fails with ESPIPE. */
+            if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE)) {
+                fam->fam_Error = ESPIPE;
+                goto out;
+            }
+
             if (!FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY) && !FLAG_IS_SET(fd->fd_Flags, FDF_PATH_ONLY)) {
                 /* Reset error to OK */
                 fam->fam_Error = OK;
@@ -560,7 +591,15 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                 if (FLAG_IS_SET(fd->fd_Flags, FDF_CACHE_POSITION)) {
                     current_position = fd->fd_Position;
                 } else {
-                    int64_t position = GetFilePosition(file);
+                    int64_t position;
+
+                    /* A handler that cannot seek, such as a console, makes
+                       GetFilePosition() return 0 and sets IoErr(); NIL: returns 0
+                       and does not touch IoErr() at all. Clear it first, so that
+                       an error code left by an earlier call is not taken for a
+                       failure. */
+                    SetIoErr(0);
+                    position = GetFilePosition(file);
                     if (position == GETPOSITION_ERROR || IoErr() != OK) {
                         fam->fam_Error = EBADF;
                         goto out;
@@ -760,6 +799,9 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
     }
 
 out:
+    if (append_lock_res != NULL)
+        ReleaseSemaphore(&append_lock_res->appendLock);
+
     if (fd != NULL && fd_locked)
         __fd_unlock(fd);
 

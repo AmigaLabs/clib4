@@ -50,6 +50,8 @@ C_BYTESWAP := \
 
 C_CTYPE := \
 	ctype/ctype_.o \
+	ctype/ctype_locale.o \
+	ctype/sb_charsets.o \
 	ctype/isalnum.o \
 	ctype/isalpha.o \
 	ctype/isascii.o \
@@ -177,6 +179,7 @@ C_POSIX := \
 	posix/kill.o \
 	posix/raise.o \
 	posix/sigaction.o \
+	posix/siginterrupt.o \
 	posix/sigaddset.o \
 	posix/sigblock.o \
     posix/sigdelset.o \
@@ -462,6 +465,7 @@ C_STDIO := \
 	stdio/putchar_unlocked.o \
 	stdio/puts.o \
 	stdio/record_locking.o \
+	stdio/delete_object.o \
 	stdio/remove.o \
 	stdio/remove_fd_alias.o \
 	stdio/rename.o \
@@ -686,6 +690,7 @@ C_TIME := \
 	time/asctime.o \
 	time/asctime_r.o \
 	time/clock.o \
+	time/cpu_clock.o \
 	time/clock_getres.o \
 	time/clock_gettime.o \
 	time/clock_gettime64.o \
@@ -1048,7 +1053,8 @@ SHARED_LIB_STUBS := \
 C_LIB := \
 	c.lib_rev.o \
 	$(SHARED_LIB_STUBS) \
-	ctype/ctype_.o \
+	ctype/ctype_ptr.o \
+	time/tzname.o \
 	unistd/getopt.o \
 	unistd/getopt_long.o \
 	socket/in6addr_any.o \

@@ -59,7 +59,14 @@ enum threadState
 #define SIGF_TIMER_FALLBACK (1 << SIGB_TIMER_FALLBACK)
 
 #define NAMELEN 32
-#define PTHREAD_FIRST_THREAD_ID (1)
+/*
+ * Slot 0 of threads[] is the main thread's; created threads take the slots
+ * from PTHREAD_FIRST_THREAD_SLOT on. A thread's pthread_t is its slot plus
+ * one, so no thread, the main thread included, has the ID 0, which programs
+ * commonly use to mean "no thread".
+ */
+#define PTHREAD_FIRST_THREAD_SLOT (1)
+#define PTHREAD_SLOT_TO_ID(slot) ((pthread_t) (slot) + 1)
 #define PTHREAD_BARRIER_FLAG (1UL << 31)
 
 typedef struct {
@@ -82,6 +89,9 @@ typedef struct {
 } CleanupHandler;
 
 typedef struct {
+    /* This thread's CPU time. First, as clib4.library's counting hooks find
+     * it through the thread's tc_UserData, which points to the ThreadInfo. */
+    struct __cpu_clock cpu;
     void *(*start)(void *);
     void *arg;
     struct Process *parent;
@@ -139,6 +149,7 @@ extern struct Library *_DOSBase;
 extern struct DOSIFace *_IDOS;
 
 extern APTR thread_sem;
+extern uint64 __pthread_cpu_ended;
 extern struct MinList join_list; /* Global list of threads currently waiting to join */
 extern ThreadInfo threads[PTHREAD_THREADS_MAX];
 /* Process ids of the threads started by another thread (not by the main
@@ -166,7 +177,7 @@ int MutexIsMine(pthread_mutex_t *mutex);
 void MutexTaken(pthread_mutex_t *mutex, int wasMine);
 ThreadInfo *GetThreadInfo(pthread_t thread);
 ThreadInfo *GetCurrentThreadInfo();
-pthread_t GetThreadId(struct Task *task);
+pthread_t GetThreadSlot(struct Task *task);
 BOOL OpenTimerDevice(struct IORequest *io, struct MsgPort *mp, struct Task *task);
 void CloseTimerDevice(struct IORequest *io);
 

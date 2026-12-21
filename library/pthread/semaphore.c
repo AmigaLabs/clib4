@@ -28,6 +28,7 @@
 #endif /* _UNISTD_HEADERS_H */
 
 #include <errno.h>
+#include <stdarg.h>
 
 #include "common.h"
 #include "semaphore.h"
@@ -42,9 +43,20 @@ static void _Init_Semaphore(void) {
 }
 
 sem_t *
-sem_open(const char *name, int oflag, mode_t mode, unsigned int value) {
+sem_open(const char *name, int oflag, ...) {
     sem_t *sem;
-    (void) (mode);
+    unsigned int value = 0;
+
+    /* The mode and the initial value follow oflag only with O_CREAT. The
+     * mode is not used. */
+    if (oflag & O_CREAT) {
+        va_list ap;
+
+        va_start(ap, oflag);
+        (void) va_arg(ap, mode_t);
+        value = va_arg(ap, unsigned int);
+        va_end(ap);
+    }
 
     pthread_once(&once_control, _Init_Semaphore);
 

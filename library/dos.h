@@ -26,6 +26,18 @@
  * in exec/tasks.h, which the PowerPC SDK's own includes happened to pull in. */
 #include <exec/tasks.h>
 
+/* The CPU time of one task of a program, counted by exec's tc_Launch and
+ * tc_Switch hooks (see time/cpu_clock.c): time base ticks in the slices it
+ * ran, up to its last switch. Only the task's own hooks write it; switches
+ * changes with each slice, so that a reader can tell that it was switched
+ * out while it read. */
+struct __cpu_clock {
+    volatile uint64 launched;      /* The time base when the task last got the CPU */
+    volatile uint64 total;         /* Ticks counted so far */
+    volatile uint32 switches;      /* Changes at each switch */
+    volatile BOOL counting;        /* The hooks are set */
+};
+
 /* Node structure for timer list. One per thread that armed an ITIMER_REAL
  * timer (setitimer(), alarm()); the list is __clib4->tmr_real_list, guarded
  * by __clib4->__itimer_semaphore. The node, its reply port and the timer
@@ -55,6 +67,10 @@ struct TimerNode {
 /* Category name handling variables.  */
 #define NUM_LOCALES                (LC_MAX + 1)
 #define MAX_LOCALE_NAME_LEN        256
+/* "C" or "C-<codeset>": the LC_CTYPE encoding the wide character functions use */
+#define LOCALE_ENCODING_LEN        (ENCODING_LEN + 3)
+/* setlocale(LC_ALL, NULL) of a mixed locale: "LC_<category>=<name>" per category */
+#define LOCALE_ALL_NAME_LEN        1024
 /* arc4Random stuff */
 #define RANDOMDEV               "RANDOM:"
 #define KEYSIZE                    128
@@ -123,6 +139,7 @@ extern int __translate_relative_path_name(char const **name_ptr, char *replace, 
 extern void __restore_path_name(char const **name_ptr, struct name_translation_info *nti);
 extern int __translate_amiga_to_unix_path_name(char const **name_ptr, struct name_translation_info *nti);
 extern int __translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translation_info *nti);
+extern int __translate_unix_to_amiga_command_name(char const **name_ptr, struct name_translation_info *nti);
 extern int __translate_io_error_to_errno(LONG io_error);
 extern void __print_termination_message(const char *termination_message);
 
@@ -222,7 +239,7 @@ struct _clib4 {
     char *__tzname[2];     /* Current timezone names.  */
     int __daylight;        /* If daylight-saving time is ever in use.  */
     long int __timezone;   /* Seconds west of UTC.  */
-    int __dyntz;           /* Set to TRUE if created with malloc */
+    int __dyntz;           /* Not used: the names are in __tzname_buf */
     struct SignalSemaphore *timezone_lock;
 
     /*
@@ -737,12 +754,71 @@ struct _clib4 {
      * allocated, the signal waits for __check_abort_f()). */
     uint32_t __kill_wake_signal;
 
+    /* CPU time: the main task's count, and clib4.library's functions that
+     * start and stop counting the calling task in a record (libpthread does
+     * it for each thread, whose ThreadInfo begins with one). libpthread sets
+     * __cpu_threads_hook to a function that gives the ticks of all threads
+     * but the main one, ended ones included; NULL without libpthread. Kept
+     * last so that no existing field changes offset. */
+    struct __cpu_clock __cpu_main;
+    BOOL (*__cpu_count_start)(struct __cpu_clock *cc);
+    void (*__cpu_count_stop)(struct __cpu_clock *cc);
+    uint64 (*__cpu_threads_hook)(void);
+    /* Where bsdsocket.library writes its errno once the stack sets errno
+     * through the error hook instead (__thread_safe_errno_h_errno). The
+     * stack writes this variable after every call, failed or not, from
+     * every task that shares the program's socket base, so it must not be
+     * any task's errno. Nothing reads it. Kept last so that no existing
+     * field changes offset. */
+    LONG __socket_errno_sink;
+    /* The time zone names __tzname[0] and __tzname[1] point to. The buffers
+     * keep their address for the life of the program and tzset() only
+     * rewrites their contents, so copies of the pointers (libc's tzname[],
+     * localtime()'s tm_zone) stay valid and current. Kept last so that no
+     * existing field changes offset. */
+    char __tzname_buf[2][TZNAME_MAX + 1];
+
+    /* The encoding of the LC_CTYPE category, which _current_locale points
+     * to, and the name setlocale(LC_ALL, NULL) returns. Kept last so that
+     * no existing field changes offset. */
+    char __locale_ctype_encoding[LOCALE_ENCODING_LEN];
+    char __locale_all_name[LOCALE_ALL_NAME_LEN];
+
+    /* <ctype.h> in this process' LC_CTYPE (ctype/ctype_locale.c): the
+     * classes of the values -128..255 (__ctype_class_table[128 + c]; -1 is EOF,
+     * so always 0) and the case maps of tolower()/toupper(). setlocale()
+     * rewrites them in place; a program's __ctype_ptr points into the
+     * table (__get_ctype_table()). Kept last so that no existing field
+     * changes offset. */
+    char __ctype_class_table[128 + 256];
+    unsigned char __ctype_lower[256];
+    unsigned char __ctype_upper[256];
     /* How many files, locks and scans of this program are in the kernel's ledger now.
      * (raspi2-arm) Appended after development's fields so that their offsets
      * match upstream; libpthread.a and clib4.library are built from this
      * same header, so they agree on it. */
     volatile uint32 __reap_tracked;
 };
+
+/* The ticks in CC, the record of a task that is not running now: read again
+ * if a switch came in between. */
+static inline uint64
+__cpu_clock_ticks(const struct __cpu_clock *cc) {
+    uint32 switches;
+    uint64 total;
+
+    do {
+        switches = cc->switches;
+        total = cc->total;
+    } while (switches != cc->switches);
+
+    return total;
+}
+
+extern BOOL __cpu_clock_start(struct __cpu_clock *cc);
+extern void __cpu_clock_stop(struct __cpu_clock *cc);
+extern void __cpu_time(struct _clib4 *__clib4, BOOL thread, struct timespec *ts);
+extern void __cpu_time_resolution(struct timespec *ts);
 
 #ifndef __getClib4
 extern struct _clib4 *__getClib4(void);

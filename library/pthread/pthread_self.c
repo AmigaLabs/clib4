@@ -39,13 +39,13 @@
 
 pthread_t
 pthread_self(void) {
-    pthread_t thread;
+    pthread_t slot;
     struct Task *task = FindTask(NULL);
 
-    thread = GetThreadId(task);
+    slot = GetThreadSlot(task);
 
-    if (thread == PTHREAD_THREADS_MAX)
+    if (slot == PTHREAD_THREADS_MAX)
         return (pthread_t) -1;
 
-    return thread;
+    return PTHREAD_SLOT_TO_ID(slot);
 }

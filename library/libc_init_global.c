@@ -93,6 +93,9 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
         /* ITIMER_REAL timers and sigtimedwait() waiters */
         .__itimer_semaphore = __create_semaphore(),
         .__itimer_kill = killitimer,
+        /* CPU time of the threads (libpthread) */
+        .__cpu_count_start = __cpu_clock_start,
+        .__cpu_count_stop = __cpu_clock_stop,
         /* Initialize random signal and state */
         .__random_lock = __create_semaphore(),
         .n = 31,
@@ -107,7 +110,7 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
         .__nan = 0,
         /* Set locale stuff */
         ._current_category = LC_ALL,
-        ._current_locale = "C-UTF-8",
+        ._current_locale = "C",
         .__mb_cur_max = 1,
         .__disable_dos_requesters = FALSE,
         .__expand_wildcard_args = TRUE,

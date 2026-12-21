@@ -758,6 +758,9 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
             SHOWMSG("Looking for external destructors");
             find_external_ctors_dtors(__clib4);
 
+            /* Count the main task's CPU time (clock(), getrusage()) */
+            __cpu_clock_start(&__clib4->__cpu_main);
+
             /* At this point exe is fully initialized */
             __clib4->__fully_initialized = TRUE;
             __clib4->__lib_open_count = 1;
@@ -966,6 +969,9 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
             __shm_detach_all(res, __clib4);
             IPCUnlock(&res->shmcx.keymap);
         }
+
+        /* The count's hooks use __clib4 through pr_UID: they stop first */
+        __cpu_clock_stop(&__clib4->__cpu_main);
 
         SHOWMSG("Calling reent_exit on _clib4");
         __clib4->__fully_initialized = FALSE;
@@ -1223,6 +1229,7 @@ struct Clib4Library *libInit(struct Clib4Library *libBase, BPTR seglist, struct 
 
             iexec->InitSemaphore(&res->semaphore);
             iexec->InitSemaphore(&res->mapLock);
+            iexec->InitSemaphore(&res->appendLock);
             res->debugLevel = getDebugLevel(SysBase);
             D(bug("(libInit) Current Exec debug level: %ld\n", res->debugLevel));
             /* Initialize clib4 children hashmap */

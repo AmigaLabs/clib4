@@ -9,6 +9,82 @@
 
 #include "iconv_priv.h"
 
+/* UTF-8 in and out, whatever the locale: mbrtowc() and wctomb() follow
+ * LC_CTYPE, and in a single-byte locale such as "C" they would pass bytes
+ * through unchanged. (musl, where this code comes from, switches to its
+ * UTF-8 locale for the call instead.)
+ *
+ * utf8_decode: the character at s (n > 0 bytes there) into *wc; returns
+ * its length, (size_t) -1 for an invalid sequence (overlong, surrogate,
+ * above U+10FFFF) or (size_t) -2 if it does not end within n bytes. */
+static size_t
+utf8_decode(wchar_t *wc, const unsigned char *s, size_t n) {
+    unsigned c = s[0], min;
+    size_t len, i;
+
+    if (c < 0x80) {
+        *wc = c;
+        return 1;
+    }
+    if (c >= 0xc2 && c <= 0xdf) {
+        len = 2;
+        min = 0x80;
+        c &= 0x1f;
+    } else if (c >= 0xe0 && c <= 0xef) {
+        len = 3;
+        min = 0x800;
+        c &= 0x0f;
+    } else if (c >= 0xf0 && c <= 0xf4) {
+        len = 4;
+        min = 0x10000;
+        c &= 0x07;
+    } else {
+        return (size_t) -1;
+    }
+    for (i = 1; i < len; i++) {
+        if (i >= n)
+            return (size_t) -2;
+        if ((s[i] & 0xc0) != 0x80)
+            return (size_t) -1;
+        c = (c << 6) | (s[i] & 0x3f);
+    }
+    if (c < min || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff))
+        return (size_t) -1;
+    *wc = c;
+    return len;
+}
+
+/* utf8_encode: c as UTF-8 at s (room for 4 bytes); returns the length, or
+ * (size_t) -1 for a surrogate or a value above U+10FFFF. */
+static size_t
+utf8_encode(char *s, unsigned c) {
+    if (c < 0x80) {
+        s[0] = c;
+        return 1;
+    }
+    if (c < 0x800) {
+        s[0] = 0xc0 | (c >> 6);
+        s[1] = 0x80 | (c & 0x3f);
+        return 2;
+    }
+    if (c < 0x10000) {
+        if (c >= 0xd800 && c <= 0xdfff)
+            return (size_t) -1;
+        s[0] = 0xe0 | (c >> 12);
+        s[1] = 0x80 | ((c >> 6) & 0x3f);
+        s[2] = 0x80 | (c & 0x3f);
+        return 3;
+    }
+    if (c <= 0x10ffff) {
+        s[0] = 0xf0 | (c >> 18);
+        s[1] = 0x80 | ((c >> 12) & 0x3f);
+        s[2] = 0x80 | ((c >> 6) & 0x3f);
+        s[3] = 0x80 | (c & 0x3f);
+        return 4;
+    }
+    return (size_t) -1;
+}
+
 /* Table of characters that appear in legacy 8-bit codepages,
  * limited to 1024 slots (10 bit indices). The first 256 entries
  * are elided since those characters are obviously all included. */
@@ -107,7 +183,6 @@ iconv(iconv_t cd, char **in, size_t *inb, char **out, size_t *outb) {
     unsigned from = extract_from(cd);
     const unsigned char *map = charmaps + from + 1;
     const unsigned char *tomap = charmaps + to + 1;
-    mbstate_t st = {0};
     wchar_t wc;
     unsigned c, d;
     size_t k, l;
@@ -124,7 +199,7 @@ iconv(iconv_t cd, char **in, size_t *inb, char **out, size_t *outb) {
         switch (type) {
             case UTF_8:
                 if (c < 128) break;
-                l = mbrtowc(&wc, *in, *inb, &st);
+                l = utf8_decode(&wc, (const unsigned char *) *in, *inb);
                 if (l == (size_t) - 1) goto ilseq;
                 if (l == (size_t) - 2) goto starved;
                 c = wc;
@@ -414,12 +489,12 @@ iconv(iconv_t cd, char **in, size_t *inb, char **out, size_t *outb) {
             case UTF_8:
                 if (*outb < 4) {
                     char tmp[4];
-                    k = wctomb(tmp, c);
+                    k = utf8_encode(tmp, c);
                     if (k == (size_t)-1) goto subst;
                     if (*outb < k) goto toobig;
                     memcpy(*out, tmp, k);
                 } else {
-                    k = wctomb(*out, c);
+                    k = utf8_encode(*out, c);
                     if (k == (size_t)-1) goto subst;
                 }
                 *out += k;

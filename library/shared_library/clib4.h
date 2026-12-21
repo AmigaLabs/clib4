@@ -56,6 +56,11 @@ struct Clib4Resource {
      * whenever another is added, so a pointer into them is good only while this is held.
      * Never held across a wait. */
     struct SignalSemaphore  mapLock;
+    /* Held from the seek to the end of the file to the end of the write of
+     * an O_APPEND write() to a file, in every program, so that no other
+     * append comes in between (POSIX). Not taken for pipes, sockets and
+     * consoles, whose writes can wait. */
+    struct SignalSemaphore  appendLock;
 };
 
 struct Clib4Node {

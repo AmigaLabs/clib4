@@ -36,10 +36,15 @@ pclose(FILE *stream) {
     int status = 0;
     pid_t pid = findSpawnedChildrenPidByPipe(stream);
     SHOWVALUE(pid);
-    waitpid(pid, &status, 0);
 
+    /* Close the stream before waiting for the command: a command reading
+       its input sees end-of-file only once our end is closed, and one
+       writing to a pipe nobody reads any more is stopped by the broken
+       pipe. Until then neither can end. */
     SHOWMSG("Closing stream.");
     fclose(stream);
+
+    waitpid(pid, &status, 0);
 
     /* ZZZ we actually could catch the program's termination code
      * by passing an exit function address to SystemTags() below.
@@ -60,11 +65,9 @@ popen(const char *command, const char *type) {
     BPTR input = BZERO;
     BPTR output = BZERO;
     BPTR error = BZERO;
-    char pipe_file_name[48];
+    char pipe_file_name[64];
     FILE *result = NULL;
     LONG status;
-    unsigned long task_address;
-    time_t now = 0;
     int i;
 	uint32 ret;
     char *fd_inherit = NULL;
@@ -160,7 +163,7 @@ popen(const char *command, const char *type) {
 
         command_name = just_the_command_name;
 
-        if (__translate_unix_to_amiga_path_name((const char **) &command_name, &command_nti) != 0) {
+        if (__translate_unix_to_amiga_command_name((const char **) &command_name, &command_nti) != 0) {
             result = NULL;
             goto out;
         }
@@ -187,36 +190,16 @@ popen(const char *command, const char *type) {
         command = command_copy;
     }
 
-    /* Build a (hopefully) unique name for the pipe stream to open. We
-       construct it from the current process address, converted into
-       an octal number, followed by the current time (in seconds),
-       converted into another octal number. */
-    strcpy(pipe_file_name, "PIPE:");
-
-    struct Task *task = (struct Task *) __clib4->self;
-    task_address = (unsigned long) task;
-
-    for (i = strlen(pipe_file_name); task_address != 0 && i < (int) sizeof(pipe_file_name) - 1; i++) {
-        pipe_file_name[i] = '0' + (task_address % 8);
-        task_address = task_address / 8;
-    }
-
-    pipe_file_name[i++] = '.';
-
-    time(&now);
-
-    for (; now != 0 && i < (int) sizeof(pipe_file_name) - 1; i++) {
-        pipe_file_name[i] = '0' + (now % 8);
-        now = now / 8;
-    }
-
-    pipe_file_name[i] = '\0';
+    /* Build a unique name for the pipe stream to open: the calling task
+       (unique among running tasks, also for threads of one program), a
+       per-process counter (unique among this task's calls) and the time
+       (against a task address reused by a later program). The pipe is a
+       plain blocking one: the command writes to it or reads from it as its
+       standard output or input. */
+    snprintf(pipe_file_name, sizeof(pipe_file_name), "PIPE:popen.%lx.%lx.%lx",
+             (unsigned long) FindTask(NULL), (unsigned long) __clib4->__pipenum++, (unsigned long) time(NULL));
 
     SHOWSTRING(pipe_file_name);
-
-    /* What the program inherits is settled before our end of the pipe exists:
-       the program holding a copy of it would keep the pipe from ever ending. */
-    fd_inherit = build_fd_inherit_spec(__clib4, -1, -1, -1);
 
     /* Now open the input and output streams for the program to launch. */
     if (type[0] == 'r') {
@@ -226,27 +209,12 @@ popen(const char *command, const char *type) {
         if (input != BZERO) {
             output = Open(pipe_file_name, MODE_NEWFILE);
         }
-        /* Our end is open before the program runs: one that ends without a word
-           leaves an empty pipe to read, not a pipe that is gone. */
-        if (output != BZERO) {
-            result = fopen(pipe_file_name, type);
-            if (result == NULL) {
-                Close(output);
-                output = BZERO;
-            }
-        }
     } else {
         /* Write mode: we want to send data to the program; the program
-           should write to "NIL:". The pipe exists once our end is open, and
-           the program gets the end to read from. */
-        result = fopen(pipe_file_name, type);
-        if (result != NULL) {
-            input = Open(pipe_file_name, MODE_OLDFILE);
-            if (input == BZERO) {
-                fclose(result);
-                result = NULL;
-            }
-        }
+           should write to "NIL:". Its input is the reading end of the
+           pipe: a PIPE: handle opened with MODE_NEWFILE is a writer, and
+           a Read() from it returns end-of-file at once. */
+        input = Open(pipe_file_name, MODE_OLDFILE);
         if (input != BZERO)
             output = Open("NIL:", MODE_OLDFILE);
     }
@@ -257,10 +225,6 @@ popen(const char *command, const char *type) {
     if (input == BZERO || output == BZERO || error == BZERO) {
         SHOWMSG("couldn't open the streams");
 
-        if (fd_inherit != NULL) {
-            close_fd_inherit_spec_handles(fd_inherit);
-            FreeVec(fd_inherit);
-        }
         __set_errno_r(__clib4, __translate_io_error_to_errno(IoErr()));
         goto out;
     }
@@ -269,11 +233,36 @@ popen(const char *command, const char *type) {
 
     int asynch = TRUE; //FALSE
 
+    fd_inherit = build_fd_inherit_spec(__clib4, -1, -1, -1);
+
+    /* Open our end of the pipe before the program starts. A PIPE: that
+       loses its last handle before a reader opens it is gone: a reader
+       opened after a program that ended without writing anything would
+       wait for ever instead of seeing end-of-file. This is done after
+       build_fd_inherit_spec(), so the program does not inherit our end. */
+    result = fopen(pipe_file_name, type);
+    if (result == NULL) {
+        SHOWMSG("couldn't open our end of the pipe");
+
+        if (fd_inherit != NULL)
+            FreeVec(fd_inherit);
+        goto out;
+    }
+
+    /* We need to mark this as a pipe */
+    {
+        struct iob *file = (struct iob *) result;
+        struct fd *fd = __get_file_descriptor(__clib4, file->iob_Descriptor);
+        fd->fd_Flags |= FDF_PIPE;
+    }
+
     /* Now try to launch the program. */
     data = AllocVecTags(sizeof(*data), AVT_Type, MEMF_SHARED, TAG_DONE);
     if (data == NULL) {
         if (fd_inherit != NULL)
             FreeVec(fd_inherit);
+        fclose(result);
+        result = NULL;
         __set_errno_r(__clib4, ENOMEM);
         goto out;
     }
@@ -316,6 +305,8 @@ popen(const char *command, const char *type) {
         SHOWMSG("SystemTagList() failed");
 
         __set_errno_r(__clib4, __translate_io_error_to_errno(IoErr()));
+        fclose(result);
+        result = NULL;
         goto out;
     } else {
         SHOWMSG("SystemTags() call completed.");
@@ -339,28 +330,13 @@ popen(const char *command, const char *type) {
        shut down the streams we opened for it. */
     input = output = error = BZERO;
 
-    /* Now try to open the pipe we will use to exchange data with the program. */
-    if (result) {
-        /* We need to mark this as a pipe */
-        struct iob *file = (struct iob *) result;
-        int f = file->iob_Descriptor;
-        struct fd *fd = __get_file_descriptor(__clib4, f);
-        fd->fd_Flags |= FDF_PIPE;
-
-        /* Add this pipe to the childrens list */
-        addSpawnedChildrenPipeHandle(ret, result); //pid, pipe
-    }
+    /* Add this pipe to the childrens list */
+    addSpawnedChildrenPipeHandle(ret, result); //pid, pipe
 
 out:
 
     if (command_copy != NULL)
         __free_r(__clib4, command_copy);
-
-    /* The program did not start: our end of the pipe has no use. */
-    if ((input != BZERO || output != BZERO) && result != NULL) {
-        fclose(result);
-        result = NULL;
-    }
 
     if (input != BZERO)
         Close(input);

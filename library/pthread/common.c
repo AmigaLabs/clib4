@@ -67,8 +67,8 @@ void MutexTaken(pthread_mutex_t *mutex, int wasMine) {
 
 ThreadInfo *GetThreadInfo(pthread_t thread) {
     // TODO: more robust error handling?
-    if (thread < PTHREAD_THREADS_MAX)
-        return &threads[thread];
+    if (thread >= PTHREAD_SLOT_TO_ID(0) && thread <= PTHREAD_SLOT_TO_ID(PTHREAD_THREADS_MAX - 1))
+        return &threads[thread - PTHREAD_SLOT_TO_ID(0)];
 
     return NULL;
 }
@@ -123,15 +123,16 @@ ThreadInfo *GetCurrentThreadInfo() {
     return NULL;
 }
 
-pthread_t GetThreadId(struct Task *task) {
+/* The slot in threads[] of task, or PTHREAD_THREADS_MAX if it has none. */
+pthread_t GetThreadSlot(struct Task *task) {
     pthread_t i;
 
     /* When searching for an empty slot (task==NULL), start from
-     * PTHREAD_FIRST_THREAD_ID to preserve slot 0 for the main thread.
+     * PTHREAD_FIRST_THREAD_SLOT to preserve slot 0 for the main thread.
      * When searching for a specific task, start from 0 so that the main
      * thread stored in threads[0] can also be found (e.g. pthread_self()
      * called from main). */
-    pthread_t start = (task == NULL) ? PTHREAD_FIRST_THREAD_ID : 0;
+    pthread_t start = (task == NULL) ? PTHREAD_FIRST_THREAD_SLOT : 0;
 
     for (i = start; i < PTHREAD_THREADS_MAX; i++) {
         if (threads[i].task == (struct Process *) task) {

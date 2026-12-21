@@ -8,6 +8,7 @@
 #include <aio.h>
 #include <pthread.h>
 #include <signal.h>
+#include <unistd.h>
 #include <sys/param.h>
 #include "aio_misc.h"
 
@@ -74,8 +75,10 @@ __aio_notify_only(struct sigevent *sigev) {
         if (pattr == &attr)
             pthread_attr_destroy(&attr);
     } else if (sigev->sigev_notify == SIGEV_SIGNAL) {
-        /* There are no queued signals on this system at all.  */
-        result = raise(sigev->sigev_signo);
+        /* For the process, not the worker this runs on: kill() leaves it
+           for the main process. There are no queued signals on this system,
+           so sigev_value is not passed on. */
+        result = kill(getpid(), sigev->sigev_signo);
     }
 
     return result;
