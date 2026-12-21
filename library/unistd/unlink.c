@@ -69,14 +69,29 @@ unlink(const char *path_name) {
 
             SHOWMSG("will try to delete that file later");
 
-            /* ZZZ we should be locking the path's parent directory
-               and then just remember what the last part of the path
-               pointed to. */
-            current_dir = Lock("", SHARED_LOCK);
+            /* Remember the file's directory and its name there, not the
+               current directory: that one would stay locked (it could not
+               be deleted) until the file is, and the program may change it
+               meanwhile. */
+            {
+                const char *dir_end = (const char *) PathPart((STRPTR) path_name);
+                size_t dir_len = (size_t) (dir_end - path_name);
+                char *dir_name = __malloc_r(__clib4, dir_len + 1);
+
+                if (dir_name == NULL) {
+                    __set_errno(ENOMEM);
+                    goto out;
+                }
+                memcpy(dir_name, path_name, dir_len);
+                dir_name[dir_len] = '\0';
+                current_dir = Lock(dir_name, SHARED_LOCK);
+                __free_r(__clib4, dir_name);
+            }
             if (current_dir == BZERO) {
                 __set_errno(__translate_io_error_to_errno(IoErr()));
                 goto out;
             }
+            path_name = (const char *) FilePart((STRPTR) path_name);
 
             ObtainSemaphore(&__clib4->__unlink_semaphore);
 
