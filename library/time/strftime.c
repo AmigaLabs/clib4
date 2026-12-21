@@ -53,6 +53,22 @@ store_string_via_hook(const char *string, int len, struct Hook *hook) {
         CallHookPkt(hook, NULL, (APTR)((ULONG)(*string++)));
 }
 
+/* A signed number, with at least MIN_LEN digits after the sign. */
+STATIC VOID
+store_signed_number_via_hook(long long number, size_t min_len, struct Hook *hook) {
+    char buffer[16];
+    char *s = buffer;
+
+    if (number < 0) {
+        (*s++) = '-';
+        number = -number;
+    }
+
+    /* The year of a struct tm is an int plus 1900: its size fits in 32 bits */
+    __number_to_string((unsigned int) number, s, sizeof(buffer) - 1, min_len);
+    store_string_via_hook(buffer, -1, hook);
+}
+
 /* The algorithm for calculating the ISO 8601 week number value comes from
    the "Calendar FAQ" at <http://www.tondering.dk/claus/calendar.html>. */
 inline static int
@@ -183,11 +199,10 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 format_date("%a %b %e %T %Y", tm, hook);
                 break;
 
-                /* The century number ("00"-"99"; C99). */
+                /* The year divided by 100 and truncated ("20" for 2026; C99). */
             case 'C':
 
-                __number_to_string((unsigned int) (tm->tm_year / 100), buffer, sizeof(buffer), 2);
-                store_string_via_hook(buffer, 2, hook);
+                store_signed_number_via_hook((1900LL + tm->tm_year) / 100, 2, hook);
                 break;
 
                 /* Day of the month ("01"-"31"). */
@@ -205,12 +220,12 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 format_date("%m/%d/%y", tm, hook);
                 break;
 
-                /* Month with a leading space rather than a zero (" 1"-"12"; C99). */
+                /* Day of the month with a leading space rather than a zero (" 1"-"31"; C99). */
             case 'e':
 
-                assert(0 <= tm->tm_mon && tm->tm_mon <= 11);
+                assert(1 <= tm->tm_mday && tm->tm_mday <= 31);
 
-                __number_to_string((unsigned int) tm->tm_mon + 1, buffer, sizeof(buffer), 2);
+                __number_to_string((unsigned int) tm->tm_mday, buffer, sizeof(buffer), 2);
                 if (buffer[0] == '0')
                     buffer[0] = ' ';
 
@@ -408,22 +423,21 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 format_date("%T", tm, hook);
                 break;
 
-                /* Year without century ("00"-"99"). */
+                /* The last two digits of the year ("00"-"99"). */
             case 'y':
 
-                assert(0 <= tm->tm_year);
+                year_number = (int) ((1900LL + tm->tm_year) % 100);
+                if (year_number < 0)
+                    year_number = -year_number;
 
-                __number_to_string((unsigned int) tm->tm_year % 100, buffer, sizeof(buffer), 2);
+                __number_to_string((unsigned int) year_number, buffer, sizeof(buffer), 2);
                 store_string_via_hook(buffer, 2, hook);
                 break;
 
-                /* Year with century ("1970"-"2147483647"). */
+                /* The year, with its sign before year 0 ("2026", "-1"). */
             case 'Y':
 
-                assert(0 <= tm->tm_year);
-
-                __number_to_string((unsigned int) 1900 + tm->tm_year, buffer, sizeof(buffer), 0);
-                store_string_via_hook(buffer, -1, hook);
+                store_signed_number_via_hook(1900LL + tm->tm_year, 1, hook);
                 break;
 
                 /* ISO 8601 offset of time zone from UTC (C99). */
