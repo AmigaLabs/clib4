@@ -10,7 +10,7 @@ int rename(const char *oldname, const char *newname) {
     struct name_translation_info old_nti;
     struct name_translation_info new_nti;
     int result = ERROR;
-    LONG status;
+    int error;
     struct _clib4 *__clib4 = __CLIB4;
 
     ENTER();
@@ -58,45 +58,14 @@ int rename(const char *oldname, const char *newname) {
 
     D(("renaming '%s' to '%s'", oldname, newname));
 
-    status = Rename((STRPTR) oldname, (STRPTR) newname);
-
-    if (status == DOSFALSE) {
+    /* POSIX: an existing new name is replaced, also with the default path
+       semantics, and an entry without write permission can be renamed. */
+    error = __replace_object((STRPTR) oldname, (STRPTR) newname);
+    if (error != 0) {
         SHOWMSG("that didn't work");
 
-        if (__clib4->__unix_path_semantics) {
-            LONG error;
-
-            error = IoErr();
-            if (error != ERROR_OBJECT_EXISTS) {
-                SHOWMSG("that was some other error");
-
-                __set_errno(__translate_io_error_to_errno(error));
-                goto out;
-            }
-
-            SHOWMSG("deleting the target file and renaming the source file");
-
-            /* ZZZ there should be a safer solution for this */
-
-            if (CANNOT Delete((STRPTR)newname))
-            {
-                SHOWMSG("couldn't delete the file");
-
-                __set_errno(__translate_io_error_to_errno(error));
-                goto out;
-            }
-
-            if (CANNOT Rename((STRPTR)oldname, (STRPTR) newname))
-            {
-                SHOWMSG("that didn't work");
-
-                __set_errno(__translate_access_io_error_to_errno(IoErr()));
-                goto out;
-            }
-        } else {
-            __set_errno(__translate_io_error_to_errno(IoErr()));
-            goto out;
-        }
+        __set_errno(error);
+        goto out;
     }
 
     result = OK;

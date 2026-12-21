@@ -462,6 +462,7 @@ C_STDIO := \
 	stdio/putchar_unlocked.o \
 	stdio/puts.o \
 	stdio/record_locking.o \
+	stdio/delete_object.o \
 	stdio/remove.o \
 	stdio/remove_fd_alias.o \
 	stdio/rename.o \
