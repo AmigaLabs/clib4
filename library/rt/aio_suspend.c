@@ -105,7 +105,9 @@ __aio_suspend_time64(const struct aiocb *const list[], int nent, const struct ti
 
     struct timespec64 ts;
     if (timeout != NULL) {
-        clock_gettime64(CLOCK_MONOTONIC, &ts);
+        /* An absolute time on the clock of the condition variable below,
+           which is the default one, CLOCK_REALTIME */
+        clock_gettime64(CLOCK_REALTIME, &ts);
         ts.tv_sec += timeout->tv_sec;
         ts.tv_nsec += timeout->tv_nsec;
         if (ts.tv_nsec >= 1000000000) {
