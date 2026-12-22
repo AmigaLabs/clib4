@@ -33,13 +33,49 @@
 #include "common.h"
 #include "semaphore.h"
 
+/* A named semaphore. sem_open() hands out a pointer to the sem_t at its
+   start; the rest is private bookkeeping, so that sem_unlink() can leave
+   the semaphore to those who still have it open. */
+struct named_semaphore {
+    sem_t sem;
+    int open_count;     /* sem_open() calls not yet matched by sem_close() */
+    BOOL unlinked;      /* name removed; freed by the last sem_close() */
+};
+
+/* Named semaphores that still have a name, and those unlinked while still
+   open. Both are guarded by sema_sem. */
 static struct List semaphores;
+static struct List unlinked_semaphores;
 static struct SignalSemaphore sema_sem;
 static pthread_once_t once_control = PTHREAD_ONCE_INIT;
 
 static void _Init_Semaphore(void) {
     InitSemaphore(&sema_sem);
     NEWLIST(&semaphores);
+    NEWLIST(&unlinked_semaphores);
+}
+
+/* Is sem in list? */
+static BOOL
+in_list(struct List *list, const sem_t *sem) {
+    struct _Node *node;
+
+    for (node = (struct _Node *) list->lh_Head;
+         node->ln_Succ != NULL;
+         node = node->ln_Succ) {
+        if (node == &sem->node)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+/* Free a named semaphore nobody has open any more. */
+static void
+free_named_semaphore(struct named_semaphore *named) {
+    pthread_mutex_destroy(&named->sem.lock);
+    pthread_cond_destroy(&named->sem.count_nonzero);
+    free(named);
 }
 
 /* Find a named semaphore. sem_t's node is not an exec struct Node (its
@@ -61,6 +97,7 @@ find_semaphore(const char *name) {
 
 sem_t *
 sem_open(const char *name, int oflag, ...) {
+    struct named_semaphore *named;
     sem_t *sem;
     unsigned int value = 0;
 
@@ -97,22 +134,26 @@ sem_open(const char *name, int oflag, ...) {
             return SEM_FAILED;
         }
 
-        sem = malloc(sizeof(sem_t) + strlen(name) + 1);
-        if (sem == NULL) {
+        named = malloc(sizeof(*named) + strlen(name) + 1);
+        if (named == NULL) {
             ReleaseSemaphore(&sema_sem);
             errno = ENOMEM;
             return SEM_FAILED;
         }
 
+        sem = &named->sem;
         if (sem_init(sem, 0, value)) {
-            free(sem);
+            free(named);
             ReleaseSemaphore(&sema_sem);
             return SEM_FAILED;
         }
-        sem->node.ln_Name = (char *) (sem + 1);
+        named->open_count = 0;
+        named->unlinked = FALSE;
+        sem->node.ln_Name = (char *) (named + 1);
         strcpy(sem->node.ln_Name, name);
         AddTail(&semaphores, (struct Node *) sem);
     }
+    ((struct named_semaphore *) sem)->open_count++;
     ReleaseSemaphore(&sema_sem);
 
     return sem;
@@ -120,12 +161,38 @@ sem_open(const char *name, int oflag, ...) {
 
 int
 sem_close(sem_t *sem) {
-    (void) (sem);
+    struct named_semaphore *named;
+
+    pthread_once(&once_control, _Init_Semaphore);
+
+    ObtainSemaphore(&sema_sem);
+
+    /* Only a semaphore sem_open() returned can be closed. */
+    if (sem == NULL || (!in_list(&semaphores, sem) && !in_list(&unlinked_semaphores, sem))) {
+        ReleaseSemaphore(&sema_sem);
+        errno = EINVAL;
+        return -1;
+    }
+
+    named = (struct named_semaphore *) sem;
+    if (named->open_count > 0)
+        named->open_count--;
+
+    /* POSIX: an unlinked semaphore is destroyed when the last process that
+       has it open closes it. */
+    if (named->unlinked && named->open_count == 0) {
+        Remove((struct Node *) sem);
+        free_named_semaphore(named);
+    }
+
+    ReleaseSemaphore(&sema_sem);
+
     return 0;
 }
 
 int
 sem_unlink(const char *name) {
+    struct named_semaphore *named;
     sem_t *sem;
 
     pthread_once(&once_control, _Init_Semaphore);
@@ -144,13 +211,18 @@ sem_unlink(const char *name) {
         return -1;
     }
 
-    if (sem_destroy(sem) != 0) {
-        ReleaseSemaphore(&sema_sem);
-        return -1;
-    }
-
+    /* The name goes at once, so that a later sem_open() with O_CREAT makes
+       a new semaphore. The semaphore itself lives on, unchanged, while it
+       is still open (POSIX: destruction is postponed until every reference
+       is closed with sem_close()). */
     Remove((struct Node *) sem);
-    free(sem);
+    named = (struct named_semaphore *) sem;
+    if (named->open_count > 0) {
+        named->unlinked = TRUE;
+        AddTail(&unlinked_semaphores, (struct Node *) sem);
+    } else {
+        free_named_semaphore(named);
+    }
     ReleaseSemaphore(&sema_sem);
 
     return 0;
@@ -180,6 +252,14 @@ sem_destroy(sem_t *sem) {
     }
 
     if (pthread_mutex_trylock(&sem->lock) != 0) {
+        errno = EBUSY;
+        return -1;
+    }
+
+    /* A thread waiting in sem_wait() has released the lock in
+       pthread_cond_wait(), so the lock alone does not show it. */
+    if (sem->waiters_count > 0) {
+        pthread_mutex_unlock(&sem->lock);
         errno = EBUSY;
         return -1;
     }
