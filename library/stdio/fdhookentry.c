@@ -435,6 +435,9 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
 
                                 assert(__clib4->__unlink_list.mlh_Head != NULL);
 
+                                /* As unlink() changes the list */
+                                ObtainSemaphore(&__clib4->__unlink_semaphore);
+
                                 /* Check all files to be unlinked when this program exits. */
                                 for (uln = (struct UnlinkNode *) __clib4->__unlink_list.mlh_Head;
                                      (uln_next = (struct UnlinkNode *) uln->uln_MinNode.mln_Succ) != NULL;
@@ -490,10 +493,15 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
 
                                         if (file_deleted) {
                                             Remove((struct Node *) node);
+                                            /* The directory unlink() locked to find the file again */
+                                            if (node->uln_Lock != BZERO)
+                                                UnLock(node->uln_Lock);
                                             __free_r(__clib4, node);
                                         }
                                     }
                                 }
+
+                                ReleaseSemaphore(&__clib4->__unlink_semaphore);
                             }
                         }
 
