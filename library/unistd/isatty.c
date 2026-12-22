@@ -6,9 +6,14 @@
 #include "unistd_headers.h"
 #endif /* _UNISTD_HEADERS_H */
 
+/* 1 for a descriptor open on a terminal: a console, a serial device or
+ * another interactive handle. Otherwise 0 with errno set, as callers rely
+ * on (a test of isatty() is often followed by a report of errno):
+ * EBADF for a descriptor that is not open, ENOTTY for any other. */
 int
 isatty(int file_descriptor) {
-    int result = ERROR;
+    int result = 0;
+    int error = ENOTTY;
     struct fd *fd;
     struct _clib4 *__clib4 = __CLIB4;
 
@@ -16,44 +21,34 @@ isatty(int file_descriptor) {
 
     SHOWVALUE(file_descriptor);
 
-    assert(file_descriptor >= 0 && file_descriptor < __clib4->__num_fd);
-    assert(__clib4->__fd[file_descriptor] != NULL);
-    assert(FLAG_IS_SET(__clib4->__fd[file_descriptor]->fd_Flags, FDF_IN_USE));
-
     __check_abort_f(__clib4);
 
     __stdio_lock(__clib4);
 
     fd = __get_file_descriptor(__clib4, file_descriptor);
     if (fd == NULL) {
-        __set_errno(EBADF);
-        result = 0;
+        error = EBADF;
         goto out;
     }
 
     __fd_lock(fd);
 
-    if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_SOCKET)) {
+    /* A socket and a pipe are no terminal, and a directory descriptor
+       holds a lock, not a file handle that IsInteractive() could test. */
+    if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_SOCKET) ||
+        FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) ||
+        FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY)) {
         __fd_unlock(fd);
-        __set_errno(ENOTTY);
-        result = 0;
         goto out;
     }
 
-	if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE)) {
-        __fd_unlock(fd);
-		result = 0;
-		goto out;
-	}
+    if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_INTERACTIVE) || FLAG_IS_SET(fd->fd_Flags, FDF_IS_SERIAL)) {
+        result = 1;
+    } else {
+        BPTR file = __resolve_fd_file(fd);
 
-    result = 1;
-
-    if (FLAG_IS_CLEAR(fd->fd_Flags, FDF_IS_INTERACTIVE) && FLAG_IS_CLEAR(fd->fd_Flags, FDF_IS_SERIAL)) {
-        BPTR file;
-
-        file = __resolve_fd_file(fd);
-        if (file == BZERO || NOT IsInteractive(file))
-            result = 0;
+        if (file != BZERO && IsInteractive(file))
+            result = 1;
     }
 
     __fd_unlock(fd);
@@ -61,6 +56,9 @@ isatty(int file_descriptor) {
 out:
 
     __stdio_unlock(__clib4);
+
+    if (result == 0)
+        __set_errno(error);
 
     RETURN(result);
     return (result);
