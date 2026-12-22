@@ -19,8 +19,9 @@
 #include <limits.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+#include <devices/conunit.h>
 
-#define BUFFER_SIZE 30
+
 
 int
 getCurrentCliActionMode(void) {
@@ -58,63 +59,80 @@ getCurrentCliWindow(void) {
     return cliWindow;
 }
 
-static void readSize(uint32 *rows, uint32 *columns, uint32 *xpixel, uint32 *ypixel) {
-    BPTR fh = Output();
-    if (fh) {
-        uint32 _cols = 80, _rows = 23, _xpixel = 0, _ypixel = 0;
-        char r = 0;
-        char buffer[BUFFER_SIZE + 1] = {0};
+/* The console window behind a descriptor, or BZERO when the descriptor is
+ * no terminal: a socket, a pipe, a directory, or a file or device that is
+ * not interactive (the test isatty() makes). */
+static BPTR
+tty_handle(struct fd *fd) {
+    BPTR file;
 
-        /* Only a console answers the window status request. When the output
-         * is redirected to a file or a pipe the query would just end up in
-         * the program's output (e.g. "git diff --stat >file"): keep the
-         * defaults instead. */
-        if (!IsInteractive(fh))
-            goto done;
+    if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_SOCKET) || FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) ||
+        FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY))
+        return BZERO;
 
-        /* SetMode returns a success indicator (DOSTRUE/DOSFALSE), NOT the
-         * previous mode.  Always restore to DOSFALSE (cooked) afterward.
-         * This matches the pattern used by LineEditor, tcsetattr, tcflush. */
-        SetMode(fh, DOSTRUE); /* RAW mode for escape-sequence query */
-        if (Write(fh, "\x9b q", 3) == 3) {
-            LONG actual = 0;
-            LONG ret = Read(fh, &r, 1);
-            while (ret > 0 && r != 'r' && actual < BUFFER_SIZE) {
-                buffer[actual] = r;
-                actual += ret;
-                ret = Read(fh, &r, 1);
-            }
-            if (actual >= 0 && actual < BUFFER_SIZE) {
-                buffer[actual] = '\0';
-                if (sscanf(buffer, "\x9b"
-                                   "1;1;%ld;%ld r", &_rows, &_cols) == 2) {
-                    struct Window *w = getCurrentCliWindow();
-                    if (w != NULL) {
-                        _xpixel = w->Width - w->BorderLeft - w->BorderRight;
-                        _ypixel = w->Height - w->BorderTop - w->BorderBottom;
-                    }
-                }
-            }
-        }
-        SetMode(fh, DOSFALSE); /* Always restore cooked mode */
+    file = __resolve_fd_file(fd);
+    if (file == BZERO)
+        return BZERO;
 
-done:
-        *rows = _rows;
-        *columns = _cols;
-        *xpixel = _xpixel;
-        *ypixel = _ypixel;
-    }
+    if (FLAG_IS_CLEAR(fd->fd_Flags, FDF_IS_INTERACTIVE) && FLAG_IS_CLEAR(fd->fd_Flags, FDF_IS_SERIAL) &&
+        NOT IsInteractive(file))
+        return BZERO;
+
+    return file;
 }
 
-static BOOL writeSize(uint32 rows, uint32 columns) {
-    BPTR fh = Output();
+/* The mode to put the console back in after a size request: raw when the
+ * descriptor was switched to non-canonical input with tcsetattr(). */
+static LONG
+tty_mode(struct fd *fd) {
+    if (FLAG_IS_SET(fd->fd_Flags, FDF_TERMIOS) && fd->fd_Aux != NULL &&
+        FLAG_IS_CLEAR(((struct termios *) fd->fd_Aux)->c_lflag, ICANON))
+        return DOSTRUE;
+
+    return DOSFALSE;
+}
+
+/* The size of the console window behind a handle, read from the console
+ * unit (columns cu_XMax + 1, rows cu_YMax + 1) and the window. It used to be
+ * asked with a window status request: that put the console in raw mode,
+ * and the answer had to be read from the input, where keys typed ahead of
+ * it were taken for the answer (and lost) and the answer could be left for
+ * the program to read as input. This touches neither the mode nor the
+ * input. FALSE for a handle that is not a console window (a serial line,
+ * another handler, a console whose window is closed). */
+static BOOL readSize(BPTR fh, uint32 *rows, uint32 *columns, uint32 *xpixel, uint32 *ypixel) {
+    struct ConsoleWindowData *cd;
+    BOOL ok = FALSE;
+
+    cd = ObtainConsoleDataTags(OCD_FileHandleInput, fh, TAG_END);
+    if (cd == NULL)
+        return FALSE;
+
+    if (cd->ConsoleIO != NULL && cd->ConsoleIO->io_Unit != NULL) {
+        struct ConUnit *cu = (struct ConUnit *) cd->ConsoleIO->io_Unit;
+        struct Window *w = cd->ConsoleWindow;
+
+        *columns = (uint32) cu->cu_XMax + 1;
+        *rows = (uint32) cu->cu_YMax + 1;
+        *xpixel = (w != NULL) ? (uint32) (w->Width - w->BorderLeft - w->BorderRight) : 0;
+        *ypixel = (w != NULL) ? (uint32) (w->Height - w->BorderTop - w->BorderBottom) : 0;
+        ok = TRUE;
+    }
+
+    ReleaseConsoleData(cd);
+
+    return ok;
+}
+
+static BOOL writeSize(BPTR fh, LONG mode, uint32 rows, uint32 columns) {
     BOOL success = FALSE;
 
     if (fh) {
         char buffer[51] = {0};
 
         /* SetMode returns success/failure, not the previous mode.
-         * Always restore to DOSFALSE (cooked) afterward. */
+         * Afterwards the console goes back to the mode the descriptor's
+         * termios settings ask for. */
         SetMode(fh, DOSTRUE); /* RAW mode for escape-sequence write */
         snprintf(buffer, 50, "\x9b%dt\x9b%du", columns + 1, rows + 1);
         int bufferLen = strlen(buffer);
@@ -152,7 +170,7 @@ static BOOL writeSize(uint32 rows, uint32 columns) {
             }
             success = TRUE;
         }
-        SetMode(fh, DOSFALSE); /* Always restore cooked mode */
+        SetMode(fh, mode);
     }
 
     return success;
@@ -361,41 +379,58 @@ ioctl(int sockfd, int request, ... /* char *arg */) {
 
             __fd_unlock(fd);
         }
-    } else if (request == TIOCGWINSZ) {
+    } else {
+        /* TIOCGWINSZ and TIOCSWINSZ: the size of the console window the
+           descriptor is, asked of that console (not of Output(), which may
+           be another console, a file or nothing). A descriptor that is not
+           a terminal has no window size: ENOTTY, as on Linux and BSD, so a
+           caller falls back to its defaults or $COLUMNS/$LINES. */
         struct winsize *size;
-        // Get them from console device
+        BPTR tty;
+
         va_start(arg, request);
-        size = va_arg(arg,
-        struct winsize *);
+        size = va_arg(arg, struct winsize *);
         va_end(arg);
 
-        if (size == NULL) {
-            __set_errno(EFAULT);
+        fd = __get_file_descriptor(__clib4, sockfd);
+        if (fd == NULL) {
+            __set_errno(EBADF);
             goto out;
         }
 
-        uint32 cols = 80, rows = 23, xpixel = 0, ypixel = 0;
-        readSize(&rows, &cols, &xpixel, &ypixel);
-        size->ws_row = (short) rows;
-        size->ws_col = (short) cols;
-        size->ws_xpixel = (short) xpixel;
-        size->ws_ypixel = (short) ypixel;
-    } else if (request == TIOCSWINSZ) {
-        struct winsize *size;
-        va_start(arg, request);
-        size = va_arg(arg,
-        struct winsize *);
-        va_end(arg);
+        __fd_lock(fd);
 
-        if (size == NULL) {
+        tty = tty_handle(fd);
+        if (tty == BZERO) {
+            __set_errno(ENOTTY);
+        } else if (size == NULL) {
             __set_errno(EFAULT);
-            goto out;
+        } else if (request == TIOCGWINSZ) {
+            uint32 cols, rows, xpixel, ypixel;
+
+            /* An interactive handle that is no console window has no size
+               to give: ENOTTY, so the caller falls back to its defaults or
+               $COLUMNS/$LINES. */
+            if (readSize(tty, &rows, &cols, &xpixel, &ypixel)) {
+                size->ws_row = (unsigned short) rows;
+                size->ws_col = (unsigned short) cols;
+                size->ws_xpixel = (unsigned short) xpixel;
+                size->ws_ypixel = (unsigned short) ypixel;
+                result = OK;
+            } else {
+                __set_errno(ENOTTY);
+            }
+        } else {
+            /* Write size will clear and refresh only the window.
+             * Console device don't support resizing via CSI
+             */
+            if (writeSize(tty, tty_mode(fd), size->ws_row, size->ws_col))
+                result = OK;
+            else
+                __set_errno(EIO);
         }
 
-        /* Write size will clear and refresh only the window.
-         * Console device don't support resizing via CSI
-         */
-        writeSize(size->ws_row, size->ws_col);
+        __fd_unlock(fd);
     }
 
 out:
