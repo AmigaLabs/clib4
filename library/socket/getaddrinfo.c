@@ -100,16 +100,25 @@ getaddrinfo(const char *nodename, const char *servname, const struct addrinfo *h
     /* The service: a port number, or a name from the services file or the
        stack's database. No service is port 0. */
     nservs = __lookup_serv(ports, servname, protocol, socktype, flags);
-    if (nservs == EAI_SERVICE && servname != NULL && *servname != '\0' && !(flags & AI_NUMERICSERV)) {
-        int port;
+    if (nservs == EAI_SERVICE && servname != NULL && *servname != '\0' && !(flags & AI_NUMERICSERV) &&
+        (protocol == 0 || protocol == IPPROTO_TCP || protocol == IPPROTO_UDP)) {
+        int port, n = 0;
 
-        if (stack_service(servname, socktype == SOCK_DGRAM ? "udp" : "tcp", &port) ||
-            (socktype == 0 && stack_service(servname, "udp", &port))) {
-            char number[8];
-
-            snprintf(number, sizeof(number), "%d", port);
-            nservs = __lookup_serv(ports, number, protocol, socktype, flags);
+        /* One result for each protocol the stack knows the service for, of
+           those the hints allow: a service that exists for UDP only gives
+           no TCP result. */
+        if (socktype != SOCK_DGRAM && protocol != IPPROTO_UDP && stack_service(servname, "tcp", &port)) {
+            ports[n].port = port;
+            ports[n].proto = IPPROTO_TCP;
+            ports[n++].socktype = SOCK_STREAM;
         }
+        if (socktype != SOCK_STREAM && protocol != IPPROTO_TCP && stack_service(servname, "udp", &port)) {
+            ports[n].port = port;
+            ports[n].proto = IPPROTO_UDP;
+            ports[n++].socktype = SOCK_DGRAM;
+        }
+        if (n > 0)
+            nservs = n;
     }
     if (nservs < 0)
         return nservs;

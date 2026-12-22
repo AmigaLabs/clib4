@@ -150,7 +150,9 @@ __get_resolv_conf(struct resolvconf *conf, char *search, size_t search_sz) {
             for (p = line + 11; isspace(*p); p++);
             for (z = p; *z && !isspace(*z); z++);
             *z = 0;
-            if (__lookup_ipliteral(conf->ns + nns, p, AF_UNSPEC) > 0)
+            /* IPv4 only, as dns_from_interfaces(): __res_msend_rc() sends
+               to IPv4 servers only and refuses a list with any other. */
+            if (__lookup_ipliteral(conf->ns + nns, p, AF_INET) > 0)
                 nns++;
             continue;
         }

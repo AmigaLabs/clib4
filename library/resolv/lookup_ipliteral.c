@@ -19,9 +19,12 @@
 
 /* An address written as such: IPv4 (as inet_aton() reads it) or IPv6 (as
  * inet_pton() reads it, with an optional "%scope", a number or an interface
- * name). One of the other family than 'family' asks for (AF_INET or
- * AF_INET6; AF_UNSPEC takes either) is no match: EAI_NONAME, so a 4-byte
- * address never stands for a 16-byte one. */
+ * name). Returns 1 with the address in buf[0]; 0 when name is no address,
+ * so that the caller goes on to look it up as a host name; EAI_NONAME for
+ * an address of the other family than 'family' asks for (AF_INET or
+ * AF_INET6; AF_UNSPEC takes either), so a 4-byte address never stands for
+ * a 16-byte one and is not looked up as a name either, or for a scope that
+ * does not exist. */
 int
 __lookup_ipliteral(struct address buf[static 1], const char *name, int family) {
     struct in_addr a4;
@@ -40,19 +43,18 @@ __lookup_ipliteral(struct address buf[static 1], const char *name, int family) {
         return 1;
     }
 
-    if (family == AF_INET)
-        return EAI_NONAME;
-
     p = strchr(name, '%');
     if (p != NULL) {
         if ((size_t) (p - name) >= sizeof(tmp))
-            return EAI_NONAME;
+            return 0;
         memcpy(tmp, name, p - name);
         tmp[p - name] = '\0';
         name = tmp;
     }
 
     if (inet_pton(AF_INET6, name, &a6) <= 0)
+        return 0;
+    if (family == AF_INET) /* wrong family */
         return EAI_NONAME;
     memcpy(&buf[0].addr, &a6, sizeof a6);
     buf[0].family = AF_INET6;
