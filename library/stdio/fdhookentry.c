@@ -749,6 +749,25 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
 
             SHOWMSG("file_action_examine");
 
+            /* A directory (or O_PATH) descriptor holds a lock, not a file
+               handle: its file system is the lock's port, as stat() reports
+               it. Read as a FileHandle, the lock gave a wrong st_dev. */
+            if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY) || FLAG_IS_SET(fd->fd_Flags, FDF_PATH_ONLY)) {
+                struct Lock *fl = BADDR(file);
+
+                fam->fam_FileInfo = ExamineObjectTags(EX_LockInput, file, TAG_DONE);
+                if (fam->fam_FileInfo == NULL) {
+                    SHOWMSG("couldn't examine the directory");
+
+                    fam->fam_Error = __translate_io_error_to_errno(IoErr());
+                    goto out;
+                }
+
+                fam->fam_FileSystem = fl->fl_Port;
+                result = OK;
+                break;
+            }
+
             fh = BADDR(file);
 
             /* Special treatment for "NIL:", for which we make some stuff up. */
@@ -762,10 +781,7 @@ int64_t __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_actio
                 // TODO - Check this on OS4 with NIL:
                 fam->fam_FileInfo->Type = ST_NIL;
             } else {
-                if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY) || FLAG_IS_SET(fd->fd_Flags, FDF_PATH_ONLY))
-                    fam->fam_FileInfo = ExamineObjectTags(EX_LockInput, file, TAG_DONE);
-                else
-                    fam->fam_FileInfo = ExamineObjectTags(EX_FileHandleInput, file, TAG_DONE);
+                fam->fam_FileInfo = ExamineObjectTags(EX_FileHandleInput, file, TAG_DONE);
                 if (fam->fam_FileInfo == NULL) {
                     LONG error;
 

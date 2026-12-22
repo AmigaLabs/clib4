@@ -19,7 +19,7 @@ fpathconf(int file_descriptor, int name) {
 
     fd = __get_file_descriptor(__clib4, file_descriptor);
     if (fd == NULL) {
-        error = EINVAL;
+        error = EBADF;
         goto out;
     }
 
