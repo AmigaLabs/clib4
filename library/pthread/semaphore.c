@@ -42,6 +42,23 @@ static void _Init_Semaphore(void) {
     NEWLIST(&semaphores);
 }
 
+/* Find a named semaphore. sem_t's node is not an exec struct Node (its
+   ln_Name is at a different offset), so exec's FindName() cannot be used;
+   only ln_Succ and ln_Pred, which AddTail() and Remove() use, match. */
+static sem_t *
+find_semaphore(const char *name) {
+    struct _Node *node;
+
+    for (node = (struct _Node *) semaphores.lh_Head;
+         node->ln_Succ != NULL;
+         node = node->ln_Succ) {
+        if (strcmp(node->ln_Name, name) == 0)
+            return (sem_t *) node;
+    }
+
+    return NULL;
+}
+
 sem_t *
 sem_open(const char *name, int oflag, ...) {
     sem_t *sem;
@@ -66,7 +83,7 @@ sem_open(const char *name, int oflag, ...) {
     }
 
     ObtainSemaphore(&sema_sem);
-    sem = (sem_t *) FindName(&semaphores, (STRPTR) name);
+    sem = find_semaphore(name);
     if (sem != NULL) {
         if ((oflag & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) {
             ReleaseSemaphore(&sema_sem);
@@ -119,7 +136,7 @@ sem_unlink(const char *name) {
     }
 
     ObtainSemaphore(&sema_sem);
-    sem = (sem_t *) FindName(&semaphores, (STRPTR) name);
+    sem = find_semaphore(name);
 
     if (sem == NULL) {
         ReleaseSemaphore(&sema_sem);
