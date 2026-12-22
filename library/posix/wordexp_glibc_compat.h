@@ -123,10 +123,13 @@ _clib4_itoa(long value) {
 #ifndef __alloca
 #define __alloca alloca
 #endif
+/* As in glibc, len is an lvalue and gets the new size: the callers retry in a
+ * loop that passes it on, and never ends if it stays the same. */
 #ifndef extend_alloca
 #define extend_alloca(buf, len, newlen) \
-    (__extension__ ({ char *__new = (char *) alloca((newlen)); \
-        memcpy(__new, (buf), (len)); __new; }))
+    (__extension__ ({ size_t __newlen = (newlen); \
+        char *__new = (char *) alloca(__newlen); \
+        memcpy(__new, (buf), (len)); (len) = __newlen; __new; }))
 #endif
 #ifndef strndupa
 #define strndupa(s, n) \
