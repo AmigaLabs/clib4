@@ -798,9 +798,15 @@ struct _clib4 {
      * only, but present in every build, so that struct _clib4 has the same
      * layout everywhere. */
     volatile uint32 __reap_tracked;
-    /* The task priority at this program's start, put back when it ends. Kept
-     * last so that no existing field changes offset. */
+    /* The task priority at this program's start, put back when it ends. */
     int32 __old_priority;
+    /* Where usergroup.library writes its errno (UGT_ERRNOLPTR). The library
+     * keeps one address for every task of the program, so it must not be
+     * any task's errno: each call clears and reads it under usergroup_lock
+     * and passes an error on to the calling task's errno
+     * (usergroup/usergroup_headers.h). Kept last so that no existing field
+     * changes offset. */
+    LONG __usergroup_errno;
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again

@@ -47,8 +47,7 @@ __getpw_r(const char *name, uid_t uid, struct passwd *pw, char *buffer, size_t b
     char *next = buffer;
     const char *end = buffer + bufsize;
     int error = 0;
-    int saved_errno, lookup_error;
-    BOOL reports_errno;
+    int lookup_error;
 
     if (result == NULL)
         return EINVAL;
@@ -61,23 +60,16 @@ __getpw_r(const char *name, uid_t uid, struct passwd *pw, char *buffer, size_t b
     if (!__ensure_usergroup_library(__clib4))
         return ENOSYS;
 
-    ObtainSemaphore(__clib4->usergroup_lock);
-
-    /* usergroup.library reports a failure in the errno it was given when
-       it was set up (open_usergroup_library()): the main process's. There,
-       errno is cleared for the call, so that a NULL result tells "no such
-       user" (no error, or one of the codes that mean it) from a failure of
-       the library, such as running out of memory or a users file it cannot
-       read; then the caller's errno is put back. A thread has an errno of
-       its own, which the library does not write: there a NULL result is
-       "no such user", as before. */
-    reports_errno = (&errno == &__clib4->_errno);
-    saved_errno = errno;
-    if (reports_errno)
-        errno = 0;
-    entry = (name != NULL) ? __getpwnam((STRPTR) name) : __getpwuid((LONG) uid);
-    lookup_error = reports_errno ? errno : 0;
-    errno = saved_errno;
+    /* usergroup.library reports a failure in its own errno variable
+       (open_usergroup_library()), which __usergroup_call_begin() clears
+       under usergroup_lock. A NULL result with no error, or with one of the
+       codes that mean it, is "no such user"; any other error is a failure
+       of the library, such as running out of memory or a users file it
+       cannot read. The caller's errno is not touched here, in any task. */
+    __usergroup_call_begin(__clib4);
+    entry = (name != NULL) ? __clib4->__IUserGroup->getpwnam((STRPTR) name)
+                           : __clib4->__IUserGroup->getpwuid((LONG) uid);
+    lookup_error = __clib4->__usergroup_errno;
 
     if (entry == NULL) {
         if (lookup_error != 0 && lookup_error != ENOENT && lookup_error != ESRCH &&
@@ -97,7 +89,7 @@ __getpw_r(const char *name, uid_t uid, struct passwd *pw, char *buffer, size_t b
             error = ERANGE;
     }
 
-    ReleaseSemaphore(__clib4->usergroup_lock);
+    (void) __usergroup_call_end(__clib4);
 
     return error;
 }
