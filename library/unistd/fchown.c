@@ -87,8 +87,11 @@ fchown(int file_descriptor, uid_t owner, gid_t group) {
 
     /* Did anything change at all? */
     if (group != fib->OwnerGID || owner != fib->OwnerUID) {
-        success = SetOwnerInfoTags(OI_StringNameInput, fib->Name, OI_OwnerUID,
-                                   (LONG)((((ULONG) owner) << 16) | (ULONG) group), TAG_DONE);
+        /* The user and the group ID each have their own tag. */
+        success = SetOwnerInfoTags(OI_StringNameInput, fib->Name,
+                                   OI_OwnerUID, (ULONG) owner,
+                                   OI_OwnerGID, (ULONG) group,
+                                   TAG_DONE);
         if (NO success) {
             SHOWMSG("couldn't change owner/group");
 
