@@ -123,6 +123,22 @@ extern int spawnvp(int mode, const char *path, const char **argv);
 extern int spawnvpe(const char *file, const char **argv, char **deltaenv, const char *dir, int fhin, int fhout, int fherr);
 extern int spawnvpe_fork(const char *file, const char **argv, char **deltaenv, const char *dir, int fhin, int fhout, int fherr);
 
+/* Non standard. The AmigaDOS file handle (a BPTR) behind a file descriptor,
+ * for programs that pass a descriptor to dos.library, such as the input
+ * and output of a child started with SystemTags():
+ *  - for a descriptor open on a file or a pipe, stores the handle in
+ *    *file_ptr and returns 0; a descriptor made by dup() gives the handle
+ *    of the one it was made from;
+ *  - the handle still belongs to the descriptor: duplicate it (for example
+ *    with DupFileHandle()) to keep it, never Close() it; such a copy has a
+ *    file position of its own, so what is written through it does not move
+ *    the descriptor's position (seek to the end to go on after it);
+ *  - for a descriptor that is not open, returns -1 with errno EBADF, and
+ *    for a NULL file_ptr, -1 with errno EFAULT;
+ *  - for a socket, it stores the socket number, and for a directory, the
+ *    lock on the directory: neither may be used as a file handle. */
+extern int __get_default_file(int file_descriptor, long *file_ptr);
+
 extern int profil(unsigned short *buffer, size_t bufSize, size_t offset, unsigned int scale);
 extern long sysconf(int name);
 
