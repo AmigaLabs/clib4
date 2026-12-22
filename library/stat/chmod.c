@@ -6,6 +6,34 @@
 #include "stat_headers.h"
 #endif /* _STAT_HEADERS_H */
 
+/* SetProtection() on the object 'name' leads to, through a soft link,
+   by the object's full name. TRUE if that worked. */
+static BOOL
+follow_link(struct _clib4 *__clib4, const char *name, LONG protection) {
+    BOOL done = FALSE;
+    char *target;
+    BPTR lock;
+
+    lock = Lock((STRPTR) name, SHARED_LOCK);
+    if (lock == BZERO)
+        return FALSE;
+
+    target = __malloc_r(__clib4, PATH_MAX + 1);
+    if (target != NULL) {
+        if (NameFromLock(lock, target, PATH_MAX + 1)) {
+            UnLock(lock);
+            lock = BZERO;
+            done = (SetProtection(target, protection) != DOSFALSE);
+        }
+        __free_r(__clib4, target);
+    }
+
+    if (lock != BZERO)
+        UnLock(lock);
+
+    return done;
+}
+
 int
 chmod(const char *path_name, mode_t mode) {
     struct name_translation_info path_name_nti;
@@ -85,10 +113,24 @@ chmod(const char *path_name, mode_t mode) {
     SHOWSTRING(path_name);
     SHOWVALUE(protection);
 
-    status = SetProtection((STRPTR) path_name, (LONG)(protection ^ (EXDF_NO_READ | EXDF_NO_WRITE | EXDF_NO_EXECUTE | EXDF_NO_DELETE)));
+    protection ^= (EXDF_NO_READ | EXDF_NO_WRITE | EXDF_NO_EXECUTE | EXDF_NO_DELETE);
+
+    status = SetProtection((STRPTR) path_name, (LONG) protection);
 
     if (status == DOSFALSE) {
-        __set_errno_r(__clib4, __translate_io_error_to_errno(IoErr()));
+        LONG error = IoErr();
+
+        /* Some file systems (RAM: is one) do not follow a soft link for
+           SetProtection(), as chmod() must. Lock() does: set the
+           protection of the object the name leads to, by its full name.
+           A dangling link cannot be locked and keeps the first error. */
+        if ((error == ERROR_OBJECT_NOT_FOUND || error == ERROR_IS_SOFT_LINK) &&
+            follow_link(__clib4, path_name, (LONG) protection)) {
+            result = OK;
+            goto out;
+        }
+
+        __set_errno_r(__clib4, __translate_io_error_to_errno(error));
         goto out;
     }
 
