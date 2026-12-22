@@ -28,6 +28,14 @@ fpathconf(int file_descriptor, int name) {
         goto out;
     }
 
+    /* A pipe is no file system, which __pathconf() asks for first, but
+       _PC_PIPE_BUF is the one value POSIX defines for it: the size of a
+       write that is never split, as __pathconf() gives for a file system. */
+    if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) && name == _PC_PIPE_BUF) {
+        ret = 512;
+        goto out;
+    }
+
     error = __get_default_file(file_descriptor, &default_file);
     if (error != 0)
         goto out;
