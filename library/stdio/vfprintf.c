@@ -486,7 +486,8 @@ static int printf_core(struct _clib4 *__clib4, Out *f, const char *fmt, va_list 
     const char *prefix;
     int t, pl;
     wchar_t wc[2], *ws;
-    char mb[4];
+    /* wctomb() writes up to 6 bytes in a UTF-8 locale; MB_LEN_MAX is 1. */
+    char mb[8];
 
     for (;;) {
         /* This error is only specified for snprintf, but since it's
@@ -722,6 +723,9 @@ static int printf_core(struct _clib4 *__clib4, Out *f, const char *fmt, va_list 
                 p = -1;
                 /* fallthrough */
             case 'S':
+                /* NULL prints "(null)", as for %s. */
+                if (arg.p == NULL)
+                    arg.p = (void *) L"(null)";
                 ws = arg.p;
                 for (i = l = 0; i < 0U + p && *ws && (l = wctomb(mb, *ws++)) >= 0 && (uint32) l <= p - i; i += l);
                 if (l < 0)
