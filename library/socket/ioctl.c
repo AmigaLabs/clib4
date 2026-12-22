@@ -124,21 +124,52 @@ static BOOL readSize(BPTR fh, uint32 *rows, uint32 *columns, uint32 *xpixel, uin
     return ok;
 }
 
-static BOOL writeSize(BPTR fh, LONG mode, uint32 rows, uint32 columns) {
+/* Append the sequence for one dimension: CSI n t sets the page length
+ * (rows), CSI n u the line length (columns), each as a count; without a
+ * count ('bare'), the console takes its size from its window again and
+ * follows the window when that is resized. 0 leaves the dimension alone. */
+static void
+appendSize(char *buffer, size_t size, uint32 wanted, BOOL bare, char final) {
+    size_t used = strlen(buffer);
+
+    if (wanted == 0)
+        return;
+
+    if (bare)
+        snprintf(buffer + used, size - used, "\x9b%c", final);
+    else
+        snprintf(buffer + used, size - used, "\x9b%lu%c", (unsigned long) wanted, final);
+}
+
+static BOOL writeSize(BPTR fh, LONG mode, uint32 rows, uint32 columns, uint32 window_rows, uint32 window_columns) {
     BOOL success = FALSE;
 
     if (fh) {
         char buffer[51] = {0};
+        /* A size set with a count does not show in the console unit
+           (readSize() still gives the window's). So the window's own size
+           is sent without a count: that is how a program that narrowed the
+           console puts it back. A bare sequence makes the console take
+           both dimensions from its window, so it is sent only when every
+           dimension asked for is the window's; otherwise each is a count. */
+        BOOL bare = (rows == 0 || rows == window_rows) && (columns == 0 || columns == window_columns);
+
+        appendSize(buffer, sizeof(buffer), rows, bare, 't');
+        appendSize(buffer, sizeof(buffer), columns, bare, 'u');
+        if (buffer[0] == '\0')
+            return TRUE;
 
         /* SetMode returns success/failure, not the previous mode.
          * Afterwards the console goes back to the mode the descriptor's
          * termios settings ask for. */
         SetMode(fh, DOSTRUE); /* RAW mode for escape-sequence write */
-        snprintf(buffer, 50, "\x9b%dt\x9b%du", columns + 1, rows + 1);
         int bufferLen = strlen(buffer);
         int bytesWritten = Write(fh, buffer, bufferLen);
         if (bytesWritten == bufferLen) {
-            struct Window *cliWindow = getCurrentCliWindow();
+            /* The console window of this handle, not the program's own
+               Shell window, which may be another one */
+            struct ConsoleWindowData *cd = ObtainConsoleDataTags(OCD_FileHandleInput, fh, TAG_END);
+            struct Window *cliWindow = (cd != NULL) ? cd->ConsoleWindow : NULL;
             if (cliWindow != NULL) {
                 struct IntuitionIFace *IIntuition = NULL;
                 struct Library *IntuitionBase;
@@ -168,6 +199,8 @@ static BOOL writeSize(BPTR fh, LONG mode, uint32 rows, uint32 columns) {
                     IntuitionBase = NULL;
                 }
             }
+            if (cd != NULL)
+                ReleaseConsoleData(cd);
             success = TRUE;
         }
         SetMode(fh, mode);
@@ -421,13 +454,20 @@ ioctl(int sockfd, int request, ... /* char *arg */) {
                 __set_errno(ENOTTY);
             }
         } else {
-            /* Write size will clear and refresh only the window.
-             * Console device don't support resizing via CSI
-             */
-            if (writeSize(tty, tty_mode(fd), size->ws_row, size->ws_col))
-                result = OK;
-            else
-                __set_errno(EIO);
+            uint32 cols, rows, xpixel, ypixel;
+
+            /* Only a console window has a size to set: ENOTTY otherwise,
+               as for TIOCGWINSZ. A 0 keeps that dimension as it is; the
+               window's own size hands the size back to the window (see
+               writeSize()). */
+            if (!readSize(tty, &rows, &cols, &xpixel, &ypixel)) {
+                __set_errno(ENOTTY);
+            } else {
+                if (writeSize(tty, tty_mode(fd), size->ws_row, size->ws_col, rows, cols))
+                    result = OK;
+                else
+                    __set_errno(EIO);
+            }
         }
 
         __fd_unlock(fd);
