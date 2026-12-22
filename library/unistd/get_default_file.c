@@ -6,20 +6,22 @@
 #include "../fcntl/fcntl_headers.h"
 #endif /* _FCNTL_HEADERS_H */
 
+/* See <unistd.h>. A descriptor that is not open is an error the caller can
+   test for, so it fails with EBADF rather than tripping an assertion. */
 int
 __get_default_file(int file_descriptor, long *file_ptr) {
     int result = ERROR;
-    struct fd *fd;
+    struct fd *fd = NULL;
     struct _clib4 *__clib4 = __CLIB4;
 
-    assert(file_descriptor >= 0 && file_descriptor < __clib4->__num_fd);
-    assert(__clib4->__fd[file_descriptor] != NULL);
-    assert(FLAG_IS_SET(__clib4->__fd[file_descriptor]->fd_Flags, FDF_IN_USE));
-    assert(file_ptr != NULL);
+    if (file_ptr == NULL) {
+        __set_errno_r(__clib4, EFAULT);
+        goto out;
+    }
 
     fd = __get_file_descriptor(__clib4, file_descriptor);
     if (fd == NULL) {
-        __set_errno(EBADF);
+        __set_errno_r(__clib4, EBADF);
         goto out;
     }
 
