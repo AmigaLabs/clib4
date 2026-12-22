@@ -72,8 +72,11 @@ fdopen(int file_descriptor, const char *type) {
        on a descriptor open for reading only would fail at its first write.
        Fail here instead, with EINVAL, as other systems do; the descriptor
        stays open. A descriptor that records neither access is taken as
-       it is. */
-    if (FLAG_IS_SET(fd->fd_Flags, FDF_READ) || FLAG_IS_SET(fd->fd_Flags, FDF_WRITE)) {
+       it is. So are the standard descriptors: they are recorded as read
+       only (0) or write only (1, 2), but are usually one console handle
+       that does both, and fdopen(0, "r+") and the like have long worked. */
+    if (FLAG_IS_CLEAR(fd->fd_Flags, FDF_STDIO) &&
+        (FLAG_IS_SET(fd->fd_Flags, FDF_READ) || FLAG_IS_SET(fd->fd_Flags, FDF_WRITE))) {
         int access = open_mode & (O_RDONLY | O_WRONLY | O_RDWR);
         BOOL need_read = (access == O_RDONLY || access == O_RDWR);
         BOOL need_write = (access == O_WRONLY || access == O_RDWR);
