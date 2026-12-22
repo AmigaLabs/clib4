@@ -116,6 +116,7 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
     int hour;
     char buffer[40] = {0};
     const char *str;
+    const char *conversion;
     char c;
     struct _clib4 *__clib4 = __CLIB4;
 
@@ -129,6 +130,7 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
         }
 
         /* OK, what kind of format is expected? */
+        conversion = format - 1;
         c = (*format++);
 
         /* For C99, check if the 'E' or 'O' modifiers are present. If so,
@@ -467,10 +469,20 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
 
                 break;
 
-                /* Store that character 'as is'. */
-            default:
+                /* A '%' character. */
+            case '%':
 
                 store_string_via_hook(&c, 1, hook);
+                break;
+
+                /* A conversion this function does not know (a flag, a
+                   field width, an extension of another C library) is
+                   copied as written, '%' included, as glibc, musl and
+                   the BSDs do: programs test for an extension by checking
+                   whether "%4Y", say, comes back unchanged. */
+            default:
+
+                store_string_via_hook(conversion, format - conversion, hook);
                 break;
         }
     }
