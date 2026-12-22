@@ -6,6 +6,18 @@
 #include "socket_headers.h"
 #endif /* _SOCKET_HEADERS_H */
 
+#include "../resolv/lookup.h"
+
+/* One result: its addrinfo and the address it points to, in one block that
+   freeaddrinfo() frees with the addrinfo. */
+struct ai_node {
+    struct addrinfo ai;
+    union {
+        struct sockaddr_in sin;
+        struct sockaddr_in6 sin6;
+    } sa;
+};
+
 static inline bool
 validate_family(int family) {
     if (family == PF_INET)
@@ -17,196 +29,167 @@ validate_family(int family) {
     return FALSE;
 }
 
-/* A service given as a decimal number is the port itself: there is nothing
-   to look up. */
-static inline bool
-is_port_number(const char *s) {
-    if (*s == '\0')
+/* The port (host byte order) of a service the TCP/IP stack's own database
+   knows, for a name the services file does not have. */
+static BOOL
+stack_service(const char *name, const char *proto, int *port) {
+    struct _clib4 *__clib4 = __CLIB4;
+    struct servent *se;
+    BOOL found = FALSE;
+
+    if (!__ensure_socket_library(__clib4))
         return FALSE;
-    for (; *s; s++)
-        if (*s < '0' || *s > '9')
-            return FALSE;
-    return TRUE;
+
+    /* The stack's result lives in the shared library base: read the port
+       before another thread's lookup can replace it. */
+    if (__clib4->socket_lock != NULL)
+        ObtainSemaphore(__clib4->socket_lock);
+    se = __getservbyname((char *) name, (char *) proto);
+    if (se != NULL) {
+        *port = ntohs(se->s_port);
+        found = TRUE;
+    }
+    if (__clib4->socket_lock != NULL)
+        ReleaseSemaphore(__clib4->socket_lock);
+
+    return found;
 }
 
-/* Translate name of a service location and/or a service name to set of socket addresses. */
+/* Translate name of a service location and/or a service name to set of socket addresses.
+ *
+ * The list holds one result for each address of the host and each socket
+ * type the service is for: with ai_socktype 0 in the hints, a SOCK_STREAM
+ * (TCP) and a SOCK_DGRAM (UDP) result for every address, so that each can
+ * be given to socket() as it is.
+ *
+ * The TCP/IP stack speaks IPv4 only. With AF_UNSPEC a host name gives its
+ * IPv4 addresses; an IPv6 address written as such is still converted, and
+ * AF_INET6 (with AI_V4MAPPED and AI_ALL as POSIX describes them) asks for
+ * IPv6 results. AI_ADDRCONFIG leaves out IPv6 results, as no IPv6 address
+ * is configured. */
 int
 getaddrinfo(const char *nodename, const char *servname, const struct addrinfo *hints, struct addrinfo **res) {
-    struct addrinfo *tmp;
-    int port = 0;
-    struct hostent *he;
-    void *storage;
-    size_t size;
+    struct service ports[MAXSERVS];
+    struct address addrs[MAXADDRS];
+    char canon[256];
+    int family = AF_UNSPEC, flags = 0, socktype = 0, protocol = 0;
+    int nservs, naddrs, i, j;
+    struct addrinfo *head = NULL, **tail = &head;
 
-    struct v6_pair {
-        struct addrinfo addrinfo;
-        struct sockaddr_in6 sockaddr_in6;
-    };
-    struct v4_pair {
-        struct addrinfo addrinfo;
-        struct sockaddr_in sockaddr_in;
-    };
+    if (hints != NULL) {
+        family = hints->ai_family;
+        flags = hints->ai_flags;
+        socktype = hints->ai_socktype;
+        protocol = hints->ai_protocol;
+    }
 
-    if (hints && (hints->ai_flags & ~(AI_CANONNAME | AI_PASSIVE | AI_ADDRCONFIG | AI_NUMERICSERV | AI_NUMERICHOST)))
-        /* FIXME: Support more flags. */
+    if (flags & ~(AI_CANONNAME | AI_PASSIVE | AI_ADDRCONFIG | AI_NUMERICSERV | AI_NUMERICHOST | AI_V4MAPPED | AI_ALL))
         return EAI_BADFLAGS;
 
-    /* A numeric host is an address as it is written, never a name to look up. */
-    if (hints && (hints->ai_flags & AI_NUMERICHOST) && nodename) {
-        unsigned char addr[sizeof(struct in6_addr)];
-        if (inet_pton(AF_INET, nodename, addr) != 1 && inet_pton(AF_INET6, nodename, addr) != 1)
-            return EAI_NONAME;
-    }
-
-    if (hints && !validate_family(hints->ai_family))
+    if (!validate_family(family))
         return EAI_FAMILY;
 
-    if (hints && hints->ai_socktype != 0 &&
-        hints->ai_socktype != SOCK_STREAM && hints->ai_socktype != SOCK_DGRAM)
+    if (socktype != 0 && socktype != SOCK_STREAM && socktype != SOCK_DGRAM)
         /* FIXME: Support other socktype. */
-        return EAI_SOCKTYPE; /* FIXME: Better return code? */
+        return EAI_SOCKTYPE;
 
-    if (!nodename) {
-        if (!(hints->ai_flags & AI_PASSIVE))
-            return EAI_NONAME;
+    /* Host and service cannot both be absent */
+    if (nodename == NULL && servname == NULL)
+        return EAI_NONAME;
 
-        if (hints->ai_flags & AI_ADDRCONFIG)
-            nodename = "0.0.0.0";
-        else
-            nodename = (hints->ai_family == AF_INET6) ? "::" : "0.0.0.0";
-    }
+    /* The service: a port number, or a name from the services file or the
+       stack's database. No service is port 0. */
+    nservs = __lookup_serv(ports, servname, protocol, socktype, flags);
+    if (nservs == EAI_SERVICE && servname != NULL && *servname != '\0' && !(flags & AI_NUMERICSERV)) {
+        int port;
 
-    if (servname) {
-        BOOL found = FALSE;
-        const char *proto = (hints && hints->ai_socktype == SOCK_DGRAM) ? "udp" : "tcp";
+        if (stack_service(servname, socktype == SOCK_DGRAM ? "udp" : "tcp", &port) ||
+            (socktype == 0 && stack_service(servname, "udp", &port))) {
+            char number[8];
 
-        if ((hints == NULL || !(hints->ai_flags & AI_NUMERICSERV)) && !is_port_number(servname)) {
-            struct servent se_buf;
-            char se_strbuf[256] = {0};
-            struct servent *se_res = NULL;
-            if (getservbyname_r(servname, proto, &se_buf, se_strbuf, sizeof(se_strbuf), &se_res) == 0 && se_res != NULL) {
-                port = se_res->s_port;
-                found = TRUE;
-            } else if (__ensure_socket_library(__CLIB4)) {
-                /* The stack's result lives in the shared library base: read
-                   the port before another thread's lookup can replace it. */
-                struct _clib4 *__clib4 = __CLIB4;
-
-                if (__clib4->socket_lock != NULL)
-                    ObtainSemaphore(__clib4->socket_lock);
-                se_res = __getservbyname((char *) servname, (char *) proto);
-                if (se_res != NULL) {
-                    port = se_res->s_port;
-                    found = TRUE;
-                }
-                if (__clib4->socket_lock != NULL)
-                    ReleaseSemaphore(__clib4->socket_lock);
-            }
-        }
-
-        if (!found) {
-            char *c;
-            if (!(*servname >= '0' && *servname <= '9'))
-                return EAI_NONAME;
-            port = strtoul(servname, &c, 10);
-            if (*c || port > 0xffff)
-                return EAI_NONAME;
-            port = htons(port);
+            snprintf(number, sizeof(number), "%d", port);
+            nservs = __lookup_serv(ports, number, protocol, socktype, flags);
         }
     }
+    if (nservs < 0)
+        return nservs;
+    if (nservs == 0)
+        return EAI_SERVICE;
 
-    {
-        struct hostent he_buf;
-        char he_strbuf[4096] = {0};
-        int he_errno;
-        he = NULL;
-        if (gethostbyname_r(nodename, &he_buf, he_strbuf, sizeof(he_strbuf), &he, &he_errno) != 0 || he == NULL || he->h_addr_list[0] == NULL)
-            return EAI_NONAME;
+    /* The host: with no name, the wildcard address for AI_PASSIVE (to bind
+       to) and the loopback address otherwise (to connect to). */
+    if (family == AF_UNSPEC) {
+        if (nodename == NULL) {
+            naddrs = __lookup_name(addrs, canon, NULL, AF_INET, flags);
+        } else {
+            /* An address written as such, of either family */
+            naddrs = __lookup_name(addrs, canon, nodename, AF_UNSPEC, flags | AI_NUMERICHOST);
+            if (naddrs == EAI_NONAME && !(flags & AI_NUMERICHOST))
+                naddrs = __lookup_name(addrs, canon, nodename, AF_INET, flags);
+        }
+    } else {
+        naddrs = __lookup_name(addrs, canon, nodename, family, flags);
     }
+    if (naddrs < 0)
+        return naddrs;
 
-    switch (he->h_addrtype) {
-        case PF_INET6:
-            size = sizeof(struct v6_pair);
-            break;
-        case PF_INET:
-            size = sizeof(struct v4_pair);
-            break;
-
-        default:
-            return EAI_NODATA;
+    if (flags & AI_ADDRCONFIG) {
+        for (i = j = 0; i < naddrs; i++)
+            if (addrs[i].family != AF_INET6)
+                addrs[j++] = addrs[i];
+        naddrs = j;
     }
+    if (naddrs == 0)
+        return EAI_NONAME;
 
-    storage = calloc(1, size);
-    if (!storage)
-        return EAI_MEMORY;
+    for (i = 0; i < naddrs; i++) {
+        for (j = 0; j < nservs; j++) {
+            struct ai_node *n = calloc(1, sizeof(*n));
 
-    switch (he->h_addrtype) {
-        case PF_INET6: {
-                struct v6_pair *p = storage;
-                struct sockaddr_in6 *sinp = &p->sockaddr_in6;
-                tmp = &p->addrinfo;
-
-                if (port)
-                    sinp->sin6_port = port;
-
-                if (he->h_length != sizeof(sinp->sin6_addr)) {
-                    free(storage);
-                    return EAI_SYSTEM; /* FIXME: Better return code?  Set errno? */
-                }
-
-                memcpy(&sinp->sin6_addr, he->h_addr_list[0], sizeof sinp->sin6_addr);
-
-                tmp->ai_addr = (struct sockaddr *) sinp;
-                tmp->ai_addrlen = sizeof *sinp;
+            if (n == NULL) {
+                freeaddrinfo(head);
+                return EAI_MEMORY;
             }
-            break;
-        case PF_INET: {
-                struct v4_pair *p = (struct v4_pair *) storage;
-                struct sockaddr_in *sinp = &p->sockaddr_in;
-                tmp = &p->addrinfo;
 
-                if (port)
-                    sinp->sin_port = port;
+            n->ai.ai_family = addrs[i].family;
+            n->ai.ai_socktype = ports[j].socktype;
+            n->ai.ai_protocol = ports[j].proto;
+            n->ai.ai_addr = (struct sockaddr *) &n->sa;
 
-                if (he->h_length != sizeof(sinp->sin_addr)) {
-                    free(storage);
-                    return EAI_SYSTEM; /* FIXME: Better return code?  Set errno? */
-                }
-
-                memcpy(&sinp->sin_addr, he->h_addr_list[0], sizeof sinp->sin_addr);
-
-                tmp->ai_addr = (struct sockaddr *) sinp;
-                tmp->ai_addrlen = sizeof *sinp;
+            if (addrs[i].family == AF_INET) {
+                n->sa.sin.sin_len = sizeof(n->sa.sin);
+                n->sa.sin.sin_family = AF_INET;
+                n->sa.sin.sin_port = htons(ports[j].port);
+                memcpy(&n->sa.sin.sin_addr, addrs[i].addr, 4);
+                n->ai.ai_addrlen = sizeof(n->sa.sin);
+            } else {
+                n->sa.sin6.sin6_len = sizeof(n->sa.sin6);
+                n->sa.sin6.sin6_family = AF_INET6;
+                n->sa.sin6.sin6_port = htons(ports[j].port);
+                n->sa.sin6.sin6_scope_id = addrs[i].scopeid;
+                memcpy(&n->sa.sin6.sin6_addr, addrs[i].addr, 16);
+                n->ai.ai_addrlen = sizeof(n->sa.sin6);
             }
-            break;
 
-        default:
-            free(storage);
-            return EAI_NODATA;
-    }
-
-    if (hints && hints->ai_flags & AI_CANONNAME) {
-        const char *cn;
-        if (he->h_name)
-            cn = (const char *) he->h_name;
-        else
-            cn = nodename;
-
-        tmp->ai_canonname = strdup(cn);
-        if (!tmp->ai_canonname) {
-            free(storage);
-            return EAI_MEMORY;
+            *tail = &n->ai;
+            tail = &n->ai.ai_next;
         }
     }
 
-    tmp->ai_protocol = (hints) ? hints->ai_protocol : 0;
-    tmp->ai_socktype = (hints) ? hints->ai_socktype : 0;
-    tmp->ai_addr->sa_family = he->h_addrtype;
-    tmp->ai_family = he->h_addrtype;
+    /* The canonical name goes with the first result only */
+    if (flags & AI_CANONNAME) {
+        const char *cn = (canon[0] != '\0') ? canon : nodename;
 
-    /* FIXME: If more than one address, create linked list of addrinfo's. */
+        if (cn != NULL) {
+            head->ai_canonname = strdup(cn);
+            if (head->ai_canonname == NULL) {
+                freeaddrinfo(head);
+                return EAI_MEMORY;
+            }
+        }
+    }
 
-    *res = tmp;
+    *res = head;
 
     return 0;
 }
