@@ -17,6 +17,11 @@ getpwuid_r(uid_t uid, struct passwd *pw, char *buffer, size_t bufsize, struct pa
 
     error = __getpw_r(NULL, uid, pw, buffer, bufsize, result);
 
+    /* POSIX asks only for the result, but callers such as wordexp() test
+       errno for ERANGE to retry with a larger buffer. */
+    if (error != 0)
+        __set_errno(error);
+
     __check_abort();
 
     RETURN(error);
