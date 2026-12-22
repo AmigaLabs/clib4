@@ -11,6 +11,7 @@ writev(int file_descriptor, const struct iovec *iov, int vec_count) {
     ssize_t result = EOF;
     struct file_action_message msg;
     ssize_t total_num_bytes_written;
+    int64_t written;
     char *buffer = NULL;
     struct fd *fd = NULL;
     int i;
@@ -66,11 +67,19 @@ writev(int file_descriptor, const struct iovec *iov, int vec_count) {
         msg.fam_Data = buffer;
         msg.fam_Size = total_num_bytes_written;
 
-        if ((*fd->fd_Action)(__clib4, fd, &msg) == EOF) {
+        written = (*fd->fd_Action)(__clib4, fd, &msg);
+        if (written == EOF) {
             __set_errno_r(__clib4, msg.fam_Error);
             goto out;
         }
+
+        /* A write can be short (a blocking pipe write cut by a signal): the
+           count is what was written. A console with output processing may
+           count more than it was given; that is all of it. */
+        result = (written < total_num_bytes_written) ? (ssize_t) written : total_num_bytes_written;
     } else {
+        ssize_t done = 0;
+
         for (i = 0; i < vec_count; i++) {
 
             if (iov[i].iov_len > 0) {
@@ -78,15 +87,29 @@ writev(int file_descriptor, const struct iovec *iov, int vec_count) {
                 msg.fam_Data = (char *) iov[i].iov_base;
                 msg.fam_Size = iov[i].iov_len;
 
-                if ((*fd->fd_Action)(__clib4, fd, &msg) == EOF) {
+                written = (*fd->fd_Action)(__clib4, fd, &msg);
+                if (written == EOF) {
+                    /* POSIX: after part of the data, the count written */
+                    if (done > 0) {
+                        result = done;
+                        goto out;
+                    }
                     __set_errno_r(__clib4, msg.fam_Error);
                     goto out;
                 }
+
+                /* A short write ends the call: the following buffers must
+                   not be written after a gap. */
+                if (written < (int64_t) iov[i].iov_len) {
+                    done += (ssize_t) written;
+                    break;
+                }
+                done += iov[i].iov_len;
             }
         }
-    }
 
-    result = total_num_bytes_written;
+        result = done;
+    }
 
 out:
 

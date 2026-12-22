@@ -1025,24 +1025,48 @@ out:
  * it. Then, as POSIX has it, the call fails with EINTR if a handler
  * installed without SA_RESTART ran, and starts again if only others ran (or
  * none: an ignored ^C). A write that had written part of its data returns
- * that count. */
+ * that count if such a handler ran, and otherwise goes on with the rest:
+ * a write is only short when it was interrupted. */
 int64_t
 __fd_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *fam) {
+    char *data = fam->fam_Data;
+    int size = fam->fam_Size;
+    int64_t written = 0;
+    int64_t result;
+
     for (;;) {
         uint32_t interrupting = __clib4->__signals_interrupting;
         BOOL interrupted = FALSE;
-        int64_t result = fd_hook_once(__clib4, fd, fam, interrupting, &interrupted);
+
+        result = fd_hook_once(__clib4, fd, fam, interrupting, &interrupted);
 
         if (!interrupted)
-            return result;
+            break;
 
         __check_abort_f(__clib4);
 
-        if (result != EOF)
-            return result;
         if (__clib4->__signals_interrupting != interrupting) {
-            fam->fam_Error = EINTR;
-            return EOF;
+            if (result == EOF && written == 0)
+                fam->fam_Error = EINTR;
+            break;
+        }
+
+        /* Only an ignored or SA_RESTART signal: start again, with the data
+           a write has not written yet. */
+        if (result != EOF) {
+            if (fam->fam_Action != file_action_write || result >= fam->fam_Size)
+                break;
+            written += result;
+            fam->fam_Data += result;
+            fam->fam_Size -= (int) result;
         }
     }
+
+    fam->fam_Data = data;
+    fam->fam_Size = size;
+
+    if (written > 0)
+        return (result == EOF) ? written : written + result;
+
+    return result;
 }
