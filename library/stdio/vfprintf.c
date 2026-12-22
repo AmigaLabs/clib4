@@ -723,7 +723,7 @@ static int printf_core(struct _clib4 *__clib4, Out *f, const char *fmt, va_list 
                 /* fallthrough */
             case 'S':
                 ws = arg.p;
-                for (i = l = 0; (int) i < p && *ws && (l = wctomb(mb, *ws++)) >= 0 && (uint32) l <= p - i; i += l);
+                for (i = l = 0; i < 0U + p && *ws && (l = wctomb(mb, *ws++)) >= 0 && (uint32) l <= p - i; i += l);
                 if (l < 0)
                     return -1;
                 if (i > INT_MAX)
