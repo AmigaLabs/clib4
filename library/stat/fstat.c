@@ -56,7 +56,11 @@ fstat(int file_descriptor, struct stat *buffer) {
     }
 
     __convert_file_info_to_stat(fam.fam_FileSystem, fam.fam_FileInfo, buffer);
-    if (FLAG_IS_CLEAR(fd->fd_Flags, FDF_IS_SOCKET))
+    /* A descriptor for a directory, or one opened with O_PATH, holds a lock,
+       not a file handle: name it as stat() does, so the two agree. */
+    if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY) || FLAG_IS_SET(fd->fd_Flags, FDF_PATH_ONLY))
+        __stat_fallback_ino(buffer, fd->fd_File, BZERO);
+    else if (FLAG_IS_CLEAR(fd->fd_Flags, FDF_IS_SOCKET))
         __stat_fallback_ino(buffer, BZERO, fd->fd_File);
 
     if(fam.fam_FileInfo->Type != ST_NIL) {

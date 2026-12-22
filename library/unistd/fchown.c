@@ -8,7 +8,7 @@
 
 int
 fchown(int file_descriptor, uid_t owner, gid_t group) {
-    struct ExamineData *fib;
+    struct ExamineData *fib = NULL;
     BPTR parent_dir = BZERO;
     BPTR old_current_dir = BZERO;
     BOOL current_dir_changed = FALSE;
@@ -51,8 +51,15 @@ fchown(int file_descriptor, uid_t owner, gid_t group) {
         goto out;
     }
 
-    fib = ExamineObjectTags(EX_FileHandleInput, fd->fd_File, TAG_DONE);
-    success = (fib != NULL && (parent_dir = ParentOfFH(fd->fd_File)) != BZERO);
+    /* A descriptor open() made for a directory, or with O_PATH, holds a
+       lock rather than a file handle. */
+    if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY) || FLAG_IS_SET(fd->fd_Flags, FDF_PATH_ONLY)) {
+        fib = ExamineObjectTags(EX_LockInput, fd->fd_File, TAG_DONE);
+        success = (fib != NULL && (parent_dir = ParentDir(fd->fd_File)) != BZERO);
+    } else {
+        fib = ExamineObjectTags(EX_FileHandleInput, fd->fd_File, TAG_DONE);
+        success = (fib != NULL && (parent_dir = ParentOfFH(fd->fd_File)) != BZERO);
+    }
     if (NO success) {
         SHOWMSG("couldn't find parent directory");
 
@@ -112,6 +119,9 @@ out:
 
     if (current_dir_changed)
         SetCurrentDir(old_current_dir);
+
+    if (fib != NULL)
+        FreeDosObject(DOS_EXAMINEDATA, fib);
 
     __stdio_unlock(__clib4);
 
