@@ -120,6 +120,46 @@ entry_is_directory(CONST_STRPTR name) {
     return result;
 }
 
+/* Whether two names lead to the same file or directory, soft links followed. */
+static BOOL
+same_object(CONST_STRPTR name1, CONST_STRPTR name2) {
+    BPTR lock1 = Lock(name1, SHARED_LOCK);
+    BPTR lock2 = Lock(name2, SHARED_LOCK);
+    BOOL same = (lock1 != BZERO && lock2 != BZERO && SameLock(lock1, lock2) == LOCK_SAME);
+
+    UnLock(lock1);
+    UnLock(lock2);
+
+    return same;
+}
+
+/* Whether two names are the same directory entry: the same last component in
+   the same directory. For soft links, which cannot be locked themselves. */
+static BOOL
+same_entry(CONST_STRPTR name1, CONST_STRPTR name2) {
+    size_t dir1_len = (size_t) (PathPart((STRPTR) name1) - (STRPTR) name1);
+    size_t dir2_len = (size_t) (PathPart((STRPTR) name2) - (STRPTR) name2);
+    STRPTR dir;
+    BOOL same;
+
+    /* File names are not case sensitive */
+    if (strcasecmp(FilePart(name1), FilePart(name2)) != 0)
+        return FALSE;
+
+    dir = AllocVecTags(dir1_len + dir2_len + 2, AVT_Type, MEMF_PRIVATE, TAG_DONE);
+    if (dir == NULL)
+        return FALSE;
+
+    memcpy(dir, name1, dir1_len);
+    dir[dir1_len] = '\0';
+    memcpy(dir + dir1_len + 1, name2, dir2_len);
+    dir[dir1_len + 1 + dir2_len] = '\0';
+    same = same_object(dir, dir + dir1_len + 1);
+    FreeVec(dir);
+
+    return same;
+}
+
 /*
  * rename() as POSIX describes it: an existing new_name is replaced. Unlike
  * POSIX this is not atomic, as AmigaOS has no such call. The old entry is
@@ -130,7 +170,7 @@ entry_is_directory(CONST_STRPTR name) {
 int
 __replace_object(CONST_STRPTR old_name, CONST_STRPTR new_name) {
     int old_is_dir, new_is_dir;
-    BPTR old_lock, new_lock;
+    BOOL old_is_link, new_is_link;
     BOOL same;
     STRPTR aside;
     size_t size;
@@ -143,17 +183,22 @@ __replace_object(CONST_STRPTR old_name, CONST_STRPTR new_name) {
     if (error != ERROR_OBJECT_EXISTS)
         return __translate_access_io_error_to_errno(error);
 
+    /* POSIX: rename() works on a soft link itself and never follows it. So a
+       link is not a directory, whatever it points to, it need not have a
+       target, and it is not the same file as its target. */
+    old_is_link = __is_soft_link(old_name);
+    new_is_link = __is_soft_link(new_name);
+
     /* Two names of the same file: nothing to do. */
-    old_lock = Lock(old_name, SHARED_LOCK);
-    new_lock = Lock(new_name, SHARED_LOCK);
-    same = (old_lock != BZERO && new_lock != BZERO && SameLock(old_lock, new_lock) == LOCK_SAME);
-    UnLock(old_lock);
-    UnLock(new_lock);
+    if (old_is_link || new_is_link)
+        same = old_is_link && new_is_link && same_entry(old_name, new_name);
+    else
+        same = same_object(old_name, new_name);
     if (same)
         return 0;
 
-    old_is_dir = entry_is_directory(old_name);
-    new_is_dir = entry_is_directory(new_name);
+    old_is_dir = old_is_link ? 0 : entry_is_directory(old_name);
+    new_is_dir = new_is_link ? 0 : entry_is_directory(new_name);
     if (old_is_dir < 0 || new_is_dir < 0)
         return ENOENT;
     if (new_is_dir && !old_is_dir)

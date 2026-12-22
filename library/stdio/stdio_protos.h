@@ -36,6 +36,7 @@ extern int __translate_access_io_error_to_errno(LONG io_error);
 extern LONG __delete_object(CONST_STRPTR name);
 extern LONG __rename_object(CONST_STRPTR old_name, CONST_STRPTR new_name);
 extern int __replace_object(CONST_STRPTR old_name, CONST_STRPTR new_name);
+extern BOOL __is_soft_link(const char *name);
 extern struct fd *__get_file_descriptor(struct _clib4 *__clib4, int file_descriptor);
 extern struct fd *__get_file_descriptor_dont_resolve(struct _clib4 *__clib4, int file_descriptor);
 extern int64_t __iob_hook_entry(struct _clib4 *__clib4, struct iob *iob, struct file_action_message *fam);

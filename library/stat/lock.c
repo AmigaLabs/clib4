@@ -165,3 +165,21 @@ out:
 
     return (lock);
 }
+
+/* Whether "name" itself is a soft link: its last component is one, whether or
+   not its target exists. Only dos.library 53.117 and later tells that apart
+   from a link in the middle of the path; with older versions the answer is
+   always FALSE. */
+BOOL
+__is_soft_link(const char *name) {
+    int link_length = -1;
+    BPTR lock;
+
+    if (!lock_tags_keeps_links())
+        return FALSE;
+
+    lock = __lock(name, SHARED_LOCK, &link_length, NULL, 0);
+    UnLock(lock);
+
+    return (BOOL) (link_length > 0);
+}
