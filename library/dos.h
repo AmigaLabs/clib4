@@ -796,8 +796,11 @@ struct _clib4 {
     /* How many files, locks and scans of this program are in the ARiAOS4
      * kernel's ledger now (shared_library/reap.c). Used by ARiAOS4 builds
      * only, but present in every build, so that struct _clib4 has the same
-     * layout everywhere. Kept last so that no existing field changes offset. */
+     * layout everywhere. */
     volatile uint32 __reap_tracked;
+    /* The task priority at this program's start, put back when it ends. Kept
+     * last so that no existing field changes offset. */
+    int32 __old_priority;
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again
