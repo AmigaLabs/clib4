@@ -804,9 +804,16 @@ struct _clib4 {
      * keeps one address for every task of the program, so it must not be
      * any task's errno: each call clears and reads it under usergroup_lock
      * and passes an error on to the calling task's errno
-     * (usergroup/usergroup_headers.h). Kept last so that no existing field
-     * changes offset. */
+     * (usergroup/usergroup_headers.h). */
     LONG __usergroup_errno;
+
+    /* Count the signals delivered to a handler of this program: all of
+     * them (select() and poll() fail with EINTR after any), and those whose
+     * handler was installed without SA_RESTART (a blocking pipe read or
+     * write fails with EINTR only after one of those, and starts again
+     * after the others). A call that waits notes them before it waits. */
+    volatile uint32_t __signals_caught;
+    volatile uint32_t __signals_interrupting;
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again

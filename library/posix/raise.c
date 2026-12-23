@@ -99,8 +99,14 @@ raise(int sig) {
             }
             else {
                 if (*handler != NULL) {
+                    /* Read before the call: SA_RESETHAND clears the action */
+                    BOOL restart = (__clib4->action_array[sig].sa_flags & SA_RESTART) != 0;
+
                     SHOWMSG("Calling the handler");
                     (*handler)(sig);
+                    __clib4->__signals_caught++;
+                    if (!restart)
+                        __clib4->__signals_interrupting++;
 
                     /* The handler returned: what was going on carries on, so a read that
                        then succeeds leaves errno alone. */
