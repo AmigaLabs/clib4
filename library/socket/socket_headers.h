@@ -219,7 +219,10 @@ extern void __socket_errno_to_thread(void);
 #define __Dup2Socket(old_socket, new_socket) __SOCKET_ERRNO(__CLIB4->__ISocket->Dup2Socket(old_socket , new_socket))
 #define __sendmsg(sock, msg, flags) __SOCKET_ERRNO(__CLIB4->__ISocket->sendmsg(sock , msg , flags))
 #define __recvmsg(sock, msg, flags) __SOCKET_ERRNO(__CLIB4->__ISocket->recvmsg(sock , msg , flags))
-#define __gethostname(name, namelen) __SOCKET_ERRNO(__CLIB4->__ISocket->gethostname(name , namelen))
+/* The stack's gethostname() waits for ever when two tasks are in it with the
+   same library base, which the threads share: one at a time, with the lock
+   that the database calls take. */
+#define __gethostname(name, namelen) __SOCKET_ERRNO(__SOCKET_DB_CALL(__CLIB4->__ISocket->gethostname(name , namelen)))
 #define __gethostid() __CLIB4->__ISocket->gethostid()
 #define __SocketBaseTagList(tags) __CLIB4->__ISocket->SocketBaseTagList(tags)
 #define __SocketBaseTags(tag1...) __CLIB4->__ISocket->SocketBaseTags(## tag1)
