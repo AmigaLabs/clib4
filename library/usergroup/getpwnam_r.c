@@ -10,184 +10,113 @@
 #include "string_headers.h"
 #endif /* _STRING_HEADERS_H */
 
-#ifndef _STDLIB_HEADERS_H
-#include "stdlib_headers.h"
-#endif /* _STDLIB_HEADERS_H */
+/* Store one string at *next, within end; NULL stays NULL. */
+static BOOL
+copy_string(char **to, const char *from, char **next, const char *end) {
+    size_t len;
 
-#include <malloc.h>
+    if (from == NULL) {
+        *to = NULL;
+        return TRUE;
+    }
 
-#define MAX_VAL_LEN 64
+    len = strlen(from) + 1;
+    if (len > (size_t) (end - *next))
+        return FALSE;
 
-/* getpwnam_r is using memalign to allocate pwd fields
- * Once the main exe will exit, memalign handler will free
- * all allocated fields. So no memory leak will happen
- */
+    memcpy(*next, from, len);
+    *to = *next;
+    (*next) += len;
 
-static const char* get_value(const char* line, const char* key, char* value, size_t value_size) {
-    char pattern[128] = {0};
-    sprintf(pattern, "%s=", key);
-    char* match = strstr(line, pattern);
-    if (match != NULL) {
-        match += strlen(key) + 1;
-        // Ignore space before value
-        while (*match == ' ') {
-            match++;
-        }
-        // Copy value til first space or NULL
-        size_t i = 0;
-        while (*match != '\0' && *match != ' ' && i < value_size - 1) {
-            value[i++] = *match++;
-        }
-        value[i] = '\0';
+    return TRUE;
+}
+
+/* The reentrant forms of getpwnam() and getpwuid(): they ask
+   usergroup.library, as getpwnam() and getpwuid() do, and copy the entry
+   into the caller's pw and buffer. The library's result is static, so the
+   call and the copy are made under usergroup_lock: two threads using the
+   reentrant calls do not overwrite each other's entry.
+
+   POSIX: 0 with *result == pw when found, 0 with *result == NULL when there
+   is no such user, an error number (with *result == NULL) otherwise; ERANGE
+   when buffer is too small for the strings. */
+int
+__getpw_r(const char *name, uid_t uid, struct passwd *pw, char *buffer, size_t bufsize, struct passwd **result) {
+    struct _clib4 *__clib4 = __CLIB4;
+    struct passwd *entry;
+    char *next = buffer;
+    const char *end = buffer + bufsize;
+    int error = 0;
+    int lookup_error;
+
+    if (result == NULL)
+        return EINVAL;
+
+    *result = NULL;
+
+    if (pw == NULL || (buffer == NULL && bufsize > 0))
+        return EINVAL;
+
+    if (!__ensure_usergroup_library(__clib4))
+        return ENOSYS;
+
+    /* usergroup.library reports a failure in its own errno variable
+       (open_usergroup_library()), which __usergroup_call_begin() clears
+       under usergroup_lock. A NULL result with no error, or with one of the
+       codes that mean it, is "no such user"; any other error is a failure
+       of the library, such as running out of memory or a users file it
+       cannot read. The caller's errno is not touched here, in any task. */
+    __usergroup_call_begin(__clib4);
+    entry = (name != NULL) ? __clib4->__IUserGroup->getpwnam((STRPTR) name)
+                           : __clib4->__IUserGroup->getpwuid((LONG) uid);
+    lookup_error = __clib4->__usergroup_errno;
+
+    if (entry == NULL) {
+        if (lookup_error != 0 && lookup_error != ENOENT && lookup_error != ESRCH &&
+            lookup_error != EBADF && lookup_error != EPERM)
+            error = lookup_error;
     } else {
-        // If key is not present return NULL
-        value[0] = '\0';
-    }
-    return value;
-}
+        pw->pw_uid = entry->pw_uid;
+        pw->pw_gid = entry->pw_gid;
 
-static int __getpwent_a(FILE *f, struct passwd *pw, char **line, size_t *size, struct passwd **res) {
-    char *s;
-    int ret = 0;
-    ssize_t l;
-
-    for (;;) {
-        if ((l=getline(line, size, f)) < 0) {
-            ret = ferror(f) ? errno : 0;
-            free(*line);
-            *line = 0;
-            pw = 0;
-            break;
-        }
-        line[0][l-1] = 0;
-
-        s = line[0];
-        if (s[0] == '#')
-            continue;
-
-        char name[MAX_VAL_LEN + 1] = "";
-        char password[MAX_VAL_LEN + 1] = "";
-        char uid[MAX_VAL_LEN + 1] = "";
-        char gid[MAX_VAL_LEN + 1] = "";
-        char gecos[MAX_VAL_LEN + 1] = "";
-        char dir[MAX_VAL_LEN + 1] = "";
-        char shell[MAX_VAL_LEN + 1] = "";
-
-        get_value(s, "NAME", name, sizeof(name));
-        pw->pw_name = (char*) memalign(4096, MAX_VAL_LEN + 1);
-        if (name[0] == '\0') {
-            strcpy(pw->pw_name, "anonymous");
-            pw->pw_name[9] = '\0';
-        }
-        else {
-            strncpy(pw->pw_name, name, MAX_VAL_LEN);
-            pw->pw_name[strlen(name)] = '\0';
-        }
-
-        get_value(s, "PASSWORD", password, sizeof(password));
-        pw->pw_passwd = (char*) memalign(4096, MAX_VAL_LEN + 1);
-        if (password[0] == '\0') {
-            strcpy(pw->pw_passwd, "*");
-            pw->pw_passwd[1] = '\0';
-        }
-        else {
-            strncpy(pw->pw_passwd, password, MAX_VAL_LEN);
-            pw->pw_passwd[strlen(password)] = '\0';
-        }
-
-        get_value(s, "UID", uid, sizeof(uid));
-        pw->pw_uid = uid[0] == '\0' ? 0 : atoi(uid);
-
-        get_value(s, "GID", gid, sizeof(gid));
-        pw->pw_gid = gid[0] == '\0' ? 0 : atoi(gid);
-
-        get_value(s, "GECOS", gecos, sizeof(gecos));
-        pw->pw_gecos = (char*) memalign(4096, MAX_VAL_LEN + 1);
-        if (gecos[0] == '\0') {
-            strcpy(pw->pw_gecos, pw->pw_name);
-            pw->pw_gecos[strlen(pw->pw_name)] = '\0';
-        }
-        else {
-            strncpy(pw->pw_gecos, gecos, MAX_VAL_LEN);
-            pw->pw_gecos[strlen(gecos)] = '\0';
-        }
-
-        get_value(s, "DIR", dir, sizeof(dir));
-        pw->pw_dir = (char*) memalign(4096, MAX_VAL_LEN + 1);
-        if (dir[0] == '\0') {
-            strcpy(pw->pw_dir, "/sys");
-            pw->pw_dir[4] = '\0';
-        }
-        else {
-            strncpy(pw->pw_dir, dir, MAX_VAL_LEN);
-            pw->pw_dir[strlen(dir)] = '\0';
-        }
-
-        get_value(s, "SHELL", shell, sizeof(shell));
-        pw->pw_shell = (char*) memalign(4096, MAX_VAL_LEN + 1);
-        if (shell[0] == '\0') {
-            strcpy(pw->pw_shell, "CLI");
-            pw->pw_shell[3] = '\0';
-        }
-        else {
-            strncpy(pw->pw_shell, shell, MAX_VAL_LEN);
-            pw->pw_shell[strlen(shell)] = '\0';
-        }
-
-        break;
+        if (copy_string(&pw->pw_name, entry->pw_name, &next, end) &&
+            copy_string(&pw->pw_passwd, entry->pw_passwd, &next, end) &&
+            copy_string(&pw->pw_gecos, entry->pw_gecos, &next, end) &&
+            copy_string(&pw->pw_dir, entry->pw_dir, &next, end) &&
+            copy_string(&pw->pw_shell, entry->pw_shell, &next, end))
+            *result = pw;
+        else
+            error = ERANGE;
     }
 
-    *res = pw;
-    if (ret)
-        __set_errno(ret);
-    return ret;
-}
+    (void) __usergroup_call_end(__clib4);
 
-static int __getpw_a(const char *name, struct passwd *pw, char **buf, size_t *size, struct passwd **res) {
-    int ret = 0;
-    FILE *file = fopen(_PATH_USERS, "r");
-    if (file == NULL) {
-        ret = errno;
-        goto out;
-    }
-
-    while (!(ret = __getpwent_a(file, pw, buf, size, res)) && *res) {
-        if (name && !strcmp(name, (*res)->pw_name)) {
-            break;
-        }
-    }
-
-    fclose(file);
-    if (!*res) {
-        __set_errno(ESRCH);
-        ret = ESRCH;
-        goto out;
-    }
-
-    *res = pw;
-
-out:
-    if (ret)
-        __set_errno(ret);
-    return ret;
+    return error;
 }
 
 int
 getpwnam_r(const char *name, struct passwd *pw, char *buffer, size_t bufsize, struct passwd **result) {
-    char *line = 0;
-    size_t len = 0;
+    int error;
 
-    int ret = __getpw_a(name, pw, &line, &len, result);
-    if (*result && bufsize < len) {
-        *result = 0;
-        ret = ERANGE;
-    }
-    if (*result) {
-        memcpy(buffer, line, len);
-    }
-    free(line);
+    ENTER();
 
-    if (ret)
-        __set_errno(ret);
-    return ret;
+    SHOWSTRING(name);
+
+    if (name == NULL) {
+        if (result != NULL)
+            *result = NULL;
+        error = EINVAL;
+    } else {
+        error = __getpw_r(name, 0, pw, buffer, bufsize, result);
+    }
+
+    /* POSIX asks only for the result, but callers such as wordexp() test
+       errno for ERANGE to retry with a larger buffer. */
+    if (error != 0)
+        __set_errno(error);
+
+    __check_abort();
+
+    RETURN(error);
+    return error;
 }
