@@ -6,6 +6,24 @@
 #include "unistd_headers.h"
 #endif /* _UNISTD_HEADERS_H */
 
+/* Is the handle one end of a pipe? A name opened on PIPE: with open() is a
+   pipe that carries no FDF_PIPE. The PIPE: handler cannot be told by its
+   device name (DevNameFromFH() fails for its handles), but its examine
+   data says it is a pipe, as fstat() reports it (S_IFIFO). */
+static BOOL
+is_pipe_handler(BPTR file) {
+    struct ExamineData *exd;
+    BOOL is_pipe = FALSE;
+
+    exd = ExamineObjectTags(EX_FileHandleInput, file, TAG_DONE);
+    if (exd != NULL) {
+        is_pipe = (BOOL) EXD_IS_PIPE(exd);
+        FreeDosObject(DOS_EXAMINEDATA, exd);
+    }
+
+    return is_pipe;
+}
+
 long
 fpathconf(int file_descriptor, int name) {
     struct FileHandle *fh;
@@ -39,6 +57,11 @@ fpathconf(int file_descriptor, int name) {
     error = __get_default_file(file_descriptor, &default_file);
     if (error != 0)
         goto out;
+
+    if (name == _PC_PIPE_BUF && is_pipe_handler(default_file)) {
+        ret = 512;
+        goto out;
+    }
 
     fh = BADDR(default_file);
 
