@@ -364,7 +364,10 @@ __lookup_name(struct address buf[static MAXADDRS], char canon[static 256], const
     if (!cnt) {
         cnt = name_from_numeric(buf, name, family);
     }
-    if (cnt != 1 && !(flags & AI_NUMERICHOST)) {
+    /* The hosts file and DNS only for a name that is no address: not for
+       a NULL name, which has its result already, nor for an address of
+       the wrong family, which fails at once (__lookup_ipliteral()). */
+    if (!cnt && !(flags & AI_NUMERICHOST)) {
         cnt = name_from_hosts(buf, canon, name, family);
         if (!cnt)
             cnt = name_from_dns_search(buf, canon, name, family);
