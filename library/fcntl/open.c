@@ -291,8 +291,6 @@ directory:
         __initialize_fd(fd, __fd_hook_entry, handle, 0, fd_lock);
     }
 
-    fd->fd_Aux = (char *) path_name;
-
     /* If O_PATH is set only stat* functions can be used */
     if (FLAG_IS_SET(open_flag, O_PATH))
         SET_FLAG(fd->fd_Flags, FDF_PATH_ONLY);

@@ -732,9 +732,8 @@ fd_hook_once(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *
 
             /* Free the lock semaphore now. */
             if (NOT is_aliased && !is_stdio) {
-                /* Free fd_Aux if it was allocated (e.g., for termios or path names) */
+                /* Free fd_Aux if it was allocated, which is for termios */
                 if (fd->fd_Aux != NULL) {
-                    /* Only free if it's termios - for path names, fd_Aux points to static/stack memory */
                     if (FLAG_IS_SET(fd->fd_Flags, FDF_TERMIOS)) {
                         free(fd->fd_Aux);
                     }
