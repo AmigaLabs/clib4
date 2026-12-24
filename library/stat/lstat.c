@@ -117,6 +117,7 @@ lstat(const char *path_name, struct stat *st) {
 
         st->st_mode = S_IFLNK | S_IRUSR | S_IXUSR | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH;
         st->st_dev = (dev_t) port;
+        st->st_ino = __soft_link_ino(path_name);
         st->st_size = link_length;
         st->st_mtime = mtime;
         st->st_atime = mtime;

@@ -149,6 +149,56 @@ void __convert_file_info_to_stat(
 #endif
 }
 
+#define INO_HASH_START 2166136261UL
+
+/* FNV-1a over the name, letters folded: the volume's names are not case sensitive. */
+static uint32 hash_name(uint32 hash, const char *name)
+{
+	const unsigned char *p;
+
+	for (p = (const unsigned char *)name; *p != '\0'; p++) {
+		hash ^= (uint32)((*p >= 'A' && *p <= 'Z') ? *p + 32 : *p);
+		hash *= 16777619UL;
+	}
+	return hash;
+}
+
+/*
+ * The number of a soft link itself: a hash of its full name, as below for an
+ * object whose filesystem gives none. EX_RawStringNameInput and ExamineDir()
+ * do report a number for a link, but SFS gives the address of a buffer, which
+ * it uses for other links later.
+ */
+ino_t __soft_link_ino(const char *name)
+{
+	/* With the slashes: "sub//link" is in the directory that sub is in */
+	const char *link_name = (const char *)FilePart((STRPTR)name);
+	size_t length = (size_t)(link_name - name);
+	char dir_name[1024];
+	ino_t ino = 0;
+	BPTR dir_lock;
+
+	if (length >= sizeof(dir_name))
+		return 0;
+	memcpy(dir_name, name, length);
+	dir_name[length] = '\0';
+
+	dir_lock = Lock(dir_name, SHARED_LOCK);
+	if (dir_lock != BZERO) {
+		if (NameFromLock(dir_lock, dir_name, sizeof(dir_name))) {
+			uint32 hash = hash_name(INO_HASH_START, dir_name);
+
+			length = strlen(dir_name);
+			/* No '/' after the ':' of a volume */
+			if (length > 0 && dir_name[length - 1] != ':')
+				hash = hash_name(hash, "/");
+			ino = (ino_t)hash_name(hash, link_name);
+		}
+		UnLock(dir_lock);
+	}
+	return ino;
+}
+
 /*
  * An identity for a file whose filesystem gives none.
  *
@@ -163,8 +213,7 @@ void __convert_file_info_to_stat(
 void __stat_fallback_ino(struct stat *st, BPTR lock, BPTR file)
 {
 	char name[1024];
-	uint32 h = 2166136261UL;
-	const unsigned char *p;
+	uint32 h;
 	BOOL ok;
 
 	if (st->st_ino != 0)
@@ -179,11 +228,7 @@ void __stat_fallback_ino(struct stat *st, BPTR lock, BPTR file)
 	if (!ok)
 		return;
 
-	/* FNV-1a over the name, letters folded: the volume's names are not case sensitive. */
-	for (p = (const unsigned char *)name; *p != '\0'; p++) {
-		h ^= (uint32)((*p >= 'A' && *p <= 'Z') ? *p + 32 : *p);
-		h *= 16777619UL;
-	}
+	h = hash_name(INO_HASH_START, name);
 	st->st_ino = (h != 0) ? (ino_t)h : 1;
 }
 
