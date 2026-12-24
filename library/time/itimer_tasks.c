@@ -60,7 +60,7 @@ extern struct TimeRequest *TimeReq;
  * where it waits for ITIMER_CMD_QUIT like any timer.
  */
 void
-__itimer_exit_from_handler(struct _clib4 *__clib4) {
+__itimer_exit_from_handler(struct _clib4 *__clib4, int return_code) {
     struct Task *me = FindTask(NULL);
     struct TimerNode *node;
     void *jmp = NULL;
@@ -83,6 +83,9 @@ __itimer_exit_from_handler(struct _clib4 *__clib4) {
     if (jmp == NULL)
         return;
 
+    /* The main process leaves with this value at its next __check_abort_f(),
+       pause() or pthread_join(); this call does not return to _exit() */
+    __clib4->__exit_value = return_code;
     __clib4->__exit_requested = TRUE;
     Signal((struct Task *) __clib4->self, SIGBREAKF_CTRL_C);
 
