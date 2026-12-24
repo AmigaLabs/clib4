@@ -846,6 +846,7 @@ C_USERGROUP := \
 	usergroup/getpwuid.o \
 	usergroup/getpwuid_r.o \
 	usergroup/getuid.o \
+	usergroup/group_list.o \
 	usergroup/tcgetpgrp.o \
 	usergroup/initgroups.o \
 	usergroup/init_exit.o \
