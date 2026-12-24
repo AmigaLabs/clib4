@@ -278,7 +278,6 @@ ioctl(int sockfd, int request, ... /* char *arg */) {
     SHOWVALUE(sockfd);
     SHOWVALUE(request);
 
-    __set_errno(0);
     DECLARE_SOCKETBASE_NOLAZY_R(__clib4);
 
     /* Close-on-exec is a property of the descriptor, whatever it refers
@@ -306,11 +305,13 @@ ioctl(int sockfd, int request, ... /* char *arg */) {
     }
 
     if (request != TIOCGWINSZ && request != TIOCSWINSZ) {
-        if (FLAG_IS_SET(__clib4->__fd[sockfd]->fd_Flags, FDF_IS_SOCKET)) {
-            assert(sockfd >= 0 && sockfd < __clib4->__num_fd);
-            assert(__clib4->__fd[sockfd] != NULL);
-            assert(FLAG_IS_SET(__clib4->__fd[sockfd]->fd_Flags, FDF_IN_USE));
+        fd = __get_file_descriptor(__clib4, sockfd);
+        if (fd == NULL) {
+            __set_errno(EBADF);
+            goto out;
+        }
 
+        if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_SOCKET)) {
             fd = __get_file_descriptor_socket(__clib4, sockfd);
             if (fd == NULL)
                 goto out;
@@ -353,10 +354,6 @@ ioctl(int sockfd, int request, ... /* char *arg */) {
              * untouched, and returned success.  Callers read that as a byte
              * count: OpenJDK's available() does exactly this, and got stack
              * garbage, which is a wrong answer no caller can defend against. */
-            fd = __get_file_descriptor(__clib4, sockfd);
-            if (fd == NULL)
-                goto out;
-
             __fd_lock(fd);
 
             va_start(arg, request);
