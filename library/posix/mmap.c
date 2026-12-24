@@ -6,6 +6,7 @@
 #include "unistd_headers.h"
 #endif /* _UNISTD_HEADERS_H */
 
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <proto/exec.h>
 #include <exec/memory.h>
@@ -44,8 +45,24 @@ mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset) {
     if ((flags & MAP_SHARED) && fd >= 0 && !(prot & PROT_EXEC)) {
         struct mmap_record *rec;
         void *data;
-        int dfd = dup(fd);
+        int dfd;
 
+        /* Its changes could not be written to the file */
+        if (prot & PROT_WRITE) {
+            int file_flags = fcntl(fd, F_GETFL);
+
+            if (file_flags < 0) {
+                RETURN(MAP_FAILED);
+                return MAP_FAILED;
+            }
+            if ((file_flags & O_ACCMODE) == O_RDONLY) {
+                __set_errno(EACCES);
+                RETURN(MAP_FAILED);
+                return MAP_FAILED;
+            }
+        }
+
+        dfd = dup(fd);
         if (dfd < 0) {
             __set_errno(EBADF);
             RETURN(MAP_FAILED);
