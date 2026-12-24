@@ -42,6 +42,12 @@
 /* Time base ticks per second, 0 until the first count starts */
 static uint64 timebase_hz;
 
+#if !defined(__arm__) && !defined(__aarch64__)
+/* TRUE on an e500, which has no mftb instruction: there the time base is read
+ * with mfspr. Set before the first read. */
+static BOOL timebase_spr;
+#endif
+
 static inline uint64
 read_timebase(void) {
 #if defined(__arm__) || defined(__aarch64__)
@@ -49,6 +55,16 @@ read_timebase(void) {
     return 0;
 #else
     uint32 hi, lo, hi2;
+
+    if (timebase_spr) {
+        do {
+            __asm__ volatile ("mfspr %0,269" : "=r" (hi));
+            __asm__ volatile ("mfspr %0,268" : "=r" (lo));
+            __asm__ volatile ("mfspr %0,269" : "=r" (hi2));
+        } while (hi != hi2);
+
+        return ((uint64) hi << 32) | lo;
+    }
 
     do {
         __asm__ volatile ("mftbu %0" : "=r" (hi));
@@ -111,8 +127,18 @@ __cpu_clock_start(struct __cpu_clock *cc) {
     return FALSE;
 #endif
 
-    if (timebase_hz == 0)
+#if !defined(__arm__) && !defined(__aarch64__)
+    if (timebase_hz == 0) {
+        uint32 family = CPUFAMILY_UNKNOWN;
+
+        /* The way to read comes first: another task that finds the speed set
+           reads at once. */
+        GetCPUInfoTags(GCIT_Family, &family, TAG_DONE);
+        timebase_spr = family == CPUFAMILY_E500;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
         GetCPUInfoTags(GCIT_TimeBaseSpeed, &timebase_hz, TAG_DONE);
+    }
+#endif
 
     if (timebase_hz == 0 || __clib4 == NULL || task->tc_Node.ln_Type != NT_PROCESS)
         return FALSE;
