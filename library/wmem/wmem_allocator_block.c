@@ -1116,6 +1116,16 @@ wmem_block_alloc(void *private_data, const size_t size, int32_t alignment) {
             wmem_block_add_to_recycler(allocator, chunk);
         }
 
+        if (!allocator->master_head && allocator->spare != NULL &&
+            wmem_block_is_empty(allocator->spare)) {
+            /* free() kept an empty block. With no master chunk it is in the
+             * recycler, but perhaps far behind the head, the only chunk looked
+             * at above: use it before the OS is asked for another. */
+            chunk = WMEM_BLOCK_TO_CHUNK(allocator->spare);
+            wmem_block_remove_from_recycler(allocator, chunk);
+            wmem_block_push_master(allocator, chunk);
+        }
+
         if (!allocator->master_head) {        
             /* Allocate a new block if necessary. */
             wmem_block_new_block(allocator);
