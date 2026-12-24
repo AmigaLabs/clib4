@@ -82,6 +82,7 @@ mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset) {
         rec->alloc_base = NULL;
         rec->fd = dfd;
         rec->shared = 1;
+        rec->writable = (prot & PROT_WRITE) != 0;
         __memory_lock(__clib4);
         rec->next = __mmap_records;
         __mmap_records = rec;
@@ -235,6 +236,7 @@ mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset) {
         rec->exec_alloc = exec_alloc;
         rec->fd         = hdr->fd;
         rec->shared     = 0;
+        rec->writable   = 0;    /* only used for shared ones */
         rec->next       = NULL;
         __memory_lock(__clib4);
         rec->next       = __mmap_records;

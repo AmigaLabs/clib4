@@ -24,21 +24,25 @@ int msync(void *addr, size_t len, int flags) {
         return -1;
     }
 
-    /* A shared mapping is written through this program's own descriptor. */
+    /* A shared mapping is written through this program's own descriptor, one
+     * that it mapped with PROT_WRITE. Without one it has changed nothing. */
     {
         struct _clib4 *__clib4 = __CLIB4;
         struct mmap_record *rec;
-        int fd = -1, ret = 0;
+        int fd = -1, shared = 0, ret = 0;
 
         __memory_lock(__clib4);
         for (rec = (struct mmap_record *) __mmap_records; rec != NULL; rec = rec->next) {
             if (rec->shared && rec->user_ptr == addr) {
-                fd = rec->fd;
-                break;
+                shared = 1;
+                if (rec->writable) {
+                    fd = rec->fd;
+                    break;
+                }
             }
         }
         __memory_unlock(__clib4);
-        if (fd >= 0 && __mmap_shared_sync(addr, len, fd, &ret)) {
+        if (shared && (fd < 0 || __mmap_shared_sync(addr, len, fd, &ret))) {
             RETURN(ret);
             return ret;
         }

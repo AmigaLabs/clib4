@@ -8,8 +8,8 @@
  * memory. The mappings live in a system-wide list behind a public semaphore,
  * keyed by the file (the file system's port and the file's object id, as
  * st_dev and st_ino give them), the offset and the length; each one counts
- * the programs that have it. When the last one unmaps it, it is written to
- * the file and freed.
+ * the programs that have it. It is written to the file when the last one that
+ * mapped it with PROT_WRITE unmaps it, and freed when the last one does.
  *
  * Only a mapping of the same offset and length is shared: two programs that
  * map overlapping but different parts of a file each get their own copy.
@@ -46,7 +46,7 @@ struct SharedMapNode {
     void *smn_Block;            /* AllocVecTags'd, MMAP_PAGE_SIZE before smn_Data */
     void *smn_Data;             /* what mmap() returns */
     int smn_Users;              /* programs that have it mapped */
-    int smn_Writable;           /* someone mapped it with PROT_WRITE */
+    int smn_Writers;            /* those of them that mapped it with PROT_WRITE */
 };
 
 static struct SharedMapSemaphore *
@@ -160,7 +160,7 @@ __mmap_shared(int dfd, off_t offset, size_t length, int prot) {
     if (smn != NULL) {
         smn->smn_Users++;
         if (prot & PROT_WRITE)
-            smn->smn_Writable = 1;
+            smn->smn_Writers++;
         result = smn->smn_Data;
         goto out;
     }
@@ -201,7 +201,7 @@ __mmap_shared(int dfd, off_t offset, size_t length, int prot) {
     smn->smn_Length = length;
     smn->smn_Block = block;
     smn->smn_Users = 1;
-    smn->smn_Writable = (prot & PROT_WRITE) != 0;
+    smn->smn_Writers = (prot & PROT_WRITE) != 0;
     AddTail((struct List *) &sms->sms_Maps, (struct Node *) smn);
 
     result = smn->smn_Data;
@@ -215,11 +215,12 @@ out:
     return result;
 }
 
-/* The caller no longer has the mapping at data: the last one to let it go
- * writes it to the file through fd and frees it. Returns 0 if data is not a
- * shared mapping. */
+/* The caller no longer has the mapping at data. The last writable one writes
+ * it to the file through fd: those left cannot change it, and their
+ * descriptors may be read-only. The last one of all frees it. Returns 0 if
+ * data is not a shared mapping. */
 int
-__mmap_shared_release(void *data, int fd) {
+__mmap_shared_release(void *data, int fd, int writable) {
     struct SharedMapSemaphore *sms;
     struct SharedMapNode *smn;
 
@@ -228,10 +229,10 @@ __mmap_shared_release(void *data, int fd) {
         return 0;
 
     smn = find_shared_map_by_data(sms, data);
+    if (smn != NULL && writable && --smn->smn_Writers == 0)
+        write_back(fd, smn->smn_Offset, smn->smn_Data, smn->smn_Length);
     if (smn != NULL && --smn->smn_Users == 0) {
         Remove((struct Node *) smn);
-        if (smn->smn_Writable)
-            write_back(fd, smn->smn_Offset, smn->smn_Data, smn->smn_Length);
         ((struct mmap_header *) ((char *) smn->smn_Data - sizeof(struct mmap_header)))->magic = 0;
         FreeVec(smn->smn_Block);
         FreeVec(smn);
@@ -241,8 +242,8 @@ __mmap_shared_release(void *data, int fd) {
     return smn != NULL;
 }
 
-/* msync() of a shared mapping, through the caller's descriptor. Returns 1
- * and sets *result if data is a shared mapping. */
+/* msync() of a shared mapping, through the descriptor of a writable mapping
+ * of the caller's. Returns 1 and sets *result if data is a shared mapping. */
 int
 __mmap_shared_sync(void *data, size_t length, int fd, int *result) {
     struct SharedMapSemaphore *sms;
@@ -256,7 +257,7 @@ __mmap_shared_sync(void *data, size_t length, int fd, int *result) {
     if (smn != NULL) {
         if (length > smn->smn_Length)
             length = smn->smn_Length;
-        *result = smn->smn_Writable ? write_back(fd, smn->smn_Offset, data, length) : 0;
+        *result = write_back(fd, smn->smn_Offset, data, length);
     }
 
     ReleaseSemaphore(&sms->sms_Semaphore);

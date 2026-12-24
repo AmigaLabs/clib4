@@ -50,6 +50,7 @@ struct mmap_record {
     int                 exec_alloc; /* non-zero → free with FreeVec()     */
     int                 fd;         /* dup()'d file descriptor, or -1     */
     int                 shared;     /* in the system-wide shared list     */
+    int                 writable;   /* shared, and mapped with PROT_WRITE */
     struct mmap_record *next;
 };
 
@@ -116,7 +117,7 @@ extern void __mmap_cleanup_all(void);
 /* MAP_SHARED mappings of files, the same memory for every program
  * (mmap_shared.c). */
 extern void *__mmap_shared(int dfd, off_t offset, size_t length, int prot);
-extern int __mmap_shared_release(void *data, int fd);
+extern int __mmap_shared_release(void *data, int fd, int writable);
 extern int __mmap_shared_sync(void *data, size_t length, int fd, int *result);
 extern void __mmap_shared_truncated(int fd, off_t size);
 
