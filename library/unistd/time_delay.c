@@ -28,6 +28,7 @@ __time_delay(ULONG timercmd, struct timeval *tv, BOOL *by_alarm) {
     struct MsgPort *messagePort;
     struct TimeRequest *timeRequest;
     uint32 signals = 0;
+    BOOL ends;
 
     DECLARE_TIMEZONEBASE_R(__clib4);
 
@@ -70,6 +71,7 @@ __time_delay(ULONG timercmd, struct timeval *tv, BOOL *by_alarm) {
 
     /* Wait for signals */
     SHOWMSG("Waiting for signal");
+    __thread_wait_f(__clib4, THREAD_WAITS);
     for (;;) {
         /* A signal from kill() with a handler ends the delay; an ignored or
            blocked one does not */
@@ -92,6 +94,7 @@ __time_delay(ULONG timercmd, struct timeval *tv, BOOL *by_alarm) {
         AbortIO((struct IORequest *) timeRequest);  /* break it */
     }
     WaitIO((struct IORequest *) timeRequest);
+    ends = (BOOL) __thread_wait_f(__clib4, THREAD_WAITED);
 
     if (signals & __clib4->_interrupting_alarm_signal) {
         SHOWMSG("Received __clib4->_interrupting_alarm_signal");
@@ -99,7 +102,9 @@ __time_delay(ULONG timercmd, struct timeval *tv, BOOL *by_alarm) {
         __set_errno_r(__clib4, EINTR);
         result = EINTR;
         if (by_alarm != NULL)
-            *by_alarm = TRUE;
+            /* A thread's cancel signal has the same number: no SIGALRM, for
+             * which sleep() would end the program */
+            *by_alarm = !__thread_wait_f(__clib4, THREAD_CANCELLED);
     } else if (signals & SIGBREAKF_CTRL_C) {
         SHOWMSG("Received SIGBREAKF_CTRL_C. Reset it to set state");
         /* Reset SIGBREAKF_CTRL_C to set state since __check_abort can
@@ -115,6 +120,9 @@ __time_delay(ULONG timercmd, struct timeval *tv, BOOL *by_alarm) {
 
     FreeSysObject(ASOT_IOREQUEST, timeRequest);
     FreeSysObject(ASOT_PORT, messagePort);
+
+    if (ends)
+        __thread_wait_f(__clib4, THREAD_ENDS);
 
     /* Its handler runs now that the timer request is done with */
     if (result == EINTR && !(signals & __clib4->_interrupting_alarm_signal)) {

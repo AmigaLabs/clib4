@@ -48,14 +48,6 @@ extern struct Interface *IClib4;      /* clib4.library's main interface, as the 
 #define START_THREAD_VERSION    2
 #define START_THREAD_REVISION   7
 
-/* An older clib4.library has no vector there: the call would jump through what follows its vector table. */
-static BOOL
-library_starts_threads(void) {
-    const struct Library *lib = IClib4 != NULL ? (const struct Library *) IClib4->Data.LibBase : NULL;
-
-    return lib != NULL && (lib->lib_Version > START_THREAD_VERSION ||
-                           (lib->lib_Version == START_THREAD_VERSION && lib->lib_Revision >= START_THREAD_REVISION));
-}
 #endif
 
 /*
@@ -189,8 +181,15 @@ ThreadBody(ThreadInfo *inf) {
 
     /* Allocate cancel signal for ALL threads (joinable and detached).
      * Previously this was inside the if(!detached) block, so detached
-     * threads could not be cancelled (Signal(task, 0) is a no-op). */
-    inf->cancel_signal = AllocSignal(-1);
+     * threads could not be cancelled (Signal(task, 0) is a no-op).
+     *
+     * It is the number the main process has for SIGALRM: usleep() and pause()
+     * wait for that one in every thread, so a cancel wakes them. No other use
+     * of the number, by this library or by the program, can then look like an
+     * alarm. sleep() asks which of the two it was (THREAD_CANCELLED). */
+    inf->cancel_signal = AllocSignal(__CLIB4->_interrupting_alarm_signal_num);
+    if (inf->cancel_signal == -1)
+        inf->cancel_signal = AllocSignal(-1);
     if (inf->cancel_signal == -1) {
         inf->cancel_signal_mask = SIGBREAKF_CTRL_C;
         D(("StarterFunc: %s AllocSignal cancel failed, fallback SIGBREAKF_CTRL_C\n", inf->name));
@@ -229,7 +228,8 @@ ThreadBody(ThreadInfo *inf) {
 
     D(("StarterFunc: thread %s returned from start function\n", inf->name));
 
-    volatile int keyFound = TRUE;
+    /* None if the exit ended it with all the others: as in pthread_exit() */
+    volatile int keyFound = !inf->runs_nothing;
 
     // destroy all non-NULL TLS key values
     // since the destructors can set the keys themselves, we have to do multiple iterations
@@ -611,7 +611,8 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
 
         /* An older library: started here, in no thread group; that library's own search still finds the thread. */
 #ifdef ARIAOS4
-        if (library_starts_threads())
+        /* An older one has no vector there: the call would jump through what follows its vector table. */
+        if (__pthread_library_is(START_THREAD_VERSION, START_THREAD_REVISION))
             /* Through the interface, not libc.a's stub: a program may link another libc.a. */
             inf->task = (struct Process *)((struct Clib4IFace *) IClib4)->__reap_start_thread((APTR)StarterFunc, tags);
         else

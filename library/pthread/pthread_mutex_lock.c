@@ -37,6 +37,34 @@
 #include "common.h"
 #include "pthread.h"
 
+/* Waits so that the exit can end the thread. A cancel is not acted on here; its
+ * signal is kept for later. */
+static void
+obtain_mutex(APTR mx) {
+    ThreadInfo *inf = GetCurrentThreadInfo();
+    ULONG owed = 0, sigs;
+
+    if (inf == NULL || inf == &threads[0] || inf->cancel_signal_mask == 0) {
+        MutexObtain(mx);
+        return;
+    }
+    __pthread_wait_begin(inf);
+    do {
+        sigs = MutexAttemptWithSignal(mx, inf->cancel_signal_mask);
+        if (sigs != 0) {
+            owed |= sigs;
+            SetSignal(0, sigs);
+        }
+    } while (sigs != 0 && !__pthread_wait_over());
+    if (__pthread_wait_end(inf))
+        __pthread_end_now(inf);
+    /* A thread that is already ending is not ended here */
+    if (sigs != 0)
+        MutexObtain(mx);
+    if (owed != 0)
+        Signal((struct Task *) inf->task, owed);
+}
+
 int
 pthread_mutex_lock(pthread_mutex_t *mutex) {
     ENTER();
@@ -66,7 +94,8 @@ pthread_mutex_lock(pthread_mutex_t *mutex) {
 	}
 
     SHOWMSG("MutexObtain");
-    MutexObtain(mutex->mutex);
+    if (!MutexAttempt(mutex->mutex))
+        obtain_mutex(mutex->mutex);
     MutexTaken(mutex, mine);
     SHOWMSG("Done");
 

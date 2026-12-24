@@ -814,6 +814,14 @@ struct _clib4 {
      * after the others). A call that waits notes them before it waits. */
     volatile uint32_t __signals_caught;
     volatile uint32_t __signals_interrupting;
+
+    /* The calls into the library in which a thread can wait for long tell
+     * libpthread, which sets this at its start, when such a wait begins and
+     * when it is over (THREAD_*, stdlib_protos.h). That way the exit knows when
+     * all the threads that are left wait, and can end them there. Without
+     * libpthread it stays NULL. Kept last so that no existing field changes
+     * offset. */
+    int (*__thread_wait_hook)(int op);
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again

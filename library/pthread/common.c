@@ -36,6 +36,9 @@
 
 #include "common.h"
 #include "pthread.h"
+#include "../shared_library/interface.h"
+
+extern struct Interface *IClib4;      /* clib4.library's main interface, as the stubs use it */
 
 #if !defined(__arm__) && !defined(__aarch64__)
 register ThreadInfo * __tls_reg asm(TLS_REGISTER);
@@ -63,6 +66,185 @@ void MutexTaken(pthread_mutex_t *mutex, int wasMine) {
         mutex->kind += MUTEX_NEST_ONE;
     else
         mutex->owner = FindTask(NULL);
+}
+
+volatile BOOL __pthread_exit_ends = FALSE;
+/* All the threads waited at once: they all end now. */
+static volatile BOOL exit_all_waited = FALSE;
+/* The main thread is in __pthread_exit_func() */
+volatile BOOL __pthread_exit_runs = FALSE;
+
+/* Counts the waits that are over: did a thread run while the others were looked at? */
+static volatile uint32 exit_waits_over = 0;
+
+BOOL __pthread_library_is(UWORD version, UWORD revision) {
+    const struct Library *lib = IClib4 != NULL ? (const struct Library *) IClib4->Data.LibBase : NULL;
+
+    return (BOOL) (lib != NULL && (lib->lib_Version > version ||
+                                   (lib->lib_Version == version && lib->lib_Revision >= revision)));
+}
+
+static BOOL is_ending(const ThreadInfo *inf) {
+    return (BOOL) (inf->status == THREAD_STATE_TERMINATING || inf->status == THREAD_STATE_DESTRUCT);
+}
+
+/* Is it a thread, not the main one, that is not ending yet? */
+static BOOL is_left(const ThreadInfo *inf) {
+    return (BOOL) (inf != NULL && inf != &threads[0] && !is_ending(inf));
+}
+
+void __pthread_wait_begin(ThreadInfo *inf) {
+    if (is_left(inf))
+        inf->waiting = TRUE;
+}
+
+BOOL __pthread_wait_over(void) {
+    return exit_all_waited;
+}
+
+BOOL __pthread_wait_end(ThreadInfo *inf) {
+    BOOL end;
+
+    if (!is_left(inf))
+        return FALSE;
+    inf->waiting = FALSE;
+    /* Also a memory barrier: the main thread sets the flag before it looks at
+     * the threads, so one of the two sees what the other one wrote */
+    __sync_fetch_and_add(&exit_waits_over, 1);
+    if (!__pthread_exit_ends)
+        return FALSE;
+    MutexObtain(thread_sem);
+    end = exit_all_waited;
+    MutexRelease(thread_sem);
+    return end;
+}
+
+void __pthread_end_now(ThreadInfo *inf) {
+    SetSignal(0, SIGBREAKF_CTRL_C | inf->cancel_signal_mask);
+    /* In a condition wait: the node on the condition's list is on this stack */
+    if (inf->cond_waiter != NULL)
+        __pthread_cond_unlink(inf->cond, inf->cond_waiter);
+    inf->runs_nothing = TRUE;
+    pthread_exit(PTHREAD_CANCELED);
+}
+
+/* The threads that are left, and whether each of them waits: one that is marked
+ * but could run has been woken, or does not wait yet. Under thread_sem. */
+#define THREADS_WAIT  0
+#define THREADS_READY 1     /* no, but all are marked */
+#define THREADS_RUN   2
+static int look_at_threads(int *left) {
+    int i, state = THREADS_WAIT;
+
+    *left = 0;
+    for (i = PTHREAD_FIRST_THREAD_SLOT; i < PTHREAD_THREADS_MAX; i++) {
+        const struct Task *task = (const struct Task *) threads[i].task;
+
+        if (task == NULL || threads[i].status == THREAD_STATE_IDLE)
+            continue;
+        (*left)++;
+        if (!threads[i].waiting || is_ending(&threads[i]))
+            state = THREADS_RUN;
+        else if (task->tc_State != TS_WAIT && state == THREADS_WAIT)
+            state = THREADS_READY;
+    }
+    return state;
+}
+
+BOOL __pthread_any_left(void) {
+    int left;
+
+    MutexObtain(thread_sem);
+    look_at_threads(&left);
+    MutexRelease(thread_sem);
+    return (BOOL) (left != 0);
+}
+
+BOOL __pthread_exit_tick(void) {
+    int i, left, state, tries;
+    uint32 waits_over;
+
+    for (tries = 0; tries < 10; tries++) {
+        MutexObtain(thread_sem);
+        waits_over = __sync_fetch_and_add(&exit_waits_over, 0);
+        state = look_at_threads(&left);
+        /* They are looked at one after the other, and can wake each other
+         * meanwhile. If all of them wait the second time too, and no wait was
+         * over in between, there was a moment at which all of them waited. */
+        if (state == THREADS_WAIT && left != 0 && !exit_all_waited &&
+            (state = look_at_threads(&left)) == THREADS_WAIT &&
+            __sync_fetch_and_add(&exit_waits_over, 0) == waits_over) {
+            exit_all_waited = TRUE;
+            for (i = PTHREAD_FIRST_THREAD_SLOT; i < PTHREAD_THREADS_MAX; i++) {
+                if (threads[i].task != NULL && threads[i].status != THREAD_STATE_IDLE)
+                    Signal((struct Task *) threads[i].task, SIGBREAKF_CTRL_C | threads[i].cancel_signal_mask);
+            }
+        }
+        MutexRelease(thread_sem);
+        if (state != THREADS_READY || exit_all_waited)
+            break;
+        /* Those that wait a tick at a time wake with this thread: let them
+         * run first, or they would be found ready every time */
+        sched_yield();
+    }
+    return (BOOL) (left != 0);
+}
+
+void __pthread_leave_handler(ThreadInfo *inf) {
+    if (inf == NULL || inf == &threads[0] || inf->status != THREAD_STATE_TERMINATING)
+        return;
+    inf->runs_nothing = TRUE;
+    __pthread_release_stdio();
+    longjmp(inf->jmp, 1);
+}
+
+void __pthread_exit_begins(void) {
+    __pthread_exit_runs = TRUE;
+}
+
+void __pthread_exit_over(void) {
+    __pthread_exit_runs = __pthread_exit_ends = exit_all_waited = FALSE;
+}
+
+/* struct _clib4's __thread_wait_hook (THREAD_* in stdlib_protos.h) */
+int __pthread_thread_wait(int op) {
+    const ThreadInfo *data = (const ThreadInfo *) FindTask(NULL)->tc_UserData, *tls = get_tls_register();
+    ThreadInfo *inf;
+
+    /* Not a thread of this library: known without a search through all slots,
+     * as this is called for every wait */
+    if ((data < &threads[0] || data >= &threads[PTHREAD_THREADS_MAX]) &&
+        (tls < &threads[0] || tls >= &threads[PTHREAD_THREADS_MAX]))
+        return FALSE;
+    inf = GetCurrentThreadInfo();
+    if (op == THREAD_EXITS) {
+        /* With its cleanup handlers, which may release what others wait for */
+        if (__pthread_exit_runs && inf != NULL && inf != &threads[0]) {
+            pthread_exit(PTHREAD_CANCELED);
+            __pthread_leave_handler(inf);
+        }
+        return FALSE;
+    }
+    if (op == THREAD_CANCELLED)
+        return inf != NULL && inf->canceled &&
+               (inf->cancel_signal_mask & __CLIB4->_interrupting_alarm_signal) != 0;
+    if (!is_left(inf))
+        return FALSE;
+    switch (op) {
+        case THREAD_WAITS:
+            __pthread_wait_begin(inf);
+            break;
+        case THREAD_WAITED:
+            return __pthread_wait_end(inf);
+        case THREAD_ENDS:
+            __pthread_end_now(inf);
+            break;
+        case THREAD_LEFT:
+            return __pthread_exit_ends;
+        default:
+            break;
+    }
+    return FALSE;
 }
 
 ThreadInfo *GetThreadInfo(pthread_t thread) {

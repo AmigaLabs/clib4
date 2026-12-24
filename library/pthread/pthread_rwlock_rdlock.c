@@ -55,7 +55,11 @@ pthread_rwlock_rdlock(pthread_rwlock_t *lock) {
         return EDEADLK;
     */
 
-    ObtainSemaphoreShared(lock->semaphore);
+    /* With the write lock already its own, it nests, as before */
+    if (SemaphoreIsMine(lock->semaphore))
+        ObtainSemaphoreShared(lock->semaphore);
+    else if (!AttemptSemaphoreShared(lock->semaphore))
+        _pthread_obtain_sema((struct SignalSemaphore *) lock->semaphore, SM_SHARED);
 
     return 0;
 }

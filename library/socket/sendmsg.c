@@ -37,10 +37,12 @@ sendmsg(int sockfd, const struct msghdr *msg, int flags) {
     if (fd == NULL)
         goto out;
 
+    __thread_wait_f(__clib4, THREAD_WAITS);
     result = __sendmsg(fd->fd_Socket, (struct msghdr *) msg, flags);
 
 out:
 
+    __thread_waited_f(__clib4);
     __check_abort_f(__clib4);
 
     RETURN(result);

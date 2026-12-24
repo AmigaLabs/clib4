@@ -64,16 +64,20 @@ connect(int sockfd, const struct sockaddr *name, socklen_t namelen) {
             serv_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             serv_addr.sin_port = htons(unixPort);
 
+            __thread_wait_f(__clib4, THREAD_WAITS);
             result = __connect(fd->fd_Socket, (struct sockaddr *) &serv_addr, sizeof(serv_addr));
         }
         else
             __set_errno(EFAULT);
     }
-    else
+    else {
+        __thread_wait_f(__clib4, THREAD_WAITS);
         result = __connect(fd->fd_Socket, (struct sockaddr *) name, namelen);
+    }
 
 out:
 
+    __thread_waited_f(__clib4);
     __check_abort_f(__clib4);
 
     RETURN(result);
