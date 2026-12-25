@@ -16,24 +16,39 @@
 
 /*
  * Remove and return the tracking record for user_ptr from the global list.
+ * All shared mappings of one range have the same address, so nothing tells
+ * which of them the caller means. The read-only ones go first, so that the
+ * descriptor of a writable one is there as long as the range is mapped;
+ * *writer_fd is that descriptor if a read-only one was taken, else -1.
  * Caller must NOT hold the memory mutex when calling this function.
  * It acquires and releases the mutex internally.
  * Returns NULL if no record is found (not one of our mappings).
  */
 static struct mmap_record *
-__mmap_record_take(void *user_ptr)
+__mmap_record_take(void *user_ptr, int *writer_fd)
 {
     struct mmap_record * volatile *pp;
-    struct mmap_record *rec;
+    struct mmap_record * volatile *reader = NULL;
+    struct mmap_record * volatile *writer = NULL;
+    struct mmap_record *rec = NULL;
     struct _clib4 *__clib4 = __CLIB4;
 
     __memory_lock(__clib4);
-    pp = &__mmap_records;
-    while (*pp && (*pp)->user_ptr != user_ptr)
-        pp = &(*pp)->next;
-    rec = *pp;
-    if (rec)
+    for (pp = &__mmap_records; *pp != NULL; pp = &(*pp)->next) {
+        if ((*pp)->user_ptr != user_ptr)
+            continue;
+        if ((*pp)->writable) {
+            if (writer == NULL)
+                writer = pp;
+        } else if (reader == NULL)
+            reader = pp;
+    }
+    *writer_fd = reader != NULL && writer != NULL ? (*writer)->fd : -1;
+    pp = reader != NULL ? reader : writer;
+    if (pp != NULL) {
+        rec = *pp;
         *pp = rec->next;
+    }
     __memory_unlock(__clib4);
 
     return rec;
@@ -57,9 +72,15 @@ munmap(void *map, size_t length) {
      * This is safe even if the in-page header has been corrupted or
      * is a false positive (file content matching MMAP_MAGIC).
      */
-    struct mmap_record *rec = __mmap_record_take(map);
+    int writer_fd;
+    struct mmap_record *rec = __mmap_record_take(map, &writer_fd);
     if (rec && rec->shared) {
-        __mmap_shared_release(map, rec->fd);
+        int result;
+
+        /* The caller may have meant the writable one */
+        if (writer_fd >= 0)
+            __mmap_shared_sync(map, (size_t)-1, writer_fd, &result);
+        __mmap_shared_release(map, rec->fd, rec->writable);
         close(rec->fd);
         FreeVec(rec);
         RETURN(0);
@@ -144,7 +165,7 @@ __mmap_cleanup_all(void)
          */
         if (rec->shared) {
             /* the mapping may still be another program's */
-            __mmap_shared_release(rec->user_ptr, rec->fd);
+            __mmap_shared_release(rec->user_ptr, rec->fd, rec->writable);
             close(rec->fd);
             FreeVec(rec);
             continue;
