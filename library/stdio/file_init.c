@@ -37,22 +37,24 @@ workbench_exit() {
     }
 
     if (__clib4->restore_streams) {
+        /* Also if there was none (BZERO): the ones closed below must not stay
+           with the process, dos.library closes its streams when it ends. */
+        SelectInput(__clib4->old_input);
         if (__clib4->old_input != BZERO) {
-            SelectInput(__clib4->old_input);
             SetMode(__clib4->old_input, DOSFALSE);
             __clib4->old_input = BZERO;
         }
+        SelectOutput(__clib4->old_output);
         if (__clib4->old_output != BZERO) {
-            SelectOutput(__clib4->old_output);
             SetMode(__clib4->old_output, DOSFALSE);
             __clib4->old_output = BZERO;
         }
+        SelectErrorOutput(__clib4->old_error);
         if (__clib4->old_error != BZERO) {
-            SelectErrorOutput(__clib4->old_error);
             SetMode(__clib4->old_error, DOSFALSE);
             __clib4->old_error = BZERO;
         }
-        
+
         __clib4->restore_streams = FALSE;
     }
 
