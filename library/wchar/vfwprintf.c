@@ -519,8 +519,9 @@ wprintf_core(struct _clib4 *__clib4, FOut *f, const wchar_t *fmt, va_list *ap, u
         }
     }
 
-    /* Put a \0 at the end */
-    out_putwc('\0', f);
+    /* Put a \0 at the end of a string; a file gets the text alone */
+    if (f != NULL && f->file == NULL)
+        out_putwc('\0', f);
 
     if (f)
         return cnt;
