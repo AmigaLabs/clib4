@@ -12,8 +12,10 @@ strtoumax(const char *str, char **ptr, int base) {
     size_t num_digits_converted = 0;
     BOOL is_negative;
     uintmax_t result = 0;
-    uintmax_t new_sum;
+    uintmax_t cutoff;
     uintmax_t sum;
+    BOOL overflow = FALSE;
+    int cutlim;
     char c;
 
     ENTER();
@@ -65,9 +67,10 @@ strtoumax(const char *str, char **ptr, int base) {
     c = (*str);
 
     /* There may be a leading '0x' to indicate that what
-       follows is a hexadecimal number. */
+       follows is a hexadecimal number. Without a digit
+       behind it, the number is just the '0'. */
     if (base == 0 || base == 16) {
-        if ((c == '0') && (str[1] == 'x' || str[1] == 'X')) {
+        if ((c == '0') && (str[1] == 'x' || str[1] == 'X') && isxdigit((unsigned char) str[2])) {
             base = 16;
 
             str += 2;
@@ -89,6 +92,12 @@ strtoumax(const char *str, char **ptr, int base) {
     sum = 0;
 
     if (1 <= base && base <= 36) {
+        /* The largest sum that can take another digit, and the
+           largest digit it can take then. */
+        cutoff = UINTMAX_MAX;
+        cutlim = cutoff % base;
+        cutoff /= base;
+
         while (c != '\0') {
             if ('0' <= c && c <= '9')
                 c -= '0';
@@ -103,25 +112,16 @@ strtoumax(const char *str, char **ptr, int base) {
             if (c >= base)
                 break;
 
-            new_sum = base * sum + c;
-            if (new_sum < sum) /* overflow? */
-            {
-                __set_errno(ERANGE);
-
-                result = UINTMAX_MAX;
-
-                goto out;
-            }
-
-            sum = new_sum;
+            /* All the digits belong to the number, also those
+               behind an overflow. */
+            if (overflow || sum > cutoff || (sum == cutoff && c > cutlim))
+                overflow = TRUE;
+            else
+                sum = base * sum + c;
 
             str++;
 
             c = (*str);
-
-            /* Remember where the conversion stopped and
-               that we converted something. */
-            stop = str;
 
             num_digits_converted++;
         }
@@ -131,10 +131,16 @@ strtoumax(const char *str, char **ptr, int base) {
     if (num_digits_converted == 0)
         goto out;
 
-    if (is_negative)
+    if (overflow) {
+        __set_errno(ERANGE);
+
+        result = UINTMAX_MAX;
+    } else if (is_negative)
         result = (-sum);
     else
         result = sum;
+
+    stop = str;
 
 out:
 

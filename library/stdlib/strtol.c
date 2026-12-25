@@ -12,8 +12,10 @@ strtol(const char *str, char **ptr, int base) {
     size_t num_digits_converted = 0;
     BOOL is_negative;
     long result = 0;
-    long new_sum;
-    long sum;
+    unsigned long cutoff;
+    unsigned long sum;
+    BOOL overflow = FALSE;
+    int cutlim;
     register int c;
 
     ENTER();
@@ -65,9 +67,10 @@ strtol(const char *str, char **ptr, int base) {
     c = (*str);
 
     /* There may be a leading '0x' to indicate that what
-       follows is a hexadecimal number. */
+       follows is a hexadecimal number. Without a digit
+       behind it, the number is just the '0'. */
     if (base == 0 || base == 16) {
-        if ((c == '0') && (str[1] == 'x' || str[1] == 'X')) {
+        if ((c == '0') && (str[1] == 'x' || str[1] == 'X') && isxdigit((unsigned char) str[2])) {
             base = 16;
 
             str += 2;
@@ -89,6 +92,13 @@ strtol(const char *str, char **ptr, int base) {
     sum = 0;
 
     if (1 <= base && base <= 36) {
+        /* The largest sum that can take another digit, and the
+           largest digit it can take then. The smallest number
+           is one further from 0 than the largest one. */
+        cutoff = is_negative ? (unsigned long) LONG_MAX + 1 : LONG_MAX;
+        cutlim = cutoff % base;
+        cutoff /= base;
+
         while (c != '\0') {
             if ('0' <= c && c <= '9')
                 c -= '0';
@@ -103,19 +113,12 @@ strtol(const char *str, char **ptr, int base) {
             if (c >= base)
                 break;
 
-            new_sum = base * sum + c;
-            if (new_sum < sum) { /* overflow? */
-                __set_errno(ERANGE);
-
-                if (is_negative)
-                    result = LONG_MIN;
-                else
-                    result = LONG_MAX;
-
-                goto out;
-            }
-
-            sum = new_sum;
+            /* All the digits belong to the number, also those
+               behind an overflow. */
+            if (overflow || sum > cutoff || (sum == cutoff && c > cutlim))
+                overflow = TRUE;
+            else
+                sum = base * sum + c;
 
             str++;
 
@@ -129,10 +132,14 @@ strtol(const char *str, char **ptr, int base) {
     if (num_digits_converted == 0)
         goto out;
 
-    if (is_negative)
-        result = (-sum);
+    if (overflow) {
+        __set_errno(ERANGE);
+
+        result = is_negative ? LONG_MIN : LONG_MAX;
+    } else if (is_negative)
+        result = (long) (0 - sum);
     else
-        result = sum;
+        result = (long) sum;
 
     stop = str;
 

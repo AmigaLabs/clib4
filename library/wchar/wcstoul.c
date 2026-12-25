@@ -38,7 +38,7 @@ wcstoul(const wchar_t *nptr, wchar_t **endptr, int base) {
     } else if (c == L'+')
         c = *s++;
     if ((base == 0 || base == 16) &&
-        c == L'0' && (*s == L'x' || *s == L'X')) {
+        c == L'0' && (*s == L'x' || *s == L'X') && iswxdigit(s[1])) {
         c = s[1];
         s += 2;
         base = 16;
