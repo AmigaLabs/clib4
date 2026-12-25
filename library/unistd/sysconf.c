@@ -22,7 +22,7 @@ sysconf(int name) {
         case _SC_CLK_TCK:
             return CLK_TCK;
         case _SC_OPEN_MAX:
-            return FOPEN_MAX;
+            return MAX_OPEN_FILES;
         case _SC_THREAD_KEYS_MAX:
             return PTHREAD_KEYS_MAX;
         case _SC_PAGESIZE:

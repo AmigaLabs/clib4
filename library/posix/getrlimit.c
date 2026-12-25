@@ -4,6 +4,10 @@
 
 #include <sys/resource.h>
 
+#ifndef _STDIO_HEADERS_H
+#include "stdio_headers.h"
+#endif /* _STDIO_HEADERS_H */
+
 #ifndef _STDLIB_HEADERS_H
 #include "stdlib_headers.h"
 #endif /* _STDLIB_HEADERS_H */
@@ -57,8 +61,8 @@ getrlimit(int resource, struct rlimit *rlp) {
 
         case RLIM_NOFILE:
 
-            rlp->rlim_cur = RLIM_INFINITY;
-            rlp->rlim_max = RLIM_INFINITY;
+            rlp->rlim_cur = MAX_OPEN_FILES;
+            rlp->rlim_max = MAX_OPEN_FILES;
             break;
 
         case RLIM_STACK:    /* Return current stacksize. */

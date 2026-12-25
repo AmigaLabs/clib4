@@ -31,7 +31,7 @@ dup2(int file_descriptor1, int file_descriptor2) {
         goto out;
     }
 
-    if (file_descriptor2 < 0 || file_descriptor2 > OPEN_MAX) {
+    if (file_descriptor2 < 0 || file_descriptor2 >= MAX_OPEN_FILES) {
         __set_errno(EBADF);
         goto out;
     } else if (file_descriptor1 != file_descriptor2) {
