@@ -22,6 +22,14 @@ strtouq(const char *nptr, char **endptr, int base) {
     register u_quad_t qbase, cutoff;
     register int neg, any, cutlim;
 
+    if (base < 0 || base == 1 || base > 36) {
+        if (endptr != NULL)
+            *endptr = (char *) nptr;
+
+        __set_errno(EINVAL);
+        return 0;
+    }
+
     /*
      * See strtoq for comments as to the logic used.
      */

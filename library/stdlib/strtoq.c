@@ -26,6 +26,14 @@ strtoq(const char *nptr, char **endptr, register int base) {
     SHOWSTRING(nptr);
     SHOWVALUE(base);
 
+    if (base < 0 || base == 1 || base > 36) {
+        if (endptr != NULL)
+            *endptr = (char *) nptr;
+
+        __set_errno(EINVAL);
+        return 0;
+    }
+
     /*
      * Skip white space and pick up leading +/- sign if any.
      * If base is 0, allow 0x for hex and 0 for octal, else

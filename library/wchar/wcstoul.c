@@ -18,6 +18,14 @@ wcstoul(const wchar_t *nptr, wchar_t **endptr, int base) {
 
     ENTER();
 
+    if (base < 0 || base == 1 || base > 36) {
+        if (endptr != NULL)
+            *endptr = (wchar_t *) nptr;
+
+        __set_errno(EINVAL);
+        return 0;
+    }
+
     /*
      * See strtol for comments as to the logic used.
      */

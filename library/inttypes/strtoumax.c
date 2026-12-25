@@ -22,7 +22,7 @@ strtoumax(const char *str, char **ptr, int base) {
     SHOWPOINTER(ptr);
     SHOWVALUE(base);
 
-    assert(str != NULL && base >= 0);
+    assert(str != NULL);
 
     if (str == NULL) {
         SHOWMSG("invalid str parameter");
@@ -31,10 +31,10 @@ strtoumax(const char *str, char **ptr, int base) {
         goto out;
     }
 
-    if (base < 0) {
+    if (base < 0 || base == 1 || base > 36) {
         SHOWMSG("invalid base parameter");
 
-        __set_errno(ERANGE);
+        __set_errno(EINVAL);
         goto out;
     }
 
