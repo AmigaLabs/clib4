@@ -17,7 +17,9 @@ wcstod(const wchar_t *nptr, wchar_t **endptr) {
     double val;
     char *buf, *end;
     const wchar_t *wcp;
-    size_t len;
+    size_t len, nwc;
+    char tmp[8];
+    int saved_errno = errno;
 
     ENTER();
 
@@ -33,10 +35,20 @@ wcstod(const wchar_t *nptr, wchar_t **endptr) {
      * the input string contains a lot of text after the number
      * duplicates a lot of strtod()'s functionality and slows down the
      * most common cases.
+     *
+     * The text after the number may hold a character that the locale does
+     * not have. The conversion ends there, as no number has one.
      */
+    mbs = initial;
+    for (nwc = 0; nptr[nwc] != L'\0'; nwc++) {
+        if (wcrtomb(tmp, nptr[nwc], &mbs) == (size_t) - 1)
+            break;
+    }
+    __set_errno(saved_errno);
+
     wcp = nptr;
     mbs = initial;
-    if ((len = wcsnrtombs(NULL, &wcp, (size_t) - 1, 0, &mbs)) == (size_t) - 1) {
+    if ((len = wcsnrtombs(NULL, &wcp, nwc, 0, &mbs)) == (size_t) - 1) {
         if (endptr != NULL)
             *endptr = (wchar_t *) nptr;
         RETURN(0.0);
@@ -47,7 +59,8 @@ wcstod(const wchar_t *nptr, wchar_t **endptr) {
         return (0.0);
     }
     mbs = initial;
-    wcsnrtombs(buf, &wcp, (size_t) - 1, len + 1, &mbs);
+    wcsnrtombs(buf, &wcp, nwc, len + 1, &mbs);
+    buf[len] = '\0';
 
     /* Let strtod() do most of the work for us. */
     val = strtod(buf, &end);

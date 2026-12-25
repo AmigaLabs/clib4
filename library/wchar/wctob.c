@@ -10,17 +10,17 @@ int
 wctob(wint_t c) {
     mbstate_t mbs;
     int retval = 0;
-    char pwc;
+    char pwc[8]; /* up to 6 bytes in UTF-8 */
 
     /* Put mbs in initial state. */
     memset(&mbs, '\0', sizeof(mbs));
 
-    retval = _wctomb_r(&pwc, c, &mbs);
+    retval = _wctomb_r(pwc, c, &mbs);
 
     if (c == EOF || retval != 1) {
         return WEOF;
     }
     else {
-        return (int) pwc;
+        return (unsigned char) pwc[0];
     }
 }

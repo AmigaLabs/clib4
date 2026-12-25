@@ -17,7 +17,9 @@ _wctomb_r(char *s, wchar_t wchar, mbstate_t *state) {
         if (s == NULL)
             return 0; /* UTF-8 encoding is not state-dependent */
 
-        if (wchar <= 0x7f) {
+        if (wchar < 0) {
+            goto ilseq;
+        } else if (wchar <= 0x7f) {
             *s = wchar;
             return 1;
         } else if (wchar <= 0x7ff) {
@@ -27,7 +29,7 @@ _wctomb_r(char *s, wchar_t wchar, mbstate_t *state) {
         } else if (wchar <= 0xffff) {
             /* UTF-16 surrogates -- must not occur in normal UCS-4 data */
             if (wchar >= 0xd800 && wchar <= 0xdfff)
-                return -1;
+                goto ilseq;
 
             *s++ = 0xe0 | ((wchar & 0xf000) >> 12);
             *s++ = 0x80 | ((wchar & 0xfc0) >> 6);
@@ -55,7 +57,7 @@ _wctomb_r(char *s, wchar_t wchar, mbstate_t *state) {
             *s = 0x80 | (wchar & 0x3f);
             return 6;
         } else
-            return -1;
+            goto ilseq;
     } else if (!strcmp(__clib4->_current_locale, "C-SJIS")) {
         unsigned char char2 = (unsigned char) wchar;
         unsigned char char1 = (unsigned char) (wchar >> 8);
@@ -70,7 +72,7 @@ _wctomb_r(char *s, wchar_t wchar, mbstate_t *state) {
                 *s = (char) char2;
                 return 2;
             } else
-                return -1;
+                goto ilseq;
         }
     } else if (!strcmp(__clib4->_current_locale, "C-EUCJP")) {
         unsigned char char2 = (unsigned char) wchar;
@@ -86,7 +88,7 @@ _wctomb_r(char *s, wchar_t wchar, mbstate_t *state) {
                 *s = (char) char2;
                 return 2;
             } else
-                return -1;
+                goto ilseq;
         }
     } else if (!strcmp(__clib4->_current_locale, "C-JIS")) {
         int cnt = 0;
@@ -111,7 +113,7 @@ _wctomb_r(char *s, wchar_t wchar, mbstate_t *state) {
                 *s = (char) char2;
                 return cnt + 2;
             } else
-                return -1;
+                goto ilseq;
         } else {
             if (state->__state != 0) {
                 /* must switch from JIS to ASCII state */
@@ -129,9 +131,17 @@ _wctomb_r(char *s, wchar_t wchar, mbstate_t *state) {
     if (s == NULL)
         return 0;
 
-    /* otherwise we are dealing with a single byte character */
+    /* otherwise we are dealing with a single byte character, whose value is
+       the byte's (_mbtowc_r()): anything else is not in the locale's set */
+    if (wchar < 0 || wchar > 0xff)
+        goto ilseq;
+
     *s = (char) wchar;
     return 1;
+
+ilseq:
+    __set_errno(EILSEQ);
+    return -1;
 }
 
 int
@@ -141,7 +151,7 @@ wctomb(char *s, wchar_t wchar) {
 
     ENTER();
 
-    size_t ret = _wctomb_r(s, wchar, NULL);
+    size_t ret = _wctomb_r(s, wchar, &__CLIB4->wide_status->_wctomb_state);
     if (ret == (size_t) - 1) {
         RETURN(-1);
         return -1;
