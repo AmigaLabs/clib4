@@ -108,8 +108,24 @@ iso8601_calendar_week_and_year(int day, int month, int year, int *week_ptr, int 
         (*year_ptr) = year;
 }
 
+/* A name in the language of LOCALE; the C locale's NAME without a locale, and
+   where it has none: English is built in, and its strings may be empty. */
+static const char *
+locale_name(struct Locale *locale, uint32 id, const char *name) {
+    const char *str = NULL;
+
+    if (locale != NULL) {
+        DECLARE_LOCALEBASE();
+
+        str = GetLocaleStr(locale, id);
+    }
+
+    return (str != NULL && str[0] != '\0') ? str : name;
+}
+
+/* LOCALE gives the names of days and months and AM/PM; NULL is the C locale. */
 static void
-format_date(const char *format, const struct tm *tm, struct Hook *hook) {
+format_date(struct Locale *locale, const char *format, const struct tm *tm, struct Hook *hook) {
     int gmt_offset;
     int week_number;
     int year_number;
@@ -149,7 +165,7 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 assert(0 <= tm->tm_wday && tm->tm_wday <= 6);
 
                 if (0 <= tm->tm_wday && tm->tm_wday <= 6)
-                    str = __abbreviated_week_day_names[tm->tm_wday];
+                    str = locale_name(locale, ABDAY_1 + tm->tm_wday, __abbreviated_week_day_names[tm->tm_wday]);
                 else
                     str = "-";
 
@@ -162,7 +178,7 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 assert(0 <= tm->tm_wday && tm->tm_wday <= 6);
 
                 if (0 <= tm->tm_wday && tm->tm_wday <= 6)
-                    str = __week_day_names[tm->tm_wday];
+                    str = locale_name(locale, DAY_1 + tm->tm_wday, __week_day_names[tm->tm_wday]);
                 else
                     str = "-";
 
@@ -175,7 +191,7 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 assert(0 <= tm->tm_mon && tm->tm_mon <= 11);
 
                 if (0 <= tm->tm_mon && tm->tm_mon <= 11)
-                    str = __abbreviated_month_names[tm->tm_mon];
+                    str = locale_name(locale, ABMON_1 + tm->tm_mon, __abbreviated_month_names[tm->tm_mon]);
                 else
                     str = "-";
 
@@ -188,7 +204,7 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 assert(0 <= tm->tm_mon && tm->tm_mon <= 11);
 
                 if (0 <= tm->tm_mon && tm->tm_mon <= 11)
-                    str = __month_names[tm->tm_mon];
+                    str = locale_name(locale, MON_1 + tm->tm_mon, __month_names[tm->tm_mon]);
                 else
                     str = "";
 
@@ -198,7 +214,7 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 /* Locale specific date and time ("%a %b %e %T %Y"). */
             case 'c':
 
-                format_date("%a %b %e %T %Y", tm, hook);
+                format_date(locale, "%a %b %e %T %Y", tm, hook);
                 break;
 
                 /* The year divided by 100 and truncated ("20" for 2026; C99). */
@@ -219,7 +235,7 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 /* Date ("12/31/00"; C99) */
             case 'D':
 
-                format_date("%m/%d/%y", tm, hook);
+                format_date(locale, "%m/%d/%y", tm, hook);
                 break;
 
                 /* Day of the month with a leading space rather than a zero (" 1"-"31"; C99). */
@@ -237,7 +253,7 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 /* ISO 8601 date format ("2005-05-14"; C99). */
             case 'F':
 
-                format_date("%Y-%m-%d", tm, hook);
+                format_date(locale, "%Y-%m-%d", tm, hook);
                 break;
 
                 /* The last two digits of the week-based year ("00"-"99"; C99). */
@@ -268,7 +284,7 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 /* Abbreviated month name ("Jan"; C99). */
             case 'h':
 
-                format_date("%b", tm, hook);
+                format_date(locale, "%b", tm, hook);
                 break;
 
                 /* Hour ("00"-"23"). */
@@ -330,19 +346,24 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
 
                 assert(0 <= tm->tm_hour && tm->tm_hour <= 23);
 
-                store_string_via_hook((tm->tm_hour < 12) ? "AM" : "PM", 2, hook);
+                if (tm->tm_hour < 12)
+                    str = locale_name(locale, AM_STR, "AM");
+                else
+                    str = locale_name(locale, PM_STR, "PM");
+
+                store_string_via_hook(str, -1, hook);
                 break;
 
                 /* 12 hour clock time (C99). */
             case 'r':
 
-                format_date("%I:%M:%S %p", tm, hook);
+                format_date(locale, "%I:%M:%S %p", tm, hook);
                 break;
 
                 /* Locale-specific time (C99). */
             case 'R':
 
-                format_date("%H:%M", tm, hook);
+                format_date(locale, "%H:%M", tm, hook);
                 break;
 
                 /* Seconds ("00"-"59"). */
@@ -363,7 +384,7 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 /* ISO 8601 time format ("23:59:59"; C99). */
             case 'T':
 
-                format_date("%H:%M:%S", tm, hook);
+                format_date(locale, "%H:%M:%S", tm, hook);
                 break;
 
                 /* ISO 8601 week day number ("1"-"7"; 1 is Monday; C99). */
@@ -416,13 +437,13 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
                 /* Locale-specific date ("%m/%d/%y"). */
             case 'x':
 
-                format_date("%m/%d/%y", tm, hook);
+                format_date(locale, "%m/%d/%y", tm, hook);
                 break;
 
                 /* Locale-specific time ("%T"). */
             case 'X':
 
-                format_date("%T", tm, hook);
+                format_date(locale, "%T", tm, hook);
                 break;
 
                 /* The last two digits of the year ("00"-"99"). */
@@ -488,6 +509,26 @@ format_date(const char *format, const struct tm *tm, struct Hook *hook) {
     }
 }
 
+/* The DateStamp of the date and time in TM, taken as they are: no time zone
+   comes into it. FALSE if a field is out of its range, or the year is one
+   that this does not leave to FormatDate(): the days of a DateStamp count
+   from 1 January 1978. */
+static BOOL
+tm_to_datestamp(const struct tm *tm, struct DateStamp *ds) {
+    if (tm->tm_year < 78 || tm->tm_year > 137 ||
+        tm->tm_mon < 0 || tm->tm_mon > 11 || tm->tm_mday < 1 || tm->tm_mday > 31 ||
+        tm->tm_hour < 0 || tm->tm_hour > 23 || tm->tm_min < 0 || tm->tm_min > 59 ||
+        tm->tm_sec < 0 || tm->tm_sec > 59)
+        return FALSE;
+
+    ds->ds_Days = __calculate_days_per_date(tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday) -
+                  __calculate_days_per_date(1978, 1, 1);
+    ds->ds_Minute = 60 * tm->tm_hour + tm->tm_min;
+    ds->ds_Tick = tm->tm_sec * TICKS_PER_SECOND;
+
+    return TRUE;
+}
+
 size_t
 strftime(char *s, size_t maxsize, const char *format, const struct tm *tm) {
     size_t result = 0;
@@ -514,6 +555,9 @@ strftime(char *s, size_t maxsize, const char *format, const struct tm *tm) {
     if (maxsize > 0) {
         struct format_hook_data data;
         struct Hook hook;
+        struct Locale *locale;
+        struct DateStamp ds;
+        BOOL use_locale = FALSE;
 
         data.len = 0;
         data.buffer = s;
@@ -526,30 +570,26 @@ strftime(char *s, size_t maxsize, const char *format, const struct tm *tm) {
         __locale_lock(__clib4);
 
         /* Try to use the locale.library date/time conversion function. */
-        if (__clib4->__locale_table[LC_TIME] != NULL) {
-            struct DateStamp ds;
-            struct tm tm_copy;
-            time_t time_value;
+        locale = __clib4->__locale_table[LC_TIME];
+        if (locale != NULL) {
+            use_locale = tm_to_datestamp(tm, &ds);
+            if (!use_locale && tm->tm_year >= 78 && tm->tm_year <= 137) {
+                /* Fields out of their range: mktime() works out the date they
+                   stand for. Not for other years: mktime() may not be able to
+                   give their dates. */
+                struct tm tm_copy = (*tm);
 
-            tm_copy = (*tm);
-
-            time_value = mktime(&tm_copy);
-            if (time_value == (time_t) - 1) {
-                SHOWMSG("invalid time");
-                goto out;
+                if (mktime(&tm_copy) != (time_t) -1)
+                    use_locale = tm_to_datestamp(&tm_copy, &ds);
             }
+        }
 
-            /* Convert the number of seconds into a DateStamp, as to be
-               submitted to the FormatDate() function below. */
-            if (CANNOT __convert_time_to_datestamp(time_value, &ds)) {
-                SHOWMSG("time conversion to datestamp failed");
-                goto out;
-            }
-
+        if (use_locale) {
             assert(LocaleBase != NULL);
 
-            FormatDate(__clib4->__locale_table[LC_TIME], (STRPTR) format, &ds, &hook);
+            FormatDate(locale, (STRPTR) format, &ds, &hook);
         } else {
+            /* No locale, or a date FormatDate() cannot be given */
             struct tm copy_tm;
 
             /* Fill in the week day if it's not in proper range. */
@@ -563,7 +603,7 @@ strftime(char *s, size_t maxsize, const char *format, const struct tm *tm) {
                 tm = &copy_tm;
             }
 
-            format_date(format, tm, &hook);
+            format_date(locale, format, tm, &hook);
         }
 
         __locale_unlock(__clib4);
