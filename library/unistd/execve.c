@@ -588,9 +588,12 @@ out:
     if (arg_string != NULL)
         free(arg_string);
 
-    /* If things went well, we can actually quit now. */
-    if (success)
+    /* If things went well, we can actually quit now. A break signal that is left was meant for
+       the program that has ended. */
+    if (success) {
+        SetSignal(0, SIGBREAKF_CTRL_C);
         __execve_exit(result);
+    }
 
     /* Just in case somebody wants to quit... */
     __check_abort();
