@@ -1149,7 +1149,7 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                                  * which says nothing about any other descriptor. */
                                 else if (FLAG_IS_SET(fd->fd_Flags, FDF_POLL) && i == STDIN_FILENO &&
                                          FLAG_IS_SET(fd->fd_Flags, FDF_STDIO)) {
-                                    if (WaitForChar(Input(), 1)) {
+                                    if (WaitForChar(fd->fd_File, 1)) {
                                         got_input = TRUE;
                                     }
                                 }
@@ -1180,17 +1180,9 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                                 }
                                 /* Does this one have input? */
                                 else if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_INTERACTIVE)) {
-                                    if (i == STDIN_FILENO) {
-                                        /* For STDIN stream, ask input. */
-                                        if (WaitForChar(Input(), 1)) {
-                                            got_input = TRUE;
-                                        }
-                                    }
-                                    else {
-                                        /* For an interactive stream, we simply ask. */
-                                        if (WaitForChar(fd->fd_File, 1)) {
-                                            got_input = TRUE;
-                                        }
+                                    /* For an interactive stream, we simply ask. */
+                                    if (WaitForChar(fd->fd_File, 1)) {
+                                        got_input = TRUE;
                                     }
                                 } else {
                                     struct ExamineData *fib;
@@ -1411,12 +1403,11 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                 if (fd != NULL) {
                     if (file_read_fds != NULL && FD_ISSET(i, file_read_fds)) {
                         if (FLAG_IS_SET(fd->fd_Flags, FDF_READ)) {
-                            BPTR readFile = i == STDIN_FILENO ? Input() : fd->fd_File;
 #ifdef SOCKET_DEBUG
                             SHOWVALUE(FLAG_IS_SET(fd->fd_Flags, FDF_TERMIOS));
 #endif
                             /* The tests below count a POLL descriptor, and a NON_BLOCKING
-                             * one that is not TERMIOS, as readable at once. */
+                             * one, as readable at once, if it is no console. */
                             BOOL ready_before = FLAG_IS_SET(fd->fd_Flags, FDF_POLL) ||
                                                 (FLAG_IS_SET(fd->fd_Flags, FDF_NON_BLOCKING) && FLAG_IS_CLEAR(fd->fd_Flags, FDF_TERMIOS));
                             enum pipe_input pipe_state = FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) ?
@@ -1429,40 +1420,28 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                                 if (pipe_state == PIPE_INPUT_READY || pipe_state == PIPE_INPUT_NO_WRITER)
                                     got_input = TRUE;
                             }
-                            /* Check first if this is a POLL/TERMIOS FD
-                             * In this case don't wait for char
-                            */
-                            else if (FLAG_IS_SET(fd->fd_Flags, FDF_POLL)) {
-#ifdef SOCKET_DEBUG
-                                SHOWVALUE("FLAG_IS_SET(fd->fd_Flags, FDF_POLL)");
-#endif
-                                got_input = TRUE;
-                            }
-                            else if (FLAG_IS_SET(fd->fd_Flags, FDF_TERMIOS)) {
-#ifdef SOCKET_DEBUG
-                                SHOWVALUE("FLAG_IS_SET(fd->fd_Flags, FDF_TERMIOS");
-#endif
-                                struct termios *tios = fd->fd_Aux;
-
-                                if (WaitForChar(readFile, 1)) {
-                                    got_input = TRUE;
-                                }
-                            }
-                            else if (FLAG_IS_SET(fd->fd_Flags, FDF_NON_BLOCKING)) {
-#ifdef SOCKET_DEBUG
-                                SHOWVALUE("FLAG_IS_SET(fd->fd_Flags, FDF_NON_BLOCKING");
-                                SHOWVALUE(i);
-#endif
-                                got_input = TRUE;
-                            }
-                            else if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_INTERACTIVE)) {
+                            /* A console is asked first, also for poll() and with the
+                             * NON_BLOCKING flag that stdin gets here: it is readable with a
+                             * key in raw mode, and with a complete line in cooked mode. One
+                             * that cannot answer counts as readable, as in read(). */
+                            else if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_INTERACTIVE) || FLAG_IS_SET(fd->fd_Flags, FDF_TERMIOS)) {
 #ifdef SOCKET_DEBUG
                                 SHOWVALUE("FLAG_IS_SET(fd->fd_Flags, FDF_IS_INTERACTIVE");
                                 SHOWVALUE(i);
 #endif
-                                if (WaitForChar(readFile, 1)) {
+                                SetIoErr(0);
+                                if (WaitForChar(fd->fd_File, 1) || IoErr() != 0) {
                                     got_input = TRUE;
                                 }
+                            }
+                            /* Anything else that poll() watches, or that is NON_BLOCKING, is
+                             * readable at once. */
+                            else if (FLAG_IS_SET(fd->fd_Flags, FDF_POLL) || FLAG_IS_SET(fd->fd_Flags, FDF_NON_BLOCKING)) {
+#ifdef SOCKET_DEBUG
+                                SHOWVALUE("FLAG_IS_SET(fd->fd_Flags, FDF_POLL | FDF_NON_BLOCKING)");
+                                SHOWVALUE(i);
+#endif
+                                got_input = TRUE;
                             } else {
 #ifdef SOCKET_DEBUG
                                 SHOWVALUE("FLAG_IS_SET(fd->fd_Flags, FDF_IS_INTERACTIVE");
