@@ -14,7 +14,6 @@ int64_t
 __socket_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *fam) {
     struct ExamineData *fib;
     BOOL is_aliased;
-    BOOL is_stdio = FALSE;
     BOOL fd_locked = FALSE;
     int result;
     int param;
@@ -90,22 +89,18 @@ __socket_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_action_me
                     }
                     result = __CloseSocket(fd->fd_Socket);
                 }
-            } else {
-                /* FDF_STDIO is set — this is a STDIO fd. */
-                is_stdio = TRUE;
             }
+            /* The socket of a standard stream is not ours to close */
             if (fd_locked) {
                 __fd_unlock(fd);
                 fd_locked = FALSE;
             }
 
-            if (NOT is_aliased && !is_stdio)
+            if (NOT is_aliased)
                 __delete_mutex(fd->fd_Lock);
 
-            if (!is_stdio) {
-                memset(fd, 0, sizeof(*fd));
-                fd = NULL;
-            }
+            memset(fd, 0, sizeof(*fd));
+            fd = NULL;
             break;
         case file_action_seek:
             SHOWMSG("file_action_seek");
