@@ -19,11 +19,18 @@ preadv(int file_descriptor, const struct iovec *iov, int vec_count, off_t offset
     off_t saved_offset;
     ssize_t result;
     int saved_errno;
+    int error;
 
     /* Checked here, not left to lseek(): clib4's lseek clamps a negative
      * position to 0 instead of failing. */
     if (offset < 0) {
         errno = EINVAL;
+        return -1;
+    }
+
+    error = __check_iovec(iov, vec_count);
+    if (error != 0) {
+        errno = error;
         return -1;
     }
 
