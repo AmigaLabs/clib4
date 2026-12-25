@@ -49,8 +49,14 @@ static void __exit_clib4_so(void) {
     }
 }
 
-static void (*__init_clib4_so_ctor)(void) __attribute__((used, section(".ctors"))) = __init_clib4_so;
-static void (*__exit_clib4_so_dtor)(void) __attribute__((used, section(".dtors"))) = __exit_clib4_so;
+/*
+ * The other constructors in libc.so call the library through IClib4, so this one has to run
+ * before them, and its destructor after the others. Constructors run from the last one to the
+ * first and destructors from the first to the last, and the linker puts the section with the
+ * highest number last.
+ */
+static void (*__init_clib4_so_ctor)(void) __attribute__((used, section(".ctors.65535"))) = __init_clib4_so;
+static void (*__exit_clib4_so_dtor)(void) __attribute__((used, section(".dtors.65535"))) = __exit_clib4_so;
 static void (*__init_clib4_so_arr)(void) __attribute__((used, section(".init_array"))) = __init_clib4_so;
 static void (*__exit_clib4_so_fini)(void) __attribute__((used, section(".fini_array"))) = __exit_clib4_so;
 
