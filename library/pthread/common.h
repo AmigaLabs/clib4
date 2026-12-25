@@ -126,6 +126,12 @@ typedef struct {
 	struct TimeRequest timerIO;
 	BOOL timerOpen;
 
+	/* For the end of the threads at exit, see below */
+	volatile BOOL waiting;         /* waits in the library */
+	pthread_cond_t *cond;          /* in a condition wait, with its waiter */
+	CondWaiter *cond_waiter;
+	BOOL runs_nothing;             /* ends without cleanup handlers and TLS destructors */
+
 	/* A caller-given stack: the StackSwap structure, kept here and not on the stack it swaps away from */
 	struct StackSwapStruct swap;
 #if defined(CLIBMUT_SETJMPOUT)
@@ -175,6 +181,49 @@ int MutexIsMine(pthread_mutex_t *mutex);
 #define MUTEX_KIND(m)   ((m)->kind & 0xff)
 #define MUTEX_NEST_ONE  0x100
 void MutexTaken(pthread_mutex_t *mutex, int wasMine);
+/*
+ * exit() cancels the threads and gives them a moment to end, or to finish what
+ * they do. Those still there after that are ended together as soon as all of
+ * them wait in the library at the same time: in a sleep, a socket call, a
+ * condition wait or for a lock. Then none is left that could need a lock which
+ * another one has, so it does not matter what they hold. Until then nothing
+ * changes for them: each wait goes on, and returns, as at any other time.
+ */
+
+/* Set from the start of that, and while the exit waits for the threads left. */
+extern volatile BOOL __pthread_exit_runs;
+extern volatile BOOL __pthread_exit_ends;
+/* Is clib4.library this version or a later one? Read from the interface the
+ * program uses: opening the library here is not safe on its way out. */
+BOOL __pthread_library_is(UWORD version, UWORD revision);
+/* Around each wait of a thread; inf can be NULL. __pthread_wait_end() returns
+ * TRUE if the thread is to end: it gives back what others could still need, and
+ * calls __pthread_end_now(). Until then __pthread_wait_over() tells a loop. */
+void __pthread_wait_begin(ThreadInfo *inf);
+BOOL __pthread_wait_end(ThreadInfo *inf);
+BOOL __pthread_wait_over(void);
+void __pthread_end_now(ThreadInfo *inf);
+/* Takes a waiter off the condition's list, unless a signal already did. */
+void __pthread_cond_unlink(pthread_cond_t *cond, CondWaiter *waiter);
+/* The main thread's: is a thread left? The second one also ends them when they
+ * all wait. */
+BOOL __pthread_any_left(void);
+BOOL __pthread_exit_tick(void);
+void __pthread_exit_begins(void);
+void __pthread_exit_over(void);
+/* exit() in a cleanup handler or a TLS destructor: the thread ends without the
+ * rest of them. Returns if the calling thread is not in one. */
+void __pthread_leave_handler(ThreadInfo *inf);
+int __pthread_thread_wait(int op);
+/* Lets go the stdio locks of a thread that ends inside the library, so that
+ * the main thread can still flush and close the files. */
+void __pthread_release_stdio(void);
+
+/* The first clib4.library whose struct _clib4 has __thread_wait_hook: a write
+ * to it in an older one would land past the end of the structure. */
+#define WAIT_HOOK_VERSION       2
+#define WAIT_HOOK_REVISION      8
+
 ThreadInfo *GetThreadInfo(pthread_t thread);
 ThreadInfo *GetCurrentThreadInfo();
 pthread_t GetThreadSlot(struct Task *task);
@@ -187,6 +236,7 @@ int _pthread_mutex_lazy_init(pthread_mutex_t *mutex);
 void _pthread_cond_lazy_init(pthread_cond_t *cond);
 void _pthread_rwlock_lazy_init(pthread_rwlock_t *lock);
 int _pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr, BOOL staticinit);
+void _pthread_obtain_sema(struct SignalSemaphore *sema, int shared);
 int _pthread_obtain_sema_timed(struct SignalSemaphore *sema, const struct timespec *abstime, int shared);
 int _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *abstime, BOOL relative);
 int _pthread_cond_broadcast(pthread_cond_t *cond, BOOL onlyfirst);

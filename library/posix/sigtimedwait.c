@@ -81,6 +81,7 @@ sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *timeou
     BOOL timer_sent = FALSE;
     BOOL timed_out = FALSE;
     BOOL interrupted = FALSE;
+    BOOL ends = FALSE;
     int8 wait_signal = -1;
     uint32 mask, newly_blocked, kill_wake;
     int sig = 0, error = 0, this;
@@ -175,7 +176,12 @@ sigtimedwait(const sigset_t *set, siginfo_t *info, const struct timespec *timeou
             break;
         }
 
+        __thread_wait_f(__clib4, THREAD_WAITS);
         signals = Wait(waiter.sw_Signal | SIGBREAKF_CTRL_C | kill_wake | (tr != NULL ? 1U << timer_port->mp_SigBit : 0));
+
+        ends = (BOOL) __thread_wait_f(__clib4, THREAD_WAITED);
+        if (ends)
+            break;
 
         if (tr != NULL && (signals & (1U << timer_port->mp_SigBit)) && CheckIO((struct IORequest *) tr) != NULL) {
             WaitIO((struct IORequest *) tr);
@@ -225,6 +231,9 @@ out:
         SetSignal(0, 1U << wait_signal);
         FreeSignal(wait_signal);
     }
+
+    if (ends)
+        __thread_wait_f(__clib4, THREAD_ENDS);
 
     /* The handler of the signal that ended the wait runs once everything
        this call allocated is given back: it may longjmp() */

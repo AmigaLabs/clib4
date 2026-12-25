@@ -65,9 +65,14 @@ pthread_exit(void *value_ptr) {
 	inf->status = THREAD_STATE_TERMINATING;
 	inf->ret = value_ptr;
 
+	if (inf->runs_nothing)
+		__pthread_release_stdio();
+
 	// execute the clean-up handlers
 	while ((handler = (CleanupHandler *)RemTail((struct List *)&inf->cleanup))) {
-		if (handler->routine)
+		/* Ended with all the others: a handler could wait for one of them
+		 * (POSIX: exit() runs none) */
+		if (handler->routine && !inf->runs_nothing)
 			handler->routine(handler->arg);
 		free(handler);
 	}

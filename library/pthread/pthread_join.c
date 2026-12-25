@@ -116,7 +116,14 @@ pthread_join(pthread_t thread, void **value_ptr) {
 
             /* Target still running - block until signaled */
             D(("pthread_join[%ld]: Going to Wait() for signal mask=0x%lx\n", thread, (unsigned long)me->join_signal_mask));
+            __pthread_wait_begin(me);
             uint32_t sigs = Wait(me->join_signal_mask | me->cancel_signal_mask | break_mask);
+            if (__pthread_wait_end(me)) {
+                MutexObtain(thread_sem);
+                Remove((struct Node *)&me->join_node);
+                MutexRelease(thread_sem);
+                __pthread_end_now(me);
+            }
             D(("pthread_join[%ld]: Wait() returned, sigs=0x%lx\n", thread, (unsigned long)sigs));
 
             if (sigs & break_mask) {

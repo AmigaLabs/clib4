@@ -22,6 +22,7 @@ freopen(const char *filename, const char *mode, FILE *stream) {
     int file_descriptor;
     ULONG file_flags = 0;
     int saved_flags;
+    struct SignalSemaphore *lock;
 
     if (mode == NULL || stream == NULL) {
         __set_errno_r(__clib4, EFAULT);
@@ -105,7 +106,8 @@ freopen(const char *filename, const char *mode, FILE *stream) {
     if (FLAG_IS_SET(open_mode, O_APPEND))
         SET_FLAG(file_flags, IOBF_APP);
 
-    fp->iob_Flags = file_flags;
+    /* The lock stays noted: without the flag, funlockfile() would not release it */
+    fp->iob_Flags = file_flags | (fp->iob_Flags & IOBF_LOCKED);
     fp->iob_Flags2 = 0;
     memset(&fp->iob_mbState, 0, sizeof(_mbstate_t));
 
@@ -142,9 +144,18 @@ freopen(const char *filename, const char *mode, FILE *stream) {
     return (FILE *) fp;
 
 fail:
-    /* Mark the stream as no longer in use. */
-    CLEAR_FLAG(fp->iob_Flags, IOBF_IN_USE);
     fp->iob_Descriptor = -1;
-    __funlockfile_r(__clib4, stream);
+    /* Mark the stream as no longer in use. funlockfile() does nothing for
+       such a stream, so the lock is released here. Another thread's fopen()
+       may take the stream as soon as the flag is clear: that comes last, and
+       the lock is the one read before. */
+    lock = fp->iob_Lock;
+    if (lock != NULL && lock->ss_NestCount <= 1) {
+        fp->iob_TaskLock = NULL;
+        CLEAR_FLAG(fp->iob_Flags, IOBF_LOCKED);
+    }
+    CLEAR_FLAG(fp->iob_Flags, IOBF_IN_USE);
+    if (lock != NULL)
+        ReleaseSemaphore(lock);
     return NULL;
 }

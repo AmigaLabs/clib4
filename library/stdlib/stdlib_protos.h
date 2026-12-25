@@ -164,6 +164,36 @@ __check_abort_f(struct _clib4 *__clib4) {
 	}
 }
 
+/* What struct _clib4's __thread_wait_hook is told or asked by the calling
+ * thread. It does nothing and answers FALSE for the main thread, a task that
+ * libpthread did not start and a thread that is already ending.
+ *
+ * exit() ends the threads that its cancel did not end when all of them wait
+ * in the library at the same time: then none is left that could still do
+ * something. They are woken with SIGBREAKF_CTRL_C, and only then, so a wait
+ * that is not the end of its thread is never cut short. */
+#define THREAD_WAITS   0    /* begins to wait */
+#define THREAD_WAITED  1    /* waits no more: TRUE if the thread is to end */
+#define THREAD_ENDS    2    /* ends the thread, does not return: after THREAD_WAITED said so */
+#define THREAD_EXITS   3    /* called exit(): while the main thread does as well, does not return */
+#define THREAD_LEFT    4    /* is it one that the exit has not ended so far? */
+#define THREAD_CANCELLED 5  /* was it cancelled, with the signal that SIGALRM has too? */
+
+CLIB4_INLINE int
+__thread_wait_f(struct _clib4 *__clib4, int op) {
+	int (*hook)(int) = __clib4->__thread_wait_hook;
+
+	return (hook != NULL && (struct Task *)__clib4->self != (IExec->FindTask)(NULL)) ? hook(op) : FALSE;
+}
+
+/* At the end of a call that waited, where it holds nothing any more, and
+ * before __check_abort_f(), which would pass the break to the main thread. */
+CLIB4_INLINE void
+__thread_waited_f(struct _clib4 *__clib4) {
+	if (__thread_wait_f(__clib4, THREAD_WAITED))
+		__thread_wait_f(__clib4, THREAD_ENDS);
+}
+
 CLIB4_INLINE void
 __check_abort(void) {
     struct _clib4 *__clib4 = __CLIB4;

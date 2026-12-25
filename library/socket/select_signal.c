@@ -814,6 +814,7 @@ select_check_abort(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *fil
 int
 __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, struct timeval *timeout, ULONG *signal_mask_ptr) {
     BOOL cancel_pending = FALSE;
+    BOOL ends = FALSE;
     fd_set *backup_socket_read_fds = NULL;
     fd_set *backup_socket_write_fds = NULL;
     fd_set *backup_socket_except_fds = NULL;
@@ -1277,7 +1278,13 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                  * of the loop so that data available on the very first iteration
                  * is returned without an unnecessary 1-tick wait. A pipe of
                  * ours that gets data or loses its writer ends the wait early. */
+                __thread_wait_f(__clib4, THREAD_WAITS);
                 select_waiter_wait(__clib4, &sw, backup_file_read_fds, total_file_fd);
+                ends = (BOOL) __thread_wait_f(__clib4, THREAD_WAITED);
+                if (ends) {
+                    result = -1;
+                    break;
+                }
 
                 /* A signal caught meanwhile ends the wait (^C is taken at the
                    top of the next pass, by select_check_abort()) */
@@ -1320,7 +1327,13 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                 result = -1;
                 break_mask = 0;
             } else {
+                __thread_wait_f(__clib4, THREAD_WAITS);
                 result = __WaitSelect(total_socket_fd, socket_read_fds, socket_write_fds, socket_except_fds, (struct timeval *) timeout, &break_mask);
+                ends = (BOOL) __thread_wait_f(__clib4, THREAD_WAITED);
+                if (ends) {
+                    result = -1;
+                    goto out;
+                }
                 if ((result < 0 && __get_errno() == EINTR) || FLAG_IS_SET(break_mask, __clib4->__break_signal_mask)) {
                     SetSignal(__clib4->__break_signal_mask, __clib4->__break_signal_mask);
                     handled = select_check_abort(__clib4, &sw, backup_file_read_fds, total_file_fd);
@@ -1517,7 +1530,13 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
             /* Delay a tick to avoid busy-waiting. Placed at the end so that
              * data available on the first iteration is returned immediately.
              * A pipe of ours that gets data or loses its writer ends it early. */
+            __thread_wait_f(__clib4, THREAD_WAITS);
             select_waiter_wait(__clib4, &sw, backup_file_read_fds, total_file_fd);
+            ends = (BOOL) __thread_wait_f(__clib4, THREAD_WAITED);
+            if (ends) {
+                result = -1;
+                break;
+            }
 
             /* A signal caught meanwhile ends the wait (^C is taken at the
                top of the next pass, by select_check_abort()) */
@@ -1577,6 +1596,8 @@ out:
     free_fd_set(__clib4, backup_file_read_fds);
     free_fd_set(__clib4, backup_file_write_fds);
 
+    if (ends)
+        __thread_wait_f(__clib4, THREAD_ENDS);
     /* A cancelled thread ends here, with nothing left allocated. */
     if (cancel_pending && __clib4->__thread_testcancel_hook != NULL)
         __clib4->__thread_testcancel_hook();

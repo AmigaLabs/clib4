@@ -16,12 +16,20 @@ int pause(void) {
 	uint32 signals;
 
 	SetSignal(0, wait_mask);
+	/* After the clear, so that a request whose break came just before it is
+	   not lost: exit() on another thread or in a SIGALRM handler */
+	if (__clib4->__exit_requested && (struct Task *) __clib4->self == FindTask(NULL)) {
+		__clib4->__exit_requested = FALSE;
+		_exit(__clib4->__exit_value);
+	}
 	for (;;) {
 		/* Also one that came before the bit was cleared */
 		if (__kill_deliver(__clib4, 0, TRUE))
 			break;
 
+		__thread_wait_f(__clib4, THREAD_WAITS);
 		signals = Wait(wait_mask);
+		__thread_waited_f(__clib4);
 		if (signals & SIGBREAKF_CTRL_C) {
 			/* exit() on another thread, or in a SIGALRM handler (on the timer
 			   process): leave with its value, not as a ^C break */
