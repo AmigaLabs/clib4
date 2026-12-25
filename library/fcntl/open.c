@@ -93,6 +93,7 @@ __open_r(struct _clib4 *__clib4, const char *path_name, int open_flag, ... /* mo
             }
 
             FreeDosObject(DOS_EXAMINEDATA, fib);
+            fib = NULL;
         }
     }
 
