@@ -153,11 +153,12 @@ struct sockaddr
 /* Structure large enough to hold any socket address (with the historical exception of AF_UNIX).  */
 #define _SS_MAXSIZE 128
 #define _SS_ALIGNSIZE (sizeof(signed long long))
-#define _SS_PAD1SIZE (_SS_ALIGNSIZE - sizeof (short))
-#define _SS_PAD2SIZE (_SS_MAXSIZE - (sizeof (short) + _SS_PAD1SIZE + _SS_ALIGNSIZE))
+#define _SS_PAD1SIZE (_SS_ALIGNSIZE - (sizeof (unsigned char) + sizeof (sa_family_t)))
+#define _SS_PAD2SIZE (_SS_MAXSIZE - (sizeof (unsigned char) + sizeof (sa_family_t) + _SS_PAD1SIZE + _SS_ALIGNSIZE))
 
 struct sockaddr_storage {
-        short ss_family;
+        unsigned char ss_len;		/* total length, as in struct sockaddr */
+        sa_family_t ss_family;		/* address family */
         char __ss_pad1[_SS_PAD1SIZE];
         signed long long __ss_align;
         char __ss_pad2[_SS_PAD2SIZE];
