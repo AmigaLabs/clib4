@@ -22,39 +22,6 @@ static void out_putwc(wchar_t wc, FOut *_out);
 static int out_printf(struct _clib4 *__clib4, FOut *_out, const char *format, ...);
 static int getint(wchar_t **s);
 
-size_t
-wstring_wstocs(char dst[], size_t dsz, const wchar_t *src, size_t ssz) {
-    if (!src) {
-        __set_errno(EINVAL);
-        return 0U;
-    }
-
-    ssz = ((!ssz) ? wcslen(src) : ssz);
-    if (dsz == 0) return 0U;
-    dsz = (((ssz * sizeof(wchar_t)) >= dsz) ? (dsz - 1) : dsz);
-    if ((dsz = wcstombs(dst, src, dsz)) == 0) {
-        return 0U;
-    }
-    dst[dsz] = '\0';
-    return dsz;
-}
-
-size_t
-wstring_cstows(wchar_t dst[], size_t dsz, const char *src, size_t ssz) {
-    if (!src) {
-        __set_errno(EINVAL);
-        return 0U;
-    }
-
-    ssz = ((!ssz) ? strlen(src) : ssz);
-    dsz = ((ssz >= dsz) ? (dsz - 1) : dsz);
-    if ((dsz = mbstowcs(dst, src, dsz)) == 0) {
-        return 0U;
-    }
-    dst[dsz] = L'\0';
-    return dsz;
-}
-
 int
 __wc_indelim(wchar_t wc, const wchar_t *delim) {
     while (*delim) {

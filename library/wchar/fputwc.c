@@ -10,7 +10,7 @@
 
 wint_t
 fputwc(wchar_t wc, FILE *fp) {
-    char buf[8] = {0}; /* up to 6 bytes in UTF-8; MB_LEN_MAX is 1 */
+    char buf[8] = {0}; /* up to 5 bytes in C-JIS; MB_LEN_MAX is 1 */
     size_t i, len;
 
     ENTER();

@@ -123,7 +123,5 @@ int wprintf_core(struct _clib4 *__clib4, FOut *f, const wchar_t *fmt, va_list *a
 void out_init_buffer(FOut *out, wchar_t *buffer, size_t buffer_size);
 int out_overflow(FOut *_out);
 int __wc_indelim(wchar_t wc, const wchar_t *delim);
-size_t wstring_wstocs(char dst[], size_t dsz, const wchar_t *src, size_t ssz);
-size_t wstring_cstows(wchar_t dst[], size_t dsz, const char *src, size_t ssz);
 
 #endif

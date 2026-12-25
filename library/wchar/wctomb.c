@@ -35,27 +35,12 @@ _wctomb_r(char *s, wchar_t wchar, mbstate_t *state) {
             *s++ = 0x80 | ((wchar & 0xfc0) >> 6);
             *s = 0x80 | (wchar & 0x3f);
             return 3;
-        } else if (wchar >= 0x10000 && wchar <= 0x1fffff) {
+        } else if (wchar <= 0x10ffff) {
             *s++ = 0xf0 | ((wchar & 0x1c0000) >> 18);
             *s++ = 0x80 | ((wchar & 0x3f000) >> 12);
             *s++ = 0x80 | ((wchar & 0xfc0) >> 6);
             *s = 0x80 | (wchar & 0x3f);
             return 4;
-        } else if (wchar >= 0x200000 && wchar <= 0x3ffffff) {
-            *s++ = 0xf8 | ((wchar & 0x3000000) >> 24);
-            *s++ = 0x80 | ((wchar & 0xfc0000) >> 18);
-            *s++ = 0x80 | ((wchar & 0x3f000) >> 12);
-            *s++ = 0x80 | ((wchar & 0xfc0) >> 6);
-            *s = 0x80 | (wchar & 0x3f);
-            return 5;
-        } else if (wchar >= 0x4000000 && wchar <= 0x7fffffff) {
-            *s++ = 0xfc | ((wchar & 0x40000000) >> 30);
-            *s++ = 0x80 | ((wchar & 0x3f000000) >> 24);
-            *s++ = 0x80 | ((wchar & 0xfc0000) >> 18);
-            *s++ = 0x80 | ((wchar & 0x3f000) >> 12);
-            *s++ = 0x80 | ((wchar & 0xfc0) >> 6);
-            *s = 0x80 | (wchar & 0x3f);
-            return 6;
         } else
             goto ilseq;
     } else if (!strcmp(__clib4->_current_locale, "C-SJIS")) {

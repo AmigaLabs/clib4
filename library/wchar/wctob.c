@@ -10,7 +10,7 @@ int
 wctob(wint_t c) {
     mbstate_t mbs;
     int retval = 0;
-    char pwc[8]; /* up to 6 bytes in UTF-8 */
+    char pwc[8]; /* up to 5 bytes in C-JIS */
 
     /* Put mbs in initial state. */
     memset(&mbs, '\0', sizeof(mbs));
