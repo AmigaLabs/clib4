@@ -475,6 +475,23 @@ swapped_back:
     return RETURN_OK;
 }
 
+/* A copy of one of the process's streams, for a new thread. Some cannot be
+ * copied, such as a file opened with MODE_NEWFILE (see DupFileHandle()): the
+ * thread gets NIL: then, as dos.library gives a process by default. stdio and
+ * the descriptors do not use the thread's own streams. */
+static BPTR
+copy_stream(BPTR stream) {
+    struct DOSIFace *IDOS = _IDOS;
+    BPTR copy = BZERO;
+
+    if (stream != BZERO) {
+        copy = DupFileHandle(stream);
+        if (copy == BZERO)
+            copy = Open("NIL:", MODE_OLDFILE);
+    }
+    return copy;
+}
+
 int
 pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(void *), void *arg) {
     ThreadInfo *inf;
@@ -578,9 +595,9 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
     name[sizeof(name) - 1] = '\0';
 
     /* A stream the process does not have is none for the thread either. */
-    fileIn  = Input() ? DupFileHandle(Input()) : BZERO;
-    fileOut = Output() ? DupFileHandle(Output()) : BZERO;
-    fileErr = ErrorOutput() ? DupFileHandle(ErrorOutput()) : BZERO;
+    fileIn  = copy_stream(Input());
+    fileOut = copy_stream(Output());
+    fileErr = copy_stream(ErrorOutput());
     if ((Input() && !fileIn) || (Output() && !fileOut) || (ErrorOutput() && !fileErr))
         goto out;
 
