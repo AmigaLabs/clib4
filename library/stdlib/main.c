@@ -255,6 +255,7 @@ struct outer_program {
     void (*thread_testcancel_hook)(void);
     int *(*thread_errno_hook)(void);
     uint64 (*cpu_threads_hook)(void);
+    int (*thread_wait_hook)(int op);
     /* What call_main() releases at the end, and the translations, which are mmap()ed files */
     struct mmap_record *mmap_records;
     struct mofile_s *g_mofile;
@@ -327,6 +328,7 @@ outer_program_save(struct _clib4 *__clib4) {
     op->thread_testcancel_hook = __clib4->__thread_testcancel_hook;
     op->thread_errno_hook = __clib4->__thread_errno_hook;
     op->cpu_threads_hook = __clib4->__cpu_threads_hook;
+    op->thread_wait_hook = __clib4->__thread_wait_hook;
 
     op->g_mofile = __clib4->g_mofile;
     __memory_lock(__clib4);
@@ -376,6 +378,7 @@ outer_program_restore(struct _clib4 *__clib4, struct outer_program *op) {
     __clib4->__thread_testcancel_hook = op->thread_testcancel_hook;
     __clib4->__thread_errno_hook = op->thread_errno_hook;
     __clib4->__cpu_threads_hook = op->cpu_threads_hook;
+    __clib4->__thread_wait_hook = op->thread_wait_hook;
 
     /* A thread of the outer program may have mapped something just now. */
     __memory_lock(__clib4);
