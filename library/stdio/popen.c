@@ -12,6 +12,7 @@
 
 #include "children.h"
 #include "spawn_utils.h"
+#include <fcntl.h>
 #include <sys/wait.h>
 
 int
@@ -73,6 +74,7 @@ popen(const char *command, const char *type) {
     int i;
 	uint32 ret;
     char *fd_inherit = NULL;
+    int pipe_fd;
     struct spawnData data;
 
     struct _clib4 *__clib4 = __CLIB4;
@@ -241,8 +243,16 @@ popen(const char *command, const char *type) {
        loses its last handle before a reader opens it is gone: a reader
        opened after a program that ended without writing anything would
        wait for ever instead of seeing end-of-file. This is done after
-       build_fd_inherit_spec(), so the program does not inherit our end. */
-    result = fopen(pipe_file_name, type);
+       build_fd_inherit_spec(), so the program does not inherit our end.
+       O_CLOEXEC keeps it from the programs started later, also by other
+       threads: a duplicate of it is a new reader or writer of the PIPE:,
+       and opening one waits for ever once the program has ended. */
+    pipe_fd = open(pipe_file_name, (type[0] == 'r' ? O_RDONLY : O_WRONLY | O_CREAT) | O_CLOEXEC, 0666);
+    if (pipe_fd != -1) {
+        result = fdopen(pipe_fd, type);
+        if (result == NULL)
+            close(pipe_fd);
+    }
     if (result == NULL) {
         SHOWMSG("couldn't open our end of the pipe");
 
