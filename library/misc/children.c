@@ -286,10 +286,15 @@ spawnedProcessEnter(int32 entry_data) {
         FreeVec(data->fdInherit);
         data->fdInherit = NULL;
     }
-	/* Only release heap-allocated spawnData (AllocVecTags'd by the parent);
-	 * spawnvpe_fork passes a stack structure and waits for SIGF_CHILD. */
+	/* Only release heap-allocated spawnData (AllocVecTags'd by the parent).
+	 * spawnvpe_fork passes a structure on its stack and returns once
+	 * childReady is set, so that store is the last access to it. */
 	if (data->freeData)
 		FreeVec(data);
+	else {
+		data->childPid = pid;
+		data->childReady = TRUE;
+	}
 	Signal(parentTask, SIGF_CHILD);
 }
 

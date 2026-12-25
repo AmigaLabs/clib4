@@ -340,7 +340,7 @@ spawnvpe_fork(
     }
 
     D(("Closed %d file descriptors with FD_CLOEXEC before exec\n", num_closed));
-    struct spawnData data = { getgid(), thisTask, "", NULL, FALSE };
+    struct spawnData data = { getgid(), thisTask, "", NULL, FALSE, 0, FALSE };
 	if (__CLIB4->uuid) strncpy(data.parentUuid, __CLIB4->uuid, UUID4_LEN);
     struct TagItem tags[] = {
         { NP_Seglist,           (ULONG) seglist },     /* FIX: Use NP_Seglist not NP_Entry! */
@@ -367,7 +367,12 @@ spawnvpe_fork(
     };
 
     if ((child_proc = CreateNewProc(tags))) {
-		Wait(SIGF_CHILD);
+		/* data lives on this stack until the child has read it. SIGF_CHILD
+		 * alone does not say so: the start of any other spawned child and
+		 * NP_NotifyOnDeathSigTask set it too, and it may still be set from
+		 * an earlier child. Only childReady is specific to this child. */
+		while (!data.childReady)
+			Wait(SIGF_CHILD);
 	}
 	//if (oldDir != BZERO)
 	//	SetCurrentDir(oldDir);
@@ -396,8 +401,9 @@ spawnvpe_fork(
         goto cleanup;
     }
 
-    /* Success! Get the child PID */
-    ret = child_proc->pr_ProcessID;
+    /* Success! Get the child PID. The child may have ended by now, so take
+     * it from data rather than from child_proc. */
+    ret = data.childPid;
 
     /* Pipe write ends the child got as its output (nothing is inherited
      * here): lets select()/poll() see end-of-file */

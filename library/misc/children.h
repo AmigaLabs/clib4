@@ -25,8 +25,13 @@ struct spawnData {
 	/* TRUE when the structure was allocated with AllocVecTags by the
 	 * spawning parent and must be released with FreeVec by the child in
 	 * spawnedProcessEnter. FALSE when it lives on the parent's stack
-	 * (spawnvpe_fork, which waits for SIGF_CHILD before returning). */
+	 * (spawnvpe_fork, which waits until childReady is set). */
 	BOOL freeData;
+	/* Only used when freeData is FALSE: spawnedProcessEnter stores the
+	 * child's pid in childPid and then sets childReady, as its last access
+	 * to the structure, before it signals SIGF_CHILD. */
+	uint32 childPid;
+	BOOL childReady;
 };
 
 #endif
