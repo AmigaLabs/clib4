@@ -152,9 +152,8 @@ static int look_at_threads(int *left) {
 }
 
 /* Does it wait for a CTRL-C in a Wait() of the program's own? The waits of this
- * library are marked, except those of a thread that is ending, and a few that
- * a CTRL-C may end too, such as readv() on a socket. clib4.library marks its
- * own from WAIT_HOOK_VERSION on. */
+ * library are marked, except those of a thread that is ending; clib4.library
+ * marks its own from WAIT_HOOK_VERSION on. */
 static BOOL waits_for_break(const ThreadInfo *inf) {
     const struct Task *task = (const struct Task *) inf->task;
 
