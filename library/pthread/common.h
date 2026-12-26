@@ -206,7 +206,7 @@ void __pthread_end_now(ThreadInfo *inf);
 /* Takes a waiter off the condition's list, unless a signal already did. */
 void __pthread_cond_unlink(pthread_cond_t *cond, CondWaiter *waiter);
 /* The main thread's: is a thread left? The second one also ends them when they
- * all wait. */
+ * all wait, and sends a CTRL-C to those that wait for one by themselves. */
 BOOL __pthread_any_left(void);
 BOOL __pthread_exit_tick(void);
 void __pthread_exit_begins(void);

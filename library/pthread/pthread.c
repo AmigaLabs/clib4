@@ -860,7 +860,8 @@ void __pthread_exit_func(void) {
      * cancellation point with its cleanup handlers. The threads then have
      * EXIT_GRACE_MS to end, or to finish what they do. Those still there
      * (they wait in a call that is no such point, or have disabled
-     * cancellation) end together once they all wait (common.h). All leave
+     * cancellation) end together once they all wait (common.h); one that
+     * waits for a CTRL-C in a Wait() of its own is sent it. All leave
      * through the normal pthread exit path, which keeps dos.library's
      * parent/child process accounting intact (no force-removal). */
     __pthread_exit_begins();
@@ -879,8 +880,8 @@ void __pthread_exit_func(void) {
     __pthread_exit_ends = TRUE;
     __sync_synchronize();
 
-    /* A thread that waits outside this library (in a Delay() or Wait() of its
-     * own, or for a semaphore), or that never waits, keeps the wait below
+    /* A thread that waits outside this library (in a Delay(), a Wait() for
+     * other signals or for a semaphore), or that never waits, keeps the wait below
      * going for ever, and the process with all its memory: Odyssey, stopped
      * by a failed allocation, sat there with 2.6 GB. It cannot simply be left
      * behind, as its code is unloaded when this process ends. So that it can
