@@ -147,7 +147,6 @@ __termios_console_hook(struct _clib4 *__clib4, struct fd *fd, struct file_action
     int64_t result = EOF;
     int actual_out;
     BOOL is_aliased;
-    BOOL is_stdio = FALSE;
     BPTR file;
     struct termios *tios;
 
@@ -407,15 +406,13 @@ __termios_console_hook(struct _clib4 *__clib4, struct fd *fd, struct file_action
 
                     fd->fd_File = BZERO;
                 }
-            } else {
-                /* FDF_STDIO is set — this is a STDIO fd. */
-                is_stdio = TRUE;
             }
+            /* The file handle of a standard stream is not ours to close */
 
             __fd_unlock(fd);
 
-            /* Free resources — but not for STDIO or aliased fds. */
-            if (NOT is_aliased && !is_stdio) {
+            /* Free resources, but not for aliased fds. */
+            if (NOT is_aliased) {
                 if (fd->fd_Aux != NULL && FLAG_IS_SET(fd->fd_Flags, FDF_TERMIOS)) {
                     free(fd->fd_Aux);
                     fd->fd_Aux = NULL;
@@ -424,10 +421,8 @@ __termios_console_hook(struct _clib4 *__clib4, struct fd *fd, struct file_action
                 __delete_mutex(fd->fd_Lock);
             }
 
-            if (!is_stdio) {
-                memset(fd, 0, sizeof(*fd));
-                fd = NULL;
-            }
+            memset(fd, 0, sizeof(*fd));
+            fd = NULL;
 
             break;
 

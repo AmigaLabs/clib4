@@ -227,7 +227,6 @@ fd_hook_once(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *
     int new_mode;
     int64_t result = EOF;
     BOOL is_aliased;
-    BOOL is_stdio = FALSE;
     BOOL is_nil = FALSE;
     BOOL fd_locked = FALSE;
     struct Clib4Resource *append_lock_res = NULL;
@@ -705,12 +704,10 @@ fd_hook_once(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *
                             UnLock(parent_dir);
                     }
                 } else {
-                    // FDF_STDIO is set — this close is for a STDIO fd (stdin/stdout/stderr).
-                    // Clear FDF_STDIN_AS_SOCKET just in case it was used as socket.
-                    is_stdio = TRUE;
-                    if (FLAG_IS_SET(fd->fd_Flags, FDF_STDIN_AS_SOCKET)) {
-                        CLEAR_FLAG(fd->fd_Flags, FDF_STDIN_AS_SOCKET);
-                    }
+                    /* One of the standard streams: its file handle is not ours
+                       to close, but the descriptor is free from here on. */
+                    if (fd->fd_Cleanup != NULL)
+                        (*fd->fd_Cleanup)(__clib4, fd);
                 }
             } else {
                 is_aliased = FALSE;
@@ -731,7 +728,7 @@ fd_hook_once(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *
             }
 
             /* Free the lock semaphore now. */
-            if (NOT is_aliased && !is_stdio) {
+            if (NOT is_aliased) {
                 /* Free fd_Aux if it was allocated, which is for termios */
                 if (fd->fd_Aux != NULL) {
                     if (FLAG_IS_SET(fd->fd_Flags, FDF_TERMIOS)) {
@@ -743,15 +740,11 @@ fd_hook_once(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *
                 __delete_mutex(fd->fd_Lock);
             }
 
-            /* Clear the fd struct only for non-STDIO file descriptors.
-             * STDIO fds (stdin/stdout/stderr) must survive close() because
-             * the IOB layer still references them. Zeroing a STDIO fd would
-             * destroy fd_Flags (including FDF_IN_USE), causing the next
-             * open() to reuse slot 0/1/2 and corrupt stdin/stdout/stderr. */
-            if (!is_stdio) {
-                memset(fd, 0, sizeof(*fd));
-                fd = NULL;
-            }
+            /* The number is free for the next open(), also 0, 1 and 2:
+             * close(0) followed by open() is how a program redirects its
+             * standard input. */
+            memset(fd, 0, sizeof(*fd));
+            fd = NULL;
 
             break;
 
