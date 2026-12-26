@@ -110,7 +110,7 @@ spawnv(int mode, const char *file, const char **argv) {
                      SYS_Output, out,
                      SYS_Error, err,
                      /* As input and output, which only an asynchronous call closes */
-                     SYS_CloseError, mode == P_WAIT ? FALSE : TRUE,
+                     NP_CloseError, mode == P_WAIT ? FALSE : TRUE,
                      SYS_UserShell, TRUE,
                      SYS_Asynch, mode == P_WAIT ? FALSE : TRUE,
                      NP_EntryCode, spawnedProcessEnter,
