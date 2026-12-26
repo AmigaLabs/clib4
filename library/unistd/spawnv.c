@@ -20,6 +20,7 @@
 int
 spawnv(int mode, const char *file, const char **argv) {
     int ret = -1;
+    BOOL failed;
     char *arg_string = NULL;
     size_t arg_string_len = 0;
     size_t parameter_string_len = 0;
@@ -97,7 +98,10 @@ spawnv(int mode, const char *file, const char **argv) {
     data->parentTask = FindTask(NULL);
     data->parentUuid[0] = '\0';
     data->fdInherit = fd_inherit;
-    data->freeData = TRUE;
+    /* With P_WAIT the result is the program's own: whether the child was
+     * started is seen in childReady, so the structure stays here */
+    data->freeData = (mode != P_WAIT);
+    data->childReady = FALSE;
     if (__CLIB4->uuid)
         strncpy(data->parentUuid, __CLIB4->uuid, UUID4_LEN);
 
@@ -105,7 +109,8 @@ spawnv(int mode, const char *file, const char **argv) {
                      SYS_Input, in,
                      SYS_Output, out,
                      SYS_Error, err,
-                     NP_CloseError, TRUE,
+                     /* As input and output, which only an asynchronous call closes */
+                     SYS_CloseError, mode == P_WAIT ? FALSE : TRUE,
                      SYS_UserShell, TRUE,
                      SYS_Asynch, mode == P_WAIT ? FALSE : TRUE,
                      NP_EntryCode, spawnedProcessEnter,
@@ -116,15 +121,15 @@ spawnv(int mode, const char *file, const char **argv) {
                      NP_Child, TRUE,
                      TAG_DONE);
 
-    if (ret) {
-        if (data != NULL) {
-            if (data->fdInherit != NULL)
-                close_fd_inherit_spec_handles(data->fdInherit);
-            if (data->fdInherit != NULL)
-                FreeVec(data->fdInherit);
-            FreeVec(data);
-            data = NULL;
+    failed = (mode == P_WAIT) ? !data->childReady : ret != 0;
+    if (failed) {
+        int error = __translate_io_error_to_errno(IoErr());
+
+        if (data->fdInherit != NULL) {
+            close_fd_inherit_spec_handles(data->fdInherit);
+            FreeVec(data->fdInherit);
         }
+        FreeVec(data);
         /* SystemTags failed. Clean up file handle */
         if (in)
             Close(in);
@@ -132,7 +137,8 @@ spawnv(int mode, const char *file, const char **argv) {
             Close(out);
         if (err)
             Close(err);
-        errno = __translate_io_error_to_errno(IoErr());
+        __set_errno(error);
+        ret = -1;
     } else {
         /*
          * If mode is set as P_NOWAIT we can retrieve process id calling IoErr()
@@ -143,10 +149,13 @@ spawnv(int mode, const char *file, const char **argv) {
             /* Pipe write ends the child inherited: lets select()/poll() see end-of-file */
             __note_pipe_writer_child(__clib4, (uint32) ret, -1, -1, -1, TRUE);
         } else {
+            FreeVec(data);
             if (in)
                 Close(in);
             if (out)
                 Close(out);
+            if (err)
+                Close(err);
         }
     }
 	free(command);
