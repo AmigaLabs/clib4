@@ -591,13 +591,17 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
 
                     sum = INFINITY;
 
-                    total_num_chars_read = num_chars_processed = infinity_match;
+                    /* The sign and the white space before the keyword
+                       are already part of the count. */
+                    num_chars_processed = infinity_match;
+                    total_num_chars_read += infinity_match;
                 } else if (nan_match >= 3) {
                     SHOWMSG("not a number");
 
                     sum = NAN;
 
-                    total_num_chars_read = num_chars_processed = nan_match;
+                    num_chars_processed = nan_match;
+                    total_num_chars_read += nan_match;
                 }
             }
 
@@ -1308,9 +1312,10 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                     }
                 }
             }
-        } else if (c == '%') {
+        } else if (conversion_type == '%') {
             int d;
 
+            /* The directive matches a single '%' in the input. */
             d = __getc(__clib4, stream);
             if (d == EOF) {
                 SHOWMSG("end of file");
@@ -1320,7 +1325,7 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                     goto out;
 
                 break;
-            } else if (c == d) {
+            } else if (d == '%') {
                 total_num_chars_read++;
             } else {
                 /* This is not what we expected. We're finished. */
@@ -1329,7 +1334,7 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
 
                 break;
             }
-        } else if (c == '[') {
+        } else if (conversion_type == '[') {
             char *s_ptr;
             char set[256];
             const unsigned char *scanset;
