@@ -401,10 +401,7 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
             }
         } else if (conversion_type == 'f') {
             long double sum = 0.0;
-            long double new_sum;
             BOOL is_negative = FALSE;
-            BOOL decimal_point_matches = FALSE;
-            BOOL have_exponent = FALSE;
             BOOL have_number = FALSE; /* a keyword, or at least one digit */
             void *next_parameter = NULL;
 
@@ -608,346 +605,150 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                 }
             }
 
-            /* If we didn't find a keyword above, look for digits. */
+            /* If we didn't find a keyword above, collect the characters of
+               a number and leave their conversion to strtod(), which rounds
+               correctly and knows the hexadecimal notation. */
             if (num_chars_processed == 0) {
-                int radix = 10;
+                enum {
+                    number_mantissa,
+                    number_exponent_sign,
+                    number_exponent
+                } number_part = number_mantissa;
+                char number_buffer[128];
+                char *number = number_buffer;
+                size_t number_size = sizeof(number_buffer);
+                size_t number_len = 0;
+                char point[8] = ".";
+                BOOL is_hex = FALSE;
+                BOOL have_point = FALSE;
+                BOOL have_room = TRUE;
 
-                /* Check if there's a hex prefix introducing this number. */
-                if (maximum_field_width != 0 && (c = __getc(__clib4, stream)) != EOF) {
-                    D(("c = '%lc'", c));
+                number_buffer[0] = '\0';
 
-                    if (c == '0') {
-                        /* Use the leading zero as is. */
-                        have_number = TRUE;
-                        total_num_chars_read++;
-                        num_chars_processed++;
+                /* strtod() expects the decimal point of the locale. We
+                   accept it and the plain old dot, and hand on the one
+                   that strtod() looks for. */
+                __locale_lock(__clib4);
 
-                        if (maximum_field_width > 0)
-                            maximum_field_width--;
+                if (__clib4->__locale_table[LC_NUMERIC] != NULL) {
+                    const char *locale_point = (const char *) __clib4->__locale_table[LC_NUMERIC]->loc_DecimalPoint;
 
-                        if (maximum_field_width != 0 && (c = __getc(__clib4, stream)) != EOF) {
-                            if (tolower(c) == 'x') {
-                                SHOWMSG("found the 0x prefix; setting radix to 16");
+                    if (locale_point[0] != '\0' && strlen(locale_point) < sizeof(point))
+                        strcpy(point, locale_point);
+                }
 
-                                /* The floating point number will be encoded
-                                    in hexadecimal/binary notation. */
-                                radix = 16;
+                __locale_unlock(__clib4);
 
-                                total_num_chars_read++;
-                                num_chars_processed++;
+                while (have_room && maximum_field_width != 0 && (c = __getc(__clib4, stream)) != EOF) {
+                    char ch = (char) c;
+                    const char *text = &ch;
+                    size_t text_len = 1;
+                    BOOL accepted = FALSE;
 
-                                if (maximum_field_width > 0)
-                                    maximum_field_width--;
-                            } else {
-                                /* Put this back. */
-                                if (__ungetc_r(__clib4, c, stream) == EOF) {
-                                    SHOWMSG("couldn't push this character back");
-                                    goto out;
-                                }
-                            }
+                    if (number_part == number_mantissa) {
+                        if (isdigit(c) || (is_hex && isxdigit(c))) {
+                            have_number = accepted = TRUE;
+                        } else if (NOT is_hex && NOT have_point && number_len == 1 && number[0] == '0' &&
+                                   (c == 'x' || c == 'X')) {
+                            /* The prefix of the hexadecimal notation: the
+                               number needs a hexadecimal digit now. */
+                            is_hex = accepted = TRUE;
+                            have_number = FALSE;
+                        } else if (NOT have_point && (c == '.' || c == (unsigned char) point[0])) {
+                            text = point;
+                            text_len = strlen(point);
+
+                            have_point = accepted = TRUE;
+                        } else if (have_number && (is_hex ? (c == 'p' || c == 'P') : (c == 'e' || c == 'E'))) {
+                            number_part = number_exponent_sign;
+
+                            accepted = TRUE;
+                        }
+                    } else if (number_part == number_exponent_sign) {
+                        if (c == '-' || c == '+' || isdigit(c)) {
+                            number_part = number_exponent;
+
+                            accepted = TRUE;
                         }
                     } else {
-                        /* Put this back. */
+                        if (isdigit(c))
+                            accepted = TRUE;
+                    }
+
+                    if (NOT accepted) {
+                        /* It's not part of the number; reread this later. */
                         if (__ungetc_r(__clib4, c, stream) == EOF) {
                             SHOWMSG("couldn't push this character back");
+
+                            if (number != number_buffer)
+                                free(number);
+
                             goto out;
                         }
+
+                        break;
                     }
+
+                    /* Make room for more characters if there are that many. */
+                    if (number_len + text_len + 1 > number_size) {
+                        size_t new_size = 2 * number_size;
+                        char *new_number;
+
+                        if (number == number_buffer) {
+                            new_number = malloc(new_size);
+                            if (new_number != NULL)
+                                memcpy(new_number, number, number_len + 1);
+                        } else {
+                            new_number = realloc(number, new_size);
+                        }
+
+                        if (new_number == NULL) {
+                            have_room = FALSE;
+                        } else {
+                            number = new_number;
+                            number_size = new_size;
+                        }
+                    }
+
+                    if (have_room) {
+                        memcpy(&number[number_len], text, text_len);
+                        number_len += text_len;
+                        number[number_len] = '\0';
+                    }
+
+                    total_num_chars_read++;
+                    num_chars_processed++;
+
+                    if (maximum_field_width > 0)
+                        maximum_field_width--;
                 }
 
-                if (maximum_field_width != 0) {
-                    int digit;
+                if (NOT have_room) {
+                    if (number != number_buffer)
+                        free(number);
 
-                    while (maximum_field_width != 0 && (c = __getc(__clib4, stream)) != EOF) {
-                        /* Is this a digit? */
-                        if ('0' <= c && c <= '9')
-                            digit = c - '0';
-                        else if ('a' <= c && c <= 'f')
-                            digit = c - 'a' + 10;
-                        else if ('A' <= c && c <= 'F')
-                            digit = c - 'A' + 10;
-                        else
-                            digit = radix;
-
-                        if (digit < radix) {
-                            D(("got another digit '%lc'", c));
-
-                            have_number = TRUE;
-
-                            new_sum = (radix * sum) + digit;
-                            if (new_sum < sum) /* overflow? */
-                            {
-                                /* Put this back. */
-                                if (__ungetc_r(__clib4, c, stream) == EOF) {
-                                    SHOWMSG("couldn't push this character back");
-                                    goto out;
-                                }
-
-                                break;
-                            }
-
-                            sum = new_sum;
-                        } else {
-                            D(("'%lc' is not a digit", c));
-
-                            /* It's not a digit; reread this later. */
-                            if (__ungetc_r(__clib4, c, stream) == EOF) {
-                                SHOWMSG("couldn't push this character back");
-                                goto out;
-                            }
-
-                            break;
-                        }
-
-                        total_num_chars_read++;
-                        num_chars_processed++;
-
-                        if (maximum_field_width > 0)
-                            maximum_field_width--;
-                    }
+                    __set_errno(ENOMEM);
+                    goto out;
                 }
 
-                if (maximum_field_width != 0) {
-                    SHOWMSG("looking for decimal point");
+                /* What was collected has to be a number as a whole: a
+                   prefix or an exponent that nothing follows is none. */
+                if (have_number) {
+                    char *number_end;
 
-                    c = __getc(__clib4, stream);
-                    if (c != EOF) {
-                        D(("c = '%lc'", c));
+                    if (parameter_size == parameter_size_default)
+                        sum = strtof(number, &number_end);
+                    else if (parameter_size == parameter_size_long)
+                        sum = strtod(number, &number_end);
+                    else
+                        sum = strtold(number, &number_end);
 
-                        __locale_lock(__clib4);
-
-                        /* Did we find the decimal point? We accept both the
-                            * locale configured decimal point and the plain old
-                            * dot.
-                            */
-                        if (__clib4->__locale_table[LC_NUMERIC] != NULL) {
-                            const unsigned char *point;
-
-                            point = (const unsigned char *) __clib4->__locale_table[LC_NUMERIC]->loc_DecimalPoint;
-
-                            if (c == (*point) || c == '.') {
-                                SHOWMSG("found a decimal point");
-
-                                decimal_point_matches = TRUE;
-                            } else {
-                                D(("'%lc' is not a decimal point", c));
-                            }
-                        } else {
-                            if (c == '.') {
-                                SHOWMSG("found a decimal point");
-
-                                decimal_point_matches = TRUE;
-                            } else {
-                                D(("'%lc' is not a decimal point", c));
-                            }
-                        }
-
-                        __locale_unlock(__clib4);
-
-                        if (decimal_point_matches) {
-                            total_num_chars_read++;
-
-                            if (maximum_field_width > 0)
-                                maximum_field_width--;
-                        } else if ((radix == 10 && (c == 'e' || c == 'E')) ||
-                                   (radix == 16 && (c == 'p' || c == 'P'))) {
-                            SHOWMSG("found an exponent specifier");
-
-                            total_num_chars_read++;
-
-                            have_exponent = TRUE;
-
-                            if (maximum_field_width > 0)
-                                maximum_field_width--;
-                        } else {
-                            if (__ungetc_r(__clib4, c, stream) == EOF) {
-                                SHOWMSG("couldn't push this character back");
-                                goto out;
-                            }
-                        }
-                    }
-
-                    if (decimal_point_matches) {
-                        double multiplier = 1.0 / radix;
-                        int digit;
-
-                        SHOWMSG("found a decimal point");
-                        num_chars_processed++;
-
-                        /* Process all digits following the decimal point. */
-                        while (maximum_field_width != 0 && (c = __getc(__clib4, stream)) != EOF) {
-                            /* Is this a digit? */
-                            if ('0' <= c && c <= '9')
-                                digit = c - '0';
-                            else if ('a' <= c && c <= 'f')
-                                digit = c - 'a' + 10;
-                            else if ('A' <= c && c <= 'F')
-                                digit = c - 'A' + 10;
-                            else
-                                digit = radix;
-
-                            if (digit < radix) {
-                                D(("got another digit '%lc'", c));
-
-                                have_number = TRUE;
-
-                                if (multiplier != (double) 0.0) {
-                                    new_sum = sum + digit * multiplier;
-                                    if (new_sum < sum) /* overflow? */
-                                    {
-                                        SHOWMSG("got an overflow");
-
-                                        /* Put this back. */
-                                        if (__ungetc_r(__clib4, c, stream) == EOF) {
-                                            SHOWMSG("couldn't push this character back");
-                                            goto out;
-                                        }
-
-                                        break;
-                                    }
-
-                                    sum = new_sum;
-
-                                    multiplier = multiplier / radix;
-                                }
-
-                                total_num_chars_read++;
-                                num_chars_processed++;
-
-                                if (maximum_field_width > 0)
-                                    maximum_field_width--;
-                            } else if ((radix == 10 && (c == 'e' || c == 'E')) ||
-                                       (radix == 16 && (c == 'p' || c == 'P'))) {
-                                SHOWMSG("found an exponent specifier");
-
-                                total_num_chars_read++;
-                                num_chars_processed++;
-
-                                if (maximum_field_width > 0)
-                                    maximum_field_width--;
-
-                                have_exponent = TRUE;
-                                break;
-                            } else {
-                                if (__ungetc_r(__clib4, c, stream) == EOF) {
-                                    SHOWMSG("couldn't push this character back");
-                                    goto out;
-                                }
-
-                                break;
-                            }
-                        }
-                    }
-
-                    if (have_exponent) {
-                        BOOL exponent_is_negative = FALSE;
-                        int new_exponent;
-                        int exponent = 0;
-                        int exponent_radix;
-
-                        SHOWMSG("processing exponent");
-
-                        /* The exponent may be a binary number. */
-                        if (radix == 16)
-                            exponent_radix = 2;
-                        else
-                            exponent_radix = 10;
-
-                        if (maximum_field_width != 0) {
-                            c = __getc(__clib4, stream);
-                            if (c != EOF) {
-                                int digit;
-
-                                D(("c = '%lc'", c));
-
-                                /* Skip the sign. */
-                                if (c == '-') {
-                                    exponent_is_negative = TRUE;
-
-                                    total_num_chars_read++;
-                                    num_chars_processed++;
-
-                                    if (maximum_field_width > 0)
-                                        maximum_field_width--;
-                                } else if (c == '+') {
-                                    total_num_chars_read++;
-                                    num_chars_processed++;
-
-                                    if (maximum_field_width > 0)
-                                        maximum_field_width--;
-                                } else {
-                                    /* It's not a sign; reread this later. */
-                                    if (__ungetc_r(__clib4, c, stream) == EOF) {
-                                        SHOWMSG("couldn't push this character back");
-                                        goto out;
-                                    }
-                                }
-
-                                while (maximum_field_width != 0 && (c = __getc(__clib4, stream)) != EOF) {
-                                    if ('0' <= c && c <= '9')
-                                        digit = c - '0';
-                                    else
-                                        digit = exponent_radix;
-
-                                    if (digit < exponent_radix) {
-                                        D(("got another digit '%lc'", c));
-
-                                        new_exponent = (exponent_radix * exponent) + digit;
-                                        if (new_exponent < exponent) /* overflow? */
-                                        {
-                                            SHOWMSG("overflow!");
-
-                                            if (__ungetc_r(__clib4, c, stream) == EOF) {
-                                                SHOWMSG("couldn't push this character back");
-                                                goto out;
-                                            }
-
-                                            break;
-                                        }
-
-                                        exponent = new_exponent;
-
-                                        total_num_chars_read++;
-                                        num_chars_processed++;
-
-                                        if (maximum_field_width > 0)
-                                            maximum_field_width--;
-                                    } else {
-                                        SHOWMSG("invalid digit");
-
-                                        if (__ungetc_r(__clib4, c, stream) == EOF) {
-                                            SHOWMSG("couldn't push this character back");
-                                            goto out;
-                                        }
-
-                                        break;
-                                    }
-                                }
-
-                                /* If the exponent is valid, scale the number
-                                    * accordingly.
-                                    */
-                                if (exponent != 0) {
-                                    if (exponent_is_negative) {
-                                        double divisor;
-
-                                        /* A negative exponent means division. */
-                                        divisor = pow((double) radix, (double) exponent);
-                                        if (divisor != (double) 0.0)
-                                            sum = sum / divisor;
-                                    } else {
-                                        /* A positive exponent means multiplication. */
-                                        new_sum = sum * pow((double) radix, (double) exponent);
-                                        if (new_sum >= sum)
-                                            sum = new_sum;
-                                        else
-                                            sum = HUGE_VAL;
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    if (number_end != &number[number_len])
+                        have_number = FALSE;
                 }
+
+                if (number != number_buffer)
+                    free(number);
             }
 
             SHOWMSG("conversion finished..");
