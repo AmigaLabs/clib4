@@ -16,23 +16,26 @@
  * (and the bytes pushed back with ungetc()): move it back to the stream's
  * position, where the write has to go (C11 7.21.5.3). A stream that cannot
  * seek (a pipe, a console) keeps writing where its descriptor is.
+ * Returns 0 if the descriptor is at the stream's position now.
  */
-static void
+static int
 swsetup_seek_back(struct _clib4 *__clib4, struct iob *fp) {
     fpos_t back = 0;
+    int result = -1;
 
     if (READABLE_BYTES(fp) > 0)
         back += READABLE_BYTES(fp);
     if (HASUB(fp))
         back += fp->_ub._size;
     if (back == 0)
-        return;
+        return 0;
 
     if (fp->_seek != NULL) {
         fpos_t pos = fp->_seek(fp->_cookie, -back, SEEK_CUR);
         if (pos != (fpos_t) -1) {
             fp->_offset = pos;
             SET_FLAG(fp->iob_Flags, IOBF_OFF);
+            result = 0;
         }
     } else if (fp->iob_Action != NULL) {
         struct file_action_message fam;
@@ -41,8 +44,42 @@ swsetup_seek_back(struct _clib4 *__clib4, struct iob *fp) {
         fam.fam_Offset = (int64_t) -back;
         fam.fam_Mode = SEEK_CUR;
         fam.fam_Error = OK;
-        (*fp->iob_Action)(__clib4, fp, &fam);
+        if ((*fp->iob_Action)(__clib4, fp, &fam) != (int64_t) -1 && fam.fam_Error == OK)
+            result = 0;
     }
+
+    return result;
+}
+
+/*
+ * fflush() and fclose() of a stream that was read from: POSIX has the
+ * descriptor's offset set to the stream's position, so that whoever shares
+ * the open file goes on where the stream stopped, not where its buffer
+ * ended. The data read ahead, and anything pushed back, is dropped. A stream
+ * that cannot seek keeps what it has.
+ */
+void
+__sreadsync(struct _clib4 *__clib4, struct iob *fp) {
+    int saved_errno;
+
+    if (fp->iob_BufferWriteBytes > 0 || FLAG_IS_SET(fp->iob_Flags, IOBF_STR))
+        return;
+
+    if (READABLE_BYTES(fp) <= 0 && !HASUB(fp))
+        return;
+
+    saved_errno = __get_errno();
+
+    if (swsetup_seek_back(__clib4, fp) == 0) {
+        fp->iob_BufferReadBytes = 0;
+        fp->iob_BufferPosition = 0;
+
+        if (HASUB(fp))
+            FREEUB(__clib4, fp);
+        CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
+    }
+
+    __set_errno(saved_errno);
 }
 
 /*
