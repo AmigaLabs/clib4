@@ -15,6 +15,8 @@ fgetws(wchar_t *s, int n, FILE *f) {
     register wchar_t *p = s;
     register wchar_t *e = s + n - 1;
     register wint_t c;
+    wchar_t *result = s;
+    BOOL ended = FALSE;
     struct _clib4 *__clib4 = __CLIB4;
 
     ENTER();
@@ -29,10 +31,26 @@ fgetws(wchar_t *s, int n, FILE *f) {
     ORIENT(f, 0);
     __flockfile_r(__clib4, f);
 
-    while (p < e && (c = fgetwc(f)) != WEOF && (*p++ = c) != '\n');
+    while (p < e) {
+        c = fgetwc(f);
+        if (c == WEOF) {
+            ended = TRUE;
+            break;
+        }
+
+        if ((*p++ = c) == '\n')
+            break;
+    }
     *p = 0;
+
+    /* The end of the file before any character was read, or an error: a null
+       pointer (C11 7.29.3.2). Returning the buffer made a loop that reads
+       until fgetws() fails go on for ever. */
+    if (ended && (p == s || ferror(f)))
+        result = NULL;
 
     __funlockfile_r(__clib4, f);
 
-    return s;
+    RETURN(result);
+    return result;
 }
