@@ -17,14 +17,22 @@ btowc(int c) {
     wchar_t pwc;
     char b;
 
+    if (c == EOF)
+        return WEOF;
+
     b = (char) c;
+
+    /* The NUL byte is a valid character, the null wide character, in every
+     * encoding; the conversion below answers 0 for it and not 1. */
+    if (b == '\0')
+        return L'\0';
 
     /* Put mbs in initial state. */
     memset(mbs, '\0', sizeof(mbstate_t));
 
     retval = _mbtowc_r(&pwc, &b, 1, mbs);
 
-    if (c == EOF || retval != 1) {
+    if (retval != 1) {
         return WEOF;
     } else {
         return (wint_t) pwc;
