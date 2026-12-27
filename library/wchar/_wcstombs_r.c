@@ -34,7 +34,12 @@ _wcstombs_r(char *s, const wchar_t *pwcs, size_t n, mbstate_t *state) {
             __set_errno(EILSEQ);
             return -1;
         }
-        num_to_copy = (n > (size_t) bytes ? (size_t) bytes : n);
+        /* A character that does not fit as a whole is not stored: the
+           result holds complete characters only. */
+        if ((size_t) bytes > n)
+            return ptr - s;
+
+        num_to_copy = (size_t) bytes;
         for (i = 0; (size_t) i < num_to_copy; ++i)
             *ptr++ = buff[i];
 
