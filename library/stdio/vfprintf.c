@@ -623,8 +623,10 @@ static int printf_core(struct _clib4 *__clib4, Out *f, const char *fmt, va_list 
         switch (t) {
             case 'b':
                 a = fmt_b(arg.i, z, t & 32);
+                /* The prefix of 'x' and 'X' is found in the table by the
+                   character; 'b' has no entry there. */
                 if (arg.i && (fl & ALT_FORM))
-                    prefix += (t >> 4), pl = 2;
+                    prefix = (t & 32) ? "0b" : "0B", pl = 2;
                 if (xp && p < 0)
                     goto overflow;
                 if (xp)
