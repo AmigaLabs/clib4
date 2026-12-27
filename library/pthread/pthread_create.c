@@ -44,10 +44,8 @@ extern struct DOSIFace *_IDOS;
 #ifdef ARIAOS4
 extern struct Interface *IClib4;      /* clib4.library's main interface, as the stubs use it */
 
-/* The first clib4.library that starts a program's threads itself (__reap_start_thread, interface offset 4548). */
-#define START_THREAD_VERSION    2
-#define START_THREAD_REVISION   7
-
+_Static_assert(__builtin_offsetof(struct Clib4IFace, __reap_start_thread) == REAP_START_THREAD_OFFSET,
+               "REAP_START_THREAD_OFFSET is not the offset of __reap_start_thread");
 #endif
 
 /*
@@ -612,7 +610,7 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
         /* An older library: started here, in no thread group; that library's own search still finds the thread. */
 #ifdef ARIAOS4
         /* An older one has no vector there: the call would jump through what follows its vector table. */
-        if (__pthread_library_is(START_THREAD_VERSION, START_THREAD_REVISION))
+        if (__pthread_library_has_threads())
             /* Through the interface, not libc.a's stub: a program may link another libc.a. */
             inf->task = (struct Process *)((struct Clib4IFace *) IClib4)->__reap_start_thread((APTR)StarterFunc, tags);
         else

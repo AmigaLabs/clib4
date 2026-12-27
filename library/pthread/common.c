@@ -77,11 +77,8 @@ volatile BOOL __pthread_exit_runs = FALSE;
 /* Counts the waits that are over: did a thread run while the others were looked at? */
 static volatile uint32 exit_waits_over = 0;
 
-BOOL __pthread_library_is(UWORD version, UWORD revision) {
-    const struct Library *lib = IClib4 != NULL ? (const struct Library *) IClib4->Data.LibBase : NULL;
-
-    return (BOOL) (lib != NULL && (lib->lib_Version > version ||
-                                   (lib->lib_Version == version && lib->lib_Revision >= revision)));
+BOOL __pthread_library_has_threads(void) {
+    return (BOOL) (IClib4 != NULL && IClib4->Data.PositiveSize >= REAP_START_THREAD_OFFSET + sizeof(APTR));
 }
 
 static BOOL is_ending(const ThreadInfo *inf) {
@@ -153,11 +150,11 @@ static int look_at_threads(int *left) {
 
 /* Does it wait for a CTRL-C in a Wait() of the program's own? The waits of this
  * library are marked, except those of a thread that is ending; clib4.library
- * marks its own from WAIT_HOOK_VERSION on. */
+ * marks its own if it has __thread_wait_hook. */
 static BOOL waits_for_break(const ThreadInfo *inf) {
     const struct Task *task = (const struct Task *) inf->task;
 
-    if (!__pthread_library_is(WAIT_HOOK_VERSION, WAIT_HOOK_REVISION))
+    if (!__pthread_library_has_threads())
         return FALSE;
     if (is_ending(inf) || task->tc_State != TS_WAIT || (task->tc_SigWait & SIGBREAKF_CTRL_C) == 0)
         return FALSE;

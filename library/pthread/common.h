@@ -193,9 +193,12 @@ void MutexTaken(pthread_mutex_t *mutex, int wasMine);
 /* Set from the start of that, and while the exit waits for the threads left. */
 extern volatile BOOL __pthread_exit_runs;
 extern volatile BOOL __pthread_exit_ends;
-/* Is clib4.library this version or a later one? Read from the interface the
- * program uses: opening the library here is not safe on its way out. */
-BOOL __pthread_library_is(UWORD version, UWORD revision);
+/* Does clib4.library start a program's threads itself (__reap_start_thread) and
+ * does its struct _clib4 have __thread_wait_hook? No release has only one of
+ * them. The size of the interface tells, not the library's version: that one
+ * changes only with a release. Read from the interface the program uses:
+ * opening the library here is not safe on its way out. */
+BOOL __pthread_library_has_threads(void);
 /* Around each wait of a thread; inf can be NULL. __pthread_wait_end() returns
  * TRUE if the thread is to end: it gives back what others could still need, and
  * calls __pthread_end_now(). Until then __pthread_wait_over() tells a loop. */
@@ -219,10 +222,10 @@ int __pthread_thread_wait(int op);
  * the main thread can still flush and close the files. */
 void __pthread_release_stdio(void);
 
-/* The first clib4.library whose struct _clib4 has __thread_wait_hook: a write
- * to it in an older one would land past the end of the structure. */
-#define WAIT_HOOK_VERSION       2
-#define WAIT_HOOK_REVISION      8
+/* The offset of __reap_start_thread in clib4.library's interface. A library whose
+ * interface ends before it has no vector there, and a write to __thread_wait_hook
+ * would land past the end of its struct _clib4. */
+#define REAP_START_THREAD_OFFSET    4548
 
 ThreadInfo *GetThreadInfo(pthread_t thread);
 ThreadInfo *GetCurrentThreadInfo();
