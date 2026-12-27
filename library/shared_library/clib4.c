@@ -510,6 +510,31 @@ selectCpuFunctions(struct Clib4IFace *iface, const struct Clib4Resource *res) {
 }
 #endif
 
+/* Whether the process has opened the library before and not closed it
+   again: libOpen() enters one node for each such process and libClose()
+   removes it. */
+static BOOL
+processHasNode(struct Clib4Resource *res, uint32 pid) {
+    BOOL found = FALSE;
+    size_t iter = 0;
+    void *item;
+
+    IExec->ObtainSemaphore(&res->mapLock);
+
+    while (hashmap_iter(res->children, &iter, &item)) {
+        const struct Clib4Node *node = item;
+
+        if (node->pid == pid) {
+            found = TRUE;
+            break;
+        }
+    }
+
+    IExec->ReleaseSemaphore(&res->mapLock);
+
+    return found;
+}
+
 struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 version) {
     if (version > VERSION) {
         return NULL;
@@ -562,8 +587,17 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
          * orphan the original _clib4 (with its initialised stdio buffers), and cause a
          * crash the next time the main programme calls printf/puts/etc.
          */
+        /*
+         * The inherited pr_UID of a new child is not ours to read: it is the
+         * address of the parent's context, and a parent that has exited in
+         * the meantime has freed it. Reading it then gives whatever the
+         * memory holds now, or a fault if it is no longer mapped. A process
+         * whose own context exists has a node in the resource, so pr_UID is
+         * looked at only then.
+         */
         struct Process *_me = (struct Process *) IExec->FindTask(NULL);
-        if (_me->pr_Task.tc_Node.ln_Type == NT_PROCESS && _me->pr_UID != 0) {
+        if (_me->pr_Task.tc_Node.ln_Type == NT_PROCESS && _me->pr_UID != 0 &&
+            processHasNode(res, IDOS->GetPID(0, GPID_PROCESS))) {
             struct _clib4 *existing = (struct _clib4 *) _me->pr_UID;
             /*
              * Only reuse an existing context if it actually belongs to THIS
