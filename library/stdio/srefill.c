@@ -37,6 +37,30 @@ __srefill(struct _clib4 *__clib4, struct iob *fp) {
     }
 
     /*
+     * Bytes that ungetc() moved out of a full buffer come before anything
+     * new from the file.
+     */
+    if (__builtin_expect(HASUB(fp), 0)) {
+        off_t kept = fp->_ub._size;
+
+        if (kept > fp->iob_BufferSize)
+            kept = fp->iob_BufferSize;
+
+        memcpy(fp->iob_Buffer, fp->_ub._base, (size_t) kept);
+        fp->_ub._size -= (int) kept;
+        if (fp->_ub._size > 0)
+            memmove(fp->_ub._base, fp->_ub._base + kept, (size_t) fp->_ub._size);
+        else
+            FREEUB(__clib4, fp);
+
+        fp->iob_BufferPosition = 0;
+        fp->iob_BufferReadBytes = kept;
+
+        RETURN(0);
+        return 0;
+    }
+
+    /*
      * BSD lflush: before reading from a line-buffered stream, flush all
      * line-buffered output streams. This ensures prompts written to stdout
      * are visible before we block waiting for input on stdin.
@@ -57,11 +81,8 @@ __srefill(struct _clib4 *__clib4, struct iob *fp) {
         }
     }
 
-    /* Discard any active ungetc buffer */
-    if (__builtin_expect(HASUB(fp), 0)) {
-        FREEUB(__clib4, fp);
-        CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
-    }
+    /* The buffer is filled from the file again: nothing of ungetc() is left */
+    CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
 
     /* Ensure we have a buffer (lazy allocation) */
     if (__builtin_expect(fp->iob_Buffer == NULL, 0)) {

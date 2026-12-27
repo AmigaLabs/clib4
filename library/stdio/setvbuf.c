@@ -70,6 +70,10 @@ setvbuf(FILE *stream, char *buf, int bufmode, size_t size) {
     fp->iob_BufferPosition = 0;
     fp->iob_BufferWriteBytes = 0;
 
+    if (HASUB(fp))
+        FREEUB(__clib4, fp);
+    CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
+
     /* Free any previously allocated buffer. */
     if (fp->iob_CustomBuffer != NULL) {
         if (fp->iob_isVBuffer) {

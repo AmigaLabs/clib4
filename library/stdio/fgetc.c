@@ -20,19 +20,6 @@ __fgetc(struct _clib4 *__clib4, FILE *stream) {
     assert(stream != NULL);
     assert(FLAG_IS_SET(fp->iob_Flags, IOBF_IN_USE));
 
-    /* Check the ungetc pushback buffer first. */
-    if (HASUB(fp) && fp->_ub._size > 0) {
-        unsigned char c = fp->_ub._base[0];
-        fp->_ub._size--;
-        if (fp->_ub._size > 0) {
-            memmove(fp->_ub._base, fp->_ub._base + 1, fp->_ub._size);
-        } else {
-            FREEUB(__clib4, fp);
-            CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
-        }
-        return (int) c;
-    }
-
     if (__srefill(__clib4, fp) != 0)
         return EOF;
 

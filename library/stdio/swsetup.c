@@ -84,11 +84,10 @@ __swsetup(struct _clib4 *__clib4, struct iob *fp) {
         fp->iob_BufferPosition = 0;
     }
 
-    /* Discard any ungetc buffer */
-    if (HASUB(fp)) {
+    /* Discard what ungetc() left behind the buffer */
+    if (HASUB(fp))
         FREEUB(__clib4, fp);
-        CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
-    }
+    CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
 
     /* Clear EOF flag — writing resets it */
     CLEAR_FLAG(fp->iob_Flags, IOBF_EOF_REACHED);

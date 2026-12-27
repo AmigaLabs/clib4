@@ -1,13 +1,49 @@
 /*
  * $Id: stdio_ungetc.c,v 2.0 2025-01-01 00:00:00 clib4devs Exp $
  *
- * ungetc() — newlib-inspired rewrite with proper ungetc buffer (_ub) support.
- * Supports pushing back multiple characters (not just one).
+ * ungetc() puts the character in front of the read position of the stream's
+ * buffer, so that every reader finds it first: the functions of the library
+ * and the getc() macro of <stdio.h>, which reads the buffer in the program.
+ * Any number of characters can be pushed back.
  */
 
 #ifndef _STDIO_HEADERS_H
 #include "stdio_headers.h"
 #endif /* _STDIO_HEADERS_H */
+
+/*
+ * Put a byte in front of those that follow the buffer's contents. ungetc()
+ * moves the last byte of a full buffer there, and __srefill() takes them
+ * back when the buffer has been read.
+ */
+static int
+keep_behind_buffer(struct iob *fp, unsigned char c) {
+    unsigned char *base;
+
+    if (!HASUB(fp)) {
+        fp->_ub._base = fp->_ubuf;
+        fp->_ub._size = 0;
+    }
+
+    if (fp->_ub._base != fp->_ubuf) {
+        base = realloc(fp->_ub._base, (size_t) fp->_ub._size + 1);
+        if (base == NULL)
+            return -1;
+        fp->_ub._base = base;
+    } else if (fp->_ub._size == (int) sizeof(fp->_ubuf)) {
+        base = malloc((size_t) fp->_ub._size + 1);
+        if (base == NULL)
+            return -1;
+        memcpy(base, fp->_ubuf, (size_t) fp->_ub._size);
+        fp->_ub._base = base;
+    }
+
+    memmove(fp->_ub._base + 1, fp->_ub._base, (size_t) fp->_ub._size);
+    fp->_ub._base[0] = c;
+    fp->_ub._size++;
+
+    return 0;
+}
 
 int
 ungetc(int c, FILE *stream) {
@@ -51,64 +87,49 @@ __ungetc_r(struct _clib4 *__clib4, int c, FILE *stream) {
     if (fp->iob_BufferWriteBytes > 0 && __sflush(__clib4, fp) != 0)
         goto out;
 
-    /*
-     * Simple case: if there's room in the buffer before the current
-     * read position, just back up one byte. This is the common case
-     * for a single ungetc() after a getc().
-     */
-    if (fp->iob_BufferPosition > 0 && !HASUB(fp)) {
-        fp->iob_BufferPosition--;
-        fp->iob_Buffer[fp->iob_BufferPosition] = (unsigned char) c;
-        CLEAR_FLAG(fp->iob_Flags, IOBF_EOF_REACHED);
-        result = (c & 0xFF);
+    if (fp->iob_Buffer == NULL)
+        __smakebuf(__clib4, fp);
+
+    if (fp->iob_Buffer == NULL || fp->iob_BufferSize <= 0) {
+        __set_errno_r(__clib4, ENOMEM);
         goto out;
     }
 
-    /*
-     * No room in the main buffer — use the ungetc pushback buffer (_ub).
-     *
-     * If the _ub is not active yet, start it with the small inline buffer
-     * (_ubuf). If that's full, grow to a heap-allocated buffer.
-     */
-    if (!HASUB(fp)) {
-        /* First pushback — initialize _ub with the inline buffer. */
-        fp->_ub._base = fp->_ubuf;
-        fp->_ub._size = 0;
+    if (fp->iob_BufferPosition > 0) {
+        /*
+         * The usual case, a character that was just read: step back. The
+         * byte is stored only if it is another one, which leaves alone a
+         * buffer that is the caller's own string, as in sscanf(). A buffer
+         * that was changed no longer shows the file, and IOBF_UNGETC tells
+         * fseek() not to move inside it.
+         */
+        fp->iob_BufferPosition--;
+        if (fp->iob_Buffer[fp->iob_BufferPosition] != (unsigned char) c) {
+            fp->iob_Buffer[fp->iob_BufferPosition] = (unsigned char) c;
+            SET_FLAG(fp->iob_Flags, IOBF_UNGETC);
+        }
+    } else {
+        /*
+         * No room in front of the read position: move the unread bytes up
+         * by one. If the buffer is full, its last byte waits behind it.
+         */
+        off_t unread = fp->iob_BufferReadBytes;
+
+        if (unread >= fp->iob_BufferSize) {
+            unread = fp->iob_BufferSize - 1;
+            if (keep_behind_buffer(fp, fp->iob_Buffer[unread]) < 0) {
+                __set_errno_r(__clib4, ENOMEM);
+                goto out;
+            }
+        }
+
+        if (unread > 0)
+            memmove(fp->iob_Buffer + 1, fp->iob_Buffer, (size_t) unread);
+
+        fp->iob_Buffer[0] = (unsigned char) c;
+        fp->iob_BufferReadBytes = unread + 1;
         SET_FLAG(fp->iob_Flags, IOBF_UNGETC);
     }
-
-    if (fp->_ub._size >= (int) sizeof(fp->_ubuf)) {
-        /* Inline buffer is full — need a larger buffer. */
-        int new_size = fp->_ub._size + 1;
-        unsigned char *new_buf;
-
-        if (fp->_ub._base == fp->_ubuf) {
-            /* First growth: alloc and copy from inline. */
-            new_buf = malloc(new_size);
-            if (new_buf == NULL) {
-                __set_errno_r(__clib4, ENOMEM);
-                goto out;
-            }
-            memcpy(new_buf + 1, fp->_ubuf, fp->_ub._size);
-        } else {
-            /* Already on heap — realloc. */
-            new_buf = realloc(fp->_ub._base, new_size);
-            if (new_buf == NULL) {
-                __set_errno_r(__clib4, ENOMEM);
-                goto out;
-            }
-            /* shift existing data right by 1 to make room at front */
-            memmove(new_buf + 1, new_buf, fp->_ub._size);
-        }
-        fp->_ub._base = new_buf;
-    } else {
-        /* Room in inline buffer — shift existing data right. */
-        if (fp->_ub._size > 0)
-            memmove(fp->_ub._base + 1, fp->_ub._base, fp->_ub._size);
-    }
-
-    fp->_ub._base[0] = (unsigned char) c;
-    fp->_ub._size++;
 
     CLEAR_FLAG(fp->iob_Flags, IOBF_EOF_REACHED);
     result = (c & 0xFF);
