@@ -20,6 +20,7 @@ _mbstowcs_r(wchar_t *pwcs, const char *s, size_t n, mbstate_t *state) {
         bytes = _mbtowc_r(pwcs, t, MB_CUR_MAX, state);
         if (bytes < 0) {
             state->__count = 0;
+            __set_errno(EILSEQ);
             return -1;
         } else if (bytes == 0)
             break;
