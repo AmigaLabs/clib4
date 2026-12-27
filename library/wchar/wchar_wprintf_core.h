@@ -40,6 +40,7 @@ typedef struct {
     char *buffer;
     size_t buffer_pos;
     size_t buffer_size;
+    int failed; /* a character could not be written to the file */
 } Out;
 
 #define S(x) [(x)-'A']
