@@ -61,7 +61,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
         if (state->__count == 0)
             ch = t[i++];
         else {
-            ++n;
+            /* The bytes kept from the earlier calls count as input */
             ch = state->__value.__wchb[0];
         }
 
@@ -79,7 +79,10 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
         } else if (ch >= 0xc0 && ch <= 0xdf) {
             /* two-byte sequence */
             state->__value.__wchb[0] = ch;
-            state->__count = 1;
+            if (state->__count == 0)
+                state->__count = 1;
+            else if (n < (size_t) -1)
+                ++n;
             if (n < 2)
                 return -2;
             ch = t[i++];
@@ -97,7 +100,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             state->__value.__wchb[0] = ch;
             if (state->__count == 0)
                 state->__count = 1;
-            else
+            else if (n < (size_t) -1)
                 ++n;
             if (n < 2)
                 return -2;
@@ -108,7 +111,10 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             if (ch < 0x80 || ch > 0xbf)
                 return -1;
             state->__value.__wchb[1] = ch;
-            state->__count = 2;
+            if (state->__count == 1)
+                state->__count = 2;
+            else if (n < (size_t) -1)
+                ++n;
             if (n < 3)
                 return -2;
             ch = t[i++];
@@ -130,7 +136,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             state->__value.__wchb[0] = ch;
             if (state->__count == 0)
                 state->__count = 1;
-            else
+            else if (n < (size_t) -1)
                 ++n;
             if (n < 2)
                 return -2;
@@ -143,7 +149,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             state->__value.__wchb[1] = ch;
             if (state->__count == 1)
                 state->__count = 2;
-            else
+            else if (n < (size_t) -1)
                 ++n;
             if (n < 3)
                 return -2;
@@ -151,7 +157,10 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             if (ch < 0x80 || ch > 0xbf)
                 return -1;
             state->__value.__wchb[2] = ch;
-            state->__count = 3;
+            if (state->__count == 2)
+                state->__count = 3;
+            else if (n < (size_t) -1)
+                ++n;
             if (n < 4)
                 return -2;
             ch = t[i++];
@@ -171,7 +180,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             state->__value.__wchb[0] = ch;
             if (state->__count == 0)
                 state->__count = 1;
-            else
+            else if (n < (size_t) -1)
                 ++n;
             if (n < 2)
                 return -2;
@@ -184,7 +193,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             state->__value.__wchb[1] = ch;
             if (state->__count == 1)
                 state->__count = 2;
-            else
+            else if (n < (size_t) -1)
                 ++n;
             if (n < 3)
                 return -2;
@@ -194,7 +203,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             state->__value.__wchb[2] = ch;
             if (state->__count == 2)
                 state->__count = 3;
-            else
+            else if (n < (size_t) -1)
                 ++n;
             if (n < 4)
                 return -2;
@@ -202,7 +211,10 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             if (ch < 0x80 || ch > 0xbf)
                 return -1;
             state->__value.__wchb[3] = ch;
-            state->__count = 4;
+            if (state->__count == 3)
+                state->__count = 4;
+            else if (n < (size_t) -1)
+                ++n;
             if (n < 5)
                 return -2;
             ch = t[i++];
@@ -222,7 +234,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             state->__value.__wchb[0] = ch;
             if (state->__count == 0)
                 state->__count = 1;
-            else
+            else if (n < (size_t) -1)
                 ++n;
             if (n < 2)
                 return -2;
@@ -235,7 +247,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             state->__value.__wchb[1] = ch;
             if (state->__count == 1)
                 state->__count = 2;
-            else
+            else if (n < (size_t) -1)
                 ++n;
             if (n < 3)
                 return -2;
@@ -245,7 +257,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             state->__value.__wchb[2] = ch;
             if (state->__count == 2)
                 state->__count = 3;
-            else
+            else if (n < (size_t) -1)
                 ++n;
             if (n < 4)
                 return -2;
@@ -255,7 +267,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             state->__value.__wchb[3] = ch;
             if (state->__count == 3)
                 state->__count = 4;
-            else
+            else if (n < (size_t) -1)
                 ++n;
             if (n < 5)
                 return -2;
