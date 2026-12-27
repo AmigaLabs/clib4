@@ -129,7 +129,7 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
                 return -1;
             *pwc = tmp;
             return i;
-        } else if (ch >= 0xf0 && ch <= 0xf7) {
+        } else if (ch >= 0xf0 && ch <= 0xf4) {
             /* four-byte sequence */
             if (sizeof(wchar_t) < 4)
                 return -1; /* we can't store such a value */
@@ -143,6 +143,9 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
             ch = (state->__count == 1) ? t[i++] : state->__value.__wchb[1];
             if (state->__value.__wchb[0] == 0xf0 && ch < 0x90)
                 /* overlong UTF-8 sequence */
+                return -1;
+            if (state->__value.__wchb[0] == 0xf4 && ch > 0x8f)
+                /* above U+10FFFF */
                 return -1;
             if (ch < 0x80 || ch > 0xbf)
                 return -1;
@@ -173,121 +176,12 @@ int _mbtowc_r(wchar_t *pwc, const char *s, size_t n, mbstate_t *state) {
 
             state->__count = 0;
             return i;
-        } else if (ch >= 0xf8 && ch <= 0xfb) {
-            /* five-byte sequence */
-            if (sizeof(wchar_t) < 4)
-                return -1; /* we can't store such a value */
-            state->__value.__wchb[0] = ch;
-            if (state->__count == 0)
-                state->__count = 1;
-            else if (n < (size_t) -1)
-                ++n;
-            if (n < 2)
-                return -2;
-            ch = (state->__count == 1) ? t[i++] : state->__value.__wchb[1];
-            if (state->__value.__wchb[0] == 0xf8 && ch < 0x88)
-                /* overlong UTF-8 sequence */
-                return -1;
-            if (ch < 0x80 || ch > 0xbf)
-                return -1;
-            state->__value.__wchb[1] = ch;
-            if (state->__count == 1)
-                state->__count = 2;
-            else if (n < (size_t) -1)
-                ++n;
-            if (n < 3)
-                return -2;
-            ch = (state->__count == 2) ? t[i++] : state->__value.__wchb[2];
-            if (ch < 0x80 || ch > 0xbf)
-                return -1;
-            state->__value.__wchb[2] = ch;
-            if (state->__count == 2)
-                state->__count = 3;
-            else if (n < (size_t) -1)
-                ++n;
-            if (n < 4)
-                return -2;
-            ch = (state->__count == 3) ? t[i++] : state->__value.__wchb[3];
-            if (ch < 0x80 || ch > 0xbf)
-                return -1;
-            state->__value.__wchb[3] = ch;
-            if (state->__count == 3)
-                state->__count = 4;
-            else if (n < (size_t) -1)
-                ++n;
-            if (n < 5)
-                return -2;
-            ch = t[i++];
-            *pwc = (wchar_t) ((state->__value.__wchb[0] & 0x03) << 24)
-                   | (wchar_t) ((state->__value.__wchb[1] & 0x3f) << 18)
-                   | (wchar_t) ((state->__value.__wchb[2] & 0x3f) << 12)
-                   | (wchar_t) ((state->__value.__wchb[3] & 0x3f) << 6)
-                   | (wchar_t) (ch & 0x3f);
-
-            state->__count = 0;
-            return i;
-        } else if (ch >= 0xfc && ch <= 0xfd) {
-            /* six-byte sequence */
-            int ch2;
-            if (sizeof(wchar_t) < 4)
-                return -1; /* we can't store such a value */
-            state->__value.__wchb[0] = ch;
-            if (state->__count == 0)
-                state->__count = 1;
-            else if (n < (size_t) -1)
-                ++n;
-            if (n < 2)
-                return -2;
-            ch = (state->__count == 1) ? t[i++] : state->__value.__wchb[1];
-            if (state->__value.__wchb[0] == 0xfc && ch < 0x84)
-                /* overlong UTF-8 sequence */
-                return -1;
-            if (ch < 0x80 || ch > 0xbf)
-                return -1;
-            state->__value.__wchb[1] = ch;
-            if (state->__count == 1)
-                state->__count = 2;
-            else if (n < (size_t) -1)
-                ++n;
-            if (n < 3)
-                return -2;
-            ch = (state->__count == 2) ? t[i++] : state->__value.__wchb[2];
-            if (ch < 0x80 || ch > 0xbf)
-                return -1;
-            state->__value.__wchb[2] = ch;
-            if (state->__count == 2)
-                state->__count = 3;
-            else if (n < (size_t) -1)
-                ++n;
-            if (n < 4)
-                return -2;
-            ch = (state->__count == 3) ? t[i++] : state->__value.__wchb[3];
-            if (ch < 0x80 || ch > 0xbf)
-                return -1;
-            state->__value.__wchb[3] = ch;
-            if (state->__count == 3)
-                state->__count = 4;
-            else if (n < (size_t) -1)
-                ++n;
-            if (n < 5)
-                return -2;
-            if (n == 5)
-                return -1; /* at this point we can't save enough to restart */
-            ch = t[i++];
-            if (ch < 0x80 || ch > 0xbf)
-                return -1;
-            ch2 = t[i++];
-            *pwc = (wchar_t) ((state->__value.__wchb[0] & 0x01) << 30)
-                   | (wchar_t) ((state->__value.__wchb[1] & 0x3f) << 24)
-                   | (wchar_t) ((state->__value.__wchb[2] & 0x3f) << 18)
-                   | (wchar_t) ((state->__value.__wchb[3] & 0x3f) << 12)
-                   | (wchar_t) ((ch & 0x3f) << 6)
-                   | (wchar_t) (ch2 & 0x3f);
-
-            state->__count = 0;
-            return i;
-        } else
+        } else {
+            /* 0x80-0xbf cannot start a character, 0xc0, 0xc1 and 0xf5-0xff
+               appear in no UTF-8 text: the forms of five and six bytes and
+               the values above U+10FFFF are not UTF-8 (RFC 3629) */
             return -1;
+        }
     } else if (!strcmp(__clib4->_current_locale, "C-SJIS")) {
         int ch;
         int i = 0;
