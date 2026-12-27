@@ -38,6 +38,8 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
     int total_num_chars_read = 0;
     int num_chars_processed;
     BOOL assignment_suppressed;
+    BOOL item_missing;
+    int item_start;
     int maximum_field_width;
     int result = EOF;
     int num_conversions = 0;
@@ -330,6 +332,8 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
         }
 
         num_chars_processed = 0;
+        item_missing = FALSE;
+        item_start = total_num_chars_read;
 
         D(("conversion type = '%lc'", c));
 
@@ -384,13 +388,17 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
             }
 
             /* Did we read as many characters as we wanted? */
-            if (num_chars_processed != maximum_field_width)
-                break;
+            if (num_chars_processed != maximum_field_width) {
+                if (num_chars_processed > 0)
+                    break;
 
-            if (NOT assignment_suppressed)
-                num_assignments++;
+                item_missing = TRUE;
+            } else {
+                if (NOT assignment_suppressed)
+                    num_assignments++;
 
-            num_conversions++;
+                num_conversions++;
+            }
         } else if (conversion_type == 'f') {
             long double sum = 0.0;
             long double new_sum;
@@ -694,9 +702,6 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                         if (maximum_field_width > 0)
                             maximum_field_width--;
                     }
-
-                    if (c == EOF && num_chars_processed == 0 && num_conversions == 0)
-                        goto out;
                 }
 
                 if (maximum_field_width != 0) {
@@ -965,6 +970,8 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                 D(("number of conversions = %ld\n", num_conversions));
             } else {
                 SHOWMSG("no characters were actually processed");
+
+                item_missing = TRUE;
             }
         } else if (conversion_type == 'd' ||
                    conversion_type == 'i' ||
@@ -1169,9 +1176,6 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                     if (maximum_field_width > 0)
                         maximum_field_width--;
                 }
-
-                if (c == EOF && num_chars_processed == 0 && num_conversions == 0)
-                    goto out;
             }
 
             if (num_chars_processed > 0) {
@@ -1194,6 +1198,8 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                 }
 
                 num_conversions++;
+            } else {
+                item_missing = TRUE;
             }
         } else if (conversion_type == 's') {
             char *s_ptr;
@@ -1244,18 +1250,16 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                     if (maximum_field_width > 0)
                         maximum_field_width--;
                 }
-
-                /* The conversion is considered to have failed if an EOF was
-                   encountered before any non-whitespace characters could be
-                   converted. */
-                if (c == EOF && num_chars_processed == 0 && num_conversions == 0)
-                    goto out;
             }
 
-            if (NOT assignment_suppressed)
-                num_assignments++;
+            if (num_chars_processed > 0) {
+                if (NOT assignment_suppressed)
+                    num_assignments++;
 
-            num_conversions++;
+                num_conversions++;
+            } else {
+                item_missing = TRUE;
+            }
         } else if (conversion_type == 'n') {
             if (NOT assignment_suppressed) {
                 VA_ASSERT_NOT_NULL(arg);
@@ -1473,9 +1477,6 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                     if (maximum_field_width > 0)
                         maximum_field_width--;
                 }
-
-                if (c == EOF && num_chars_processed == 0 && num_conversions == 0)
-                    goto out;
             }
 
             if (num_chars_processed > 0) {
@@ -1483,7 +1484,30 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                     num_assignments++;
 
                 num_conversions++;
+            } else {
+                item_missing = TRUE;
             }
+        }
+
+        /* A conversion that found no input item ends the scan. It is an
+           input failure when the end of the input came before the first
+           character of the item, and the result is EOF if that happens
+           before the first conversion. Anything else is a matching
+           failure, which includes an item that began (with a sign, say)
+           and could not be completed. The directives that follow are not
+           carried out. */
+        if (item_missing) {
+            if (total_num_chars_read == item_start) {
+                c = __getc(__clib4, stream);
+                if (c == EOF) {
+                    if (num_conversions == 0)
+                        goto out;
+                } else if (__ungetc_r(__clib4, c, stream) == EOF) {
+                    goto out;
+                }
+            }
+
+            break;
         }
     }
 
