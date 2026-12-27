@@ -1110,15 +1110,6 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                     break;
                 }
 
-                if (signal_mask_ptr) {
-                    ULONG signals = CheckSignal(*signal_mask_ptr);
-                    if (signals) {
-                        *signal_mask_ptr &= signals;
-                        result = 0;
-                        break;
-                    }
-                }
-
                 /* This tells WaitSelect() to poll the sockets for input. */
                 zero.tv_sec = 0;
                 zero.tv_usec = 0;
@@ -1140,11 +1131,6 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                         result = -1;
                         break;
                     }
-                }
-
-                if (0 == result && signal_mask_ptr) {
-                    *signal_mask_ptr = break_mask & ~__clib4->__break_signal_mask;
-                    break;
                 }
 
                 /* Stop if the return value from WaitSelect() is negative (timeout, abort or serious error). */
@@ -1289,7 +1275,12 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                     }
                 }
 
-                /* Did we receive a stop signal? */
+                /* Did we receive a stop signal? WaitSelect() may miss one
+                   when its timeout is zero, so look here, too. As below, the
+                   break signal must stay set. */
+                if (signal_mask != 0)
+                    break_mask |= signal_mask & SetSignal(0, signal_mask & ~__clib4->__break_signal_mask);
+
                 if (signal_mask_ptr != NULL && (break_mask & signal_mask) != 0) {
                     /* Leave the interesting signal mask bits set. */
                     (*signal_mask_ptr) = signal_mask & break_mask;
