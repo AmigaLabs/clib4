@@ -6,59 +6,53 @@
 #include "wchar_headers.h"
 #endif /* _WCHAR_HEADERS_H */
 
+/*
+ * As mbsrtowcs(), with at most n bytes of the string read. A character
+ * that these n bytes do not complete is left unconverted: *src then points
+ * to its first byte and the conversion state is the initial one.
+ */
 size_t
 mbsnrtowcs(wchar_t *wcs, const char **src, size_t n, size_t wn, mbstate_t *st) {
-    size_t l, cnt = 0, n2;
-    wchar_t *ws, wbuf[256];
+    struct _clib4 *__clib4 = __CLIB4;
     const char *s = *src;
-    const char *tmp_s;
+    size_t cnt = 0;
+    size_t l;
+    wchar_t wc;
 
-    if (!wcs) ws = wbuf, wn = sizeof wbuf / sizeof *wbuf;
-    else ws = wcs;
+    if (st == NULL)
+        st = &__clib4->wide_status->_mbsrtowcs_state;
 
-    /* making sure output buffer size is at most n/4 will ensure
-     * that mbsrtowcs never reads more than n input bytes. thus
-     * we can use mbsrtowcs as long as it's practical.. */
+    if (wcs == NULL)
+        wn = (size_t) -1;
 
-    while (s && wn && ((n2 = n / 4) >= wn || n2 > 32)) {
-        if (n2 >= wn) n2 = wn;
-        tmp_s = s;
-        l = mbsrtowcs(ws, &s, n2, st);
-        if (!(l + 1)) {
-            cnt = l;
-            wn = 0;
+    while (cnt < wn && n > 0) {
+        l = mbrtowc(&wc, s, n, st);
+        if (l == (size_t) -1) {
+            if (wcs != NULL)
+                *src = s;
+            return (size_t) -1;
+        }
+        if (l == (size_t) -2) {
+            st->__count = 0;
             break;
         }
-        if (ws != wbuf) {
-            ws += l;
-            wn -= l;
+
+        if (wcs != NULL)
+            wcs[cnt] = wc;
+
+        if (l == 0) {
+            if (wcs != NULL)
+                *src = NULL;
+            return cnt;
         }
-        n = s ? n - (s - tmp_s) : 0;
-        cnt += l;
+
+        s += l;
+        n -= l;
+        cnt++;
     }
-    if (s)
-        while (wn && n) {
-            l = mbrtowc(ws, s, n, st);
-            if (l + 2 <= 2) {
-                if (!(l + 1)) {
-                    cnt = l;
-                    break;
-                }
-                if (!l) {
-                    s = 0;
-                    break;
-                }
-                /* have to roll back partial character */
-                *(unsigned *) st = 0;
-                break;
-            }
-            s += l;
-            n -= l;
-            /* safe - this loop runs fewer than sizeof(wbuf)/8 times */
-            ws++;
-            wn--;
-            cnt++;
-        }
-    if (wcs) *src = s;
+
+    if (wcs != NULL)
+        *src = s;
+
     return cnt;
 }

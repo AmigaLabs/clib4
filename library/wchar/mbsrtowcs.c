@@ -6,128 +6,65 @@
 #include "wchar_headers.h"
 #endif /* _WCHAR_HEADERS_H */
 
+/*
+ * The conversion is done by mbrtowc(), one character at a time, so that it
+ * follows the current locale and shares the layout of the conversion state
+ * with the other restartable functions: a character that mbrtowc() left
+ * unfinished in *st is completed here (C11 7.29.6.4.1).
+ */
 size_t
 mbsrtowcs(wchar_t *ws, const char **src, size_t wn, mbstate_t *st) {
-    const unsigned char *s = (const void *) *src;
-    size_t wn0 = wn;
-    unsigned c = 0;
+    struct _clib4 *__clib4 = __CLIB4;
+    const char *s = *src;
+    size_t max = MB_CUR_MAX;
+    size_t cnt = 0;
+    size_t l;
+    wchar_t wc;
 
     ENTER();
 
-    if (st && (c = *(unsigned *) st)) {
-        if (ws) {
-            *(unsigned *) st = 0;
-            goto resume;
-        } else {
-            goto resume0;
+    if (st == NULL)
+        st = &__clib4->wide_status->_mbsrtowcs_state;
+
+    /* Without a destination the characters are counted, with no limit */
+    if (ws == NULL)
+        wn = (size_t) -1;
+
+    while (cnt < wn) {
+        /* The string ends with a null character, which also ends every
+           unfinished character: no byte after it is read */
+        l = mbrtowc(&wc, s, max, st);
+        if (l == (size_t) -2) {
+            /* All of these bytes belong to one character, which goes on */
+            s += max;
+            continue;
         }
+        if (l == (size_t) -1) {
+            /* mbrtowc() has set EILSEQ for the invalid sequence */
+            if (ws != NULL)
+                *src = s;
+            RETURN(-1);
+            return (size_t) -1;
+        }
+
+        if (ws != NULL)
+            ws[cnt] = wc;
+
+        if (l == 0) {
+            /* The terminating null character is stored but not counted */
+            if (ws != NULL)
+                *src = NULL;
+            RETURN(cnt);
+            return cnt;
+        }
+
+        s += l;
+        cnt++;
     }
 
-    if (!ws) {
-        for (;;) {
-            if (((*s - 1U) < 0x7f) && (((uintptr_t) s % 2) == 0)) {
-                unsigned short w;
-                while (
-                        (memcpy(&w, s, sizeof(w))) &&
-                        !((w | (w - 0x01010101U)) & (0x80808080U))) {
-                    s += 2;
-                    wn -= 2;
-                }
-            }
-            if (*s - 1u < 0x7f) {
-                s++;
-                wn--;
-                continue;
-            }
-            if (*s - __SA > __SB - __SA)
-                break;
-            c = bittab[*s++ - __SA];
-            resume0:
-            if (__OOB(c, *s)) {
-                s--;
-                break;
-            }
-            s++;
-            if (c & (1U << 25)) {
-                if (*s - 0x80u >= 0x40) {
-                    s -= 2;
-                    break;
-                }
-                s++;
-                if (c & (1U << 19)) {
-                    if (*s - 0x80u >= 0x40) {
-                        s -= 3;
-                        break;
-                    }
-                    s++;
-                }
-            }
-            wn--;
-            c = 0;
-        }
-    } else {
-        for (;;) {
-            if (!wn) {
-                RETURN(wn0);
-                return wn0;
-            }
-            if (((*s - 1U) < 0x7f) && (((uintptr_t) s % 2) == 0)) {
-                unsigned short w;
-                while (
-                        (memcpy(&w, s, sizeof(w))) &&
-                        (wn >= 2) &&
-                        !((w | (w - 0x01010101U)) & (0x80808080U))) {
-                    *ws++ = *s++;
-                    *ws++ = *s++;
-                    wn -= 2;
-                }
-            }
-            if (*s - 1U < 0x7f) {
-                *ws++ = *s++;
-                wn--;
-                continue;
-            }
-            if (*s - __SA > __SB - __SA)
-                break;
-            c = bittab[*s++ - __SA];
-            resume:
-            if (__OOB(c, *s)) {
-                s--;
-                break;
-            }
-            c = ((c << 6) | (*s++ - 0x80U));
-            if (c & (1U << 31)) {
-                if (*s - 0x80U >= 0x40) {
-                    s -= 2;
-                    break;
-                }
-                c = ((c << 6) | (*s++ - 0x80U));
-                if (c & (1U << 31)) {
-                    if (*s - 0x80U >= 0x40) {
-                        s -= 3;
-                        break;
-                    }
-                    c = ((c << 6) | (*s++ - 0x80U));
-                }
-            }
-            *ws++ = (wchar_t) c;
-            wn--;
-            c = 0;
-        }
-    }
+    if (ws != NULL)
+        *src = s;
 
-    if (!c && !*s) {
-        if (ws) {
-            *ws = 0;
-            *src = 0;
-        }
-        RETURN(wn0 - wn);
-        return (wn0 - wn);
-    }
-    __set_errno(EILSEQ);
-    if (ws)
-        *src = (const void *) s;
-
-    RETURN(-1);
-    return (size_t) - 1;
+    RETURN(cnt);
+    return cnt;
 }
