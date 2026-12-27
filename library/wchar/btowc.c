@@ -10,9 +10,7 @@
 
 wint_t
 btowc(int c) {
-    struct _clib4 *__clib4 = __CLIB4;
-
-    mbstate_t *mbs = &__clib4->wide_status->_mbtowc_state;
+    mbstate_t mbs;
     int retval = 0;
     wchar_t pwc;
     char b;
@@ -27,10 +25,11 @@ btowc(int c) {
     if (b == '\0')
         return L'\0';
 
-    /* Put mbs in initial state. */
-    memset(mbs, '\0', sizeof(mbstate_t));
+    /* A state of its own, in the initial state: the state that mbtowc()
+     * keeps between its calls is not this function's to reset. */
+    memset(&mbs, '\0', sizeof(mbstate_t));
 
-    retval = _mbtowc_r(&pwc, &b, 1, mbs);
+    retval = _mbtowc_r(&pwc, &b, 1, &mbs);
 
     if (retval != 1) {
         return WEOF;
