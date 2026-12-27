@@ -1038,21 +1038,24 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
 
             if (maximum_field_width != 0) {
                 c = __getc(__clib4, stream);
-                if (c != EOF) {
-                    /* Skip the sign. */
-                    if (c == '-') {
+                if (c == '-' || c == '+') {
+                    /* Skip the sign. The prefix of the base may follow it. */
+                    if (c == '-')
                         is_negative = TRUE;
 
-                        total_num_chars_read++;
+                    total_num_chars_read++;
 
-                        if (maximum_field_width > 0)
-                            maximum_field_width--;
-                    } else if (c == '+') {
-                        total_num_chars_read++;
+                    if (maximum_field_width > 0)
+                        maximum_field_width--;
 
-                        if (maximum_field_width > 0)
-                            maximum_field_width--;
-                    } else if (c == '0') {
+                    if (maximum_field_width != 0)
+                        c = __getc(__clib4, stream);
+                    else
+                        c = EOF;
+                }
+
+                if (c != EOF) {
+                    if (c == '0') {
                         /* Keep the leading zero. */
                         total_num_chars_read++;
                         num_chars_processed++;
