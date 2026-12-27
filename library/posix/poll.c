@@ -10,11 +10,26 @@
 #include "socket_headers.h"
 #endif /* _SOCKET_HEADERS_H */
 
+/* One more than the highest open descriptor in the array; 0 if none is open. */
 static int
-map_poll_spec(struct pollfd *pArray, nfds_t n_fds, fd_set *pReadSet, fd_set *pWriteSet, fd_set *pExceptSet) {
+count_poll_descriptors(const struct pollfd *pArray, nfds_t n_fds) {
+    struct _clib4 *__clib4 = __CLIB4;
+    int num_fds = 0;
+    nfds_t i;
+
+    for (i = 0; i < n_fds; i++) {
+        if (pArray[i].fd >= num_fds && __get_file_descriptor(__clib4, pArray[i].fd) != NULL)
+            num_fds = pArray[i].fd + 1;
+    }
+
+    return num_fds;
+}
+
+/* The sets must hold num_fds descriptors. */
+static void
+map_poll_spec(struct pollfd *pArray, nfds_t n_fds, int num_fds, fd_set *pReadSet, fd_set *pWriteSet, fd_set *pExceptSet) {
     register nfds_t i;             /* loop control */
     register struct pollfd *pCur;  /* current array element */
-    register int max_fd = -1;      /* return value */
     struct _clib4 *__clib4 = __CLIB4;
 
     ENTER();
@@ -37,7 +52,8 @@ map_poll_spec(struct pollfd *pArray, nfds_t n_fds, fd_set *pReadSet, fd_set *pWr
         if (pCur->fd < 0)
             continue;
 
-        struct fd *fd = __get_file_descriptor(__clib4, pCur->fd);
+        /* One at or above num_fds was not open when the sets were made. */
+        struct fd *fd = (pCur->fd < num_fds) ? __get_file_descriptor(__clib4, pCur->fd) : NULL;
         if (fd == NULL) {
             pCur->revents = POLLNVAL;
             continue;
@@ -66,12 +82,9 @@ map_poll_spec(struct pollfd *pArray, nfds_t n_fds, fd_set *pReadSet, fd_set *pWr
         /* select() leaves out standard streams that are not interactive. */
         if (pCur->fd == STDOUT_FILENO || pCur->fd == STDERR_FILENO)
             SET_FLAG(fd->fd_Flags, FDF_WRITE | FDF_IS_INTERACTIVE);
-
-        max_fd = MAX(max_fd, pCur->fd);
     }
 
-    RETURN(max_fd);
-    return max_fd;
+    LEAVE();
 }
 
 static struct timeval *
@@ -179,12 +192,16 @@ poll_cleanup(struct pollfd *pArray, nfds_t n_fds) {
 
 int
 __poll(struct pollfd *fds, nfds_t nfds, int timeout, uint32_t *signals) {
-    fd_set read_descs;                          /* input file descs */
-    fd_set write_descs;                         /* output file descs */
-    fd_set except_descs;                        /* exception descs */
+    struct _clib4 *__clib4 = __CLIB4;
+    fd_set small_sets[3];                       /* enough below FD_SETSIZE */
+    unsigned long *sets = small_sets[0].fds_bits; /* the three sets, one after the other */
+    size_t set_longs = sizeof(fd_set) / sizeof(unsigned long); /* size of each */
+    fd_set *read_descs;                         /* input file descs */
+    fd_set *write_descs;                        /* output file descs */
+    fd_set *except_descs;                       /* exception descs */
     struct timeval stime;                       /* select() timeout value */
     int ready_descriptors;                      /* function result */
-    int max_fd;                                 /* maximum fd value */
+    int num_fds;                                /* highest fd value plus one */
     struct timeval *pTimeout;                   /* actually passed */
 
     if ((fds == NULL) && (nfds != 0)) {
@@ -192,14 +209,28 @@ __poll(struct pollfd *fds, nfds_t nfds, int timeout, uint32_t *signals) {
         return -1;
     }
 
-    FD_ZERO(&read_descs);
-    FD_ZERO(&write_descs);
-    FD_ZERO(&except_descs);
+    /* poll() has no FD_SETSIZE limit: make larger sets when a descriptor
+       needs them. */
+    num_fds = count_poll_descriptors(fds, nfds);
+    if (num_fds > FD_SETSIZE) {
+        set_longs = ((size_t) num_fds + 31) / 32;
+        sets = __calloc_r(__clib4, 3 * set_longs, sizeof(*sets));
+        if (sets == NULL) {
+            __set_errno(EAGAIN);
+            return -1;
+        }
+    } else {
+        memset(small_sets, 0, sizeof(small_sets));
+    }
+
+    read_descs = (fd_set *) sets;
+    write_descs = (fd_set *) (sets + set_longs);
+    except_descs = (fd_set *) (sets + 2 * set_longs);
 
     memset(&stime, 0, sizeof(stime));
 
     /* Map the poll() file descriptor list in the select() data structures. */
-    max_fd = map_poll_spec(fds, nfds, &read_descs, &write_descs, &except_descs);
+    map_poll_spec(fds, nfds, num_fds, read_descs, write_descs, except_descs);
 
     /* Map the poll() timeout value in the select() timeout structure. */
     pTimeout = map_timeout(timeout, &stime);
@@ -217,14 +248,14 @@ __poll(struct pollfd *fds, nfds_t nfds, int timeout, uint32_t *signals) {
 
     /* Make the select() call. */
     if (signals)
-        ready_descriptors = waitselect(max_fd + 1, &read_descs, &write_descs, &except_descs, pTimeout, (long unsigned int *) signals);
+        ready_descriptors = waitselect(num_fds, read_descs, write_descs, except_descs, pTimeout, (long unsigned int *) signals);
     else
-        ready_descriptors = select(max_fd + 1, &read_descs, &write_descs, &except_descs, pTimeout);
+        ready_descriptors = select(num_fds, read_descs, write_descs, except_descs, pTimeout);
 
     if (ready_descriptors >= 0) {
         nfds_t i;
 
-        map_select_results(fds, nfds, &read_descs, &write_descs, &except_descs);
+        map_select_results(fds, nfds, read_descs, write_descs, except_descs);
 
         /* POSIX: poll() returns the number of entries whose revents is not
            0, POLLNVAL entries included. select() counts descriptors, a
@@ -239,6 +270,9 @@ __poll(struct pollfd *fds, nfds_t nfds, int timeout, uint32_t *signals) {
 
     /* Clear temporary flags. */
     poll_cleanup(fds, nfds);
+
+    if (sets != small_sets[0].fds_bits)
+        __free_r(__clib4, sets);
 
     return ready_descriptors;
 }
