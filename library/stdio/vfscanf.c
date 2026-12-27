@@ -271,7 +271,7 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
         switch (c) {
             /* It's a pointer. */
             case 'p':
-
+            case 'X':    /* unsigned integer in hexadecimal format */
                 conversion_type = 'x';
                 format++;
                 break;
@@ -282,6 +282,7 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
             case 'e':
             case 'E':
             case 'f':
+            case 'F':
             case 'g':
             case 'G':
 
@@ -297,7 +298,6 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
             case 's':    /* string */
             case 'u':    /* unsigned integer */
             case 'x':    /* unsigned integer in hexadecimal format */
-            case 'X':    /* unsigned integer in hexadecimal format */
             case '%':    /* the % character */
             case '[':    /* a range of characters */
 
