@@ -407,8 +407,9 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
             BOOL have_exponent = FALSE;
             void *next_parameter = NULL;
 
-            /* We boldly try to initialize the parameter to a well-
-                defined value before we begin the conversion. */
+            /* Pick up the pointer for the result. Nothing is stored through
+               it before the conversion has succeeded: a failed conversion
+               leaves the object as it was. */
             if (NOT assignment_suppressed) {
                 VA_ASSERT_NOT_NULL(arg);
 
@@ -438,14 +439,6 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                 if (next_parameter == NULL) {
                     __set_errno(EFAULT);
                     goto out;
-                }
-
-                if (parameter_size == parameter_size_default) {
-                    *((float *) next_parameter) = 0;
-                } else if (parameter_size == parameter_size_long) {
-                    *((double *) next_parameter) = 0;
-                } else {
-                    *((long double *) next_parameter) = 0;
                 }
             }
 
@@ -984,8 +977,9 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
             int radix;
             void *next_parameter = NULL;
 
-            /* We boldly try to initialize the parameter to a well-
-               defined value before we begin the conversion. */
+            /* Pick up the pointer for the result. Nothing is stored through
+               it before the conversion has succeeded: a failed conversion
+               leaves the object as it was. */
             if (NOT assignment_suppressed) {
                 VA_ASSERT_NOT_NULL(arg);
 
@@ -1014,17 +1008,6 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                 if (next_parameter == NULL) {
                     __set_errno(EFAULT);
                     goto out;
-                }
-
-                if (parameter_size == parameter_size_short) {
-                    *((short *) next_parameter) = 0;
-                } else if (parameter_size == parameter_size_byte) {
-                    *((char *) next_parameter) = 0;
-                } else {
-                    if (parameter_size == parameter_size_long_long || parameter_size == parameter_size_intmax_t)
-                        *((long long *) next_parameter) = 0;
-                    else
-                        *((int *) next_parameter) = 0;
                 }
             }
 
@@ -1225,10 +1208,6 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                 s_ptr = NULL;
             }
 
-            /* Try to NUL terminate this even in case of failure. */
-            if (NOT assignment_suppressed)
-                (*s_ptr) = '\0';
-
             if (maximum_field_width != 0) {
                 while (maximum_field_width != 0 && (c = __getc(__clib4, stream)) != EOF) {
                     /* Blank spaces stop the conversion process. */
@@ -1244,7 +1223,7 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
 
                     if (NOT assignment_suppressed) {
                         (*s_ptr++) = c;
-                        (*s_ptr) = '\0'; /* Try to NUL terminate this even in case of failure. */
+                        (*s_ptr) = '\0';
                     }
 
                     if (maximum_field_width > 0)
@@ -1448,10 +1427,6 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                 set[c] = pick;
             }
 
-            /* Try to NUL terminate this even in case of failure. */
-            if (NOT assignment_suppressed)
-                (*s_ptr) = '\0';
-
             if (maximum_field_width != 0) {
                 while (maximum_field_width != 0 && (c = __getc(__clib4, stream)) != EOF) {
                     assert(0 <= c && c <= 255);
@@ -1468,7 +1443,7 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
 
                     if (NOT assignment_suppressed) {
                         (*s_ptr++) = c;
-                        (*s_ptr) = '\0'; /* Try to NUL terminate this even in case of failure. */
+                        (*s_ptr) = '\0';
                     }
 
                     total_num_chars_read++;
