@@ -231,6 +231,10 @@ wprintf_core(struct _clib4 *__clib4, FOut *f, const wchar_t *fmt, va_list *ap, u
         /* This error is only specified for snprintf, but since it's
          * unspecified for other forms, do the same. Stop immediately
          * on overflow; otherwise %n could produce wrong results. */
+        /* A conversion that could not be written ends the output with an
+           error (C11 7.29.2.1): its negative result is not a length. */
+        if (l < 0)
+            return -1;
         if (l > INT_MAX - cnt) {
             __set_errno_r(__clib4, EOVERFLOW);
             return -1;
