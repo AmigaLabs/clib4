@@ -405,6 +405,7 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
             BOOL is_negative = FALSE;
             BOOL decimal_point_matches = FALSE;
             BOOL have_exponent = FALSE;
+            BOOL have_number = FALSE; /* a keyword, or at least one digit */
             void *next_parameter = NULL;
 
             /* Pick up the pointer for the result. Nothing is stored through
@@ -594,6 +595,7 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                     /* The sign and the white space before the keyword
                        are already part of the count. */
                     num_chars_processed = infinity_match;
+                    have_number = TRUE;
                     total_num_chars_read += infinity_match;
                 } else if (nan_match >= 3) {
                     SHOWMSG("not a number");
@@ -601,6 +603,7 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
                     sum = NAN;
 
                     num_chars_processed = nan_match;
+                    have_number = TRUE;
                     total_num_chars_read += nan_match;
                 }
             }
@@ -615,6 +618,7 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
 
                     if (c == '0') {
                         /* Use the leading zero as is. */
+                        have_number = TRUE;
                         total_num_chars_read++;
                         num_chars_processed++;
 
@@ -667,6 +671,8 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
 
                         if (digit < radix) {
                             D(("got another digit '%lc'", c));
+
+                            have_number = TRUE;
 
                             new_sum = (radix * sum) + digit;
                             if (new_sum < sum) /* overflow? */
@@ -782,6 +788,8 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
 
                             if (digit < radix) {
                                 D(("got another digit '%lc'", c));
+
+                                have_number = TRUE;
 
                                 if (multiplier != (double) 0.0) {
                                     new_sum = sum + digit * multiplier;
@@ -944,7 +952,9 @@ vfscanf(FILE *stream, const char *format, va_list arg) {
 
             SHOWMSG("conversion finished..");
 
-            if (num_chars_processed > 0) {
+            /* A decimal point, a sign or an exponent alone is no number:
+               the mantissa needs a digit. */
+            if (have_number) {
                 if (NOT assignment_suppressed) {
                     if (is_negative)
                         sum = (-sum);
