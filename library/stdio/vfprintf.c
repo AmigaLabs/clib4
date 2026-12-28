@@ -822,6 +822,14 @@ __vfprintf_r(struct _clib4 *__clib4, FILE *f, const char *format, va_list ap) {
 		return EOF;
 	}
 
+    /* out() stores into the stream's buffer directly: set the stream up for
+       writing first, as fputc() does (a read-only stream fails, read data
+       still buffered is given up) */
+    if (__fputc_check(__clib4, f) < 0) {
+        RETURN(EOF);
+        return EOF;
+    }
+
     SHOWMSG("Formatting File pointer");
     Out _out[1];
     out_init_file(_out, f);

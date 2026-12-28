@@ -12,6 +12,40 @@
 /****************************************************************************/
 
 /*
+ * The descriptor is ahead of the stream by the read data not yet taken
+ * (and the bytes pushed back with ungetc()): move it back to the stream's
+ * position, where the write has to go (C11 7.21.5.3). A stream that cannot
+ * seek (a pipe, a console) keeps writing where its descriptor is.
+ */
+static void
+swsetup_seek_back(struct _clib4 *__clib4, struct iob *fp) {
+    fpos_t back = 0;
+
+    if (READABLE_BYTES(fp) > 0)
+        back += READABLE_BYTES(fp);
+    if (HASUB(fp))
+        back += fp->_ub._size;
+    if (back == 0)
+        return;
+
+    if (fp->_seek != NULL) {
+        fpos_t pos = fp->_seek(fp->_cookie, -back, SEEK_CUR);
+        if (pos != (fpos_t) -1) {
+            fp->_offset = pos;
+            SET_FLAG(fp->iob_Flags, IOBF_OFF);
+        }
+    } else if (fp->iob_Action != NULL) {
+        struct file_action_message fam;
+
+        fam.fam_Action = file_action_seek;
+        fam.fam_Offset = (int64_t) -back;
+        fam.fam_Mode = SEEK_CUR;
+        fam.fam_Error = OK;
+        (*fp->iob_Action)(__clib4, fp, &fam);
+    }
+}
+
+/*
  * __swsetup — Prepare a stream for writing.
  *
  * Checks that writing is allowed, flushes any pending read data,
@@ -33,35 +67,21 @@ __swsetup(struct _clib4 *__clib4, struct iob *fp) {
 
     /*
      * If there's read data in the buffer, discard it. The file is already
-     * past what was not read yet: take it back there, or the write would land
-     * further on. fseek() within the buffer does not move the file either.
+     * past what was not read yet, and past what ungetc() put back: take it
+     * back there, or the write would land further on. fseek() within the
+     * buffer does not move the file either. What cannot seek (a console, a
+     * pipe) has no place to go back to.
      */
-    if (fp->iob_BufferReadBytes > 0) {
-        long int unread = READABLE_BYTES(fp);
+    if (fp->iob_BufferReadBytes > 0 || HASUB(fp)) {
+        int saved_errno = *__errno_r(__clib4);
 
+        swsetup_seek_back(__clib4, fp);
+        __set_errno_r(__clib4, saved_errno);
+    }
+
+    if (fp->iob_BufferReadBytes > 0) {
         fp->iob_BufferReadBytes = 0;
         fp->iob_BufferPosition = 0;
-
-        if (unread > 0) {
-            int saved_errno = *__errno_r(__clib4);
-
-            if (fp->_seek != NULL) {
-                fpos_t pos = fp->_seek(fp->_cookie, (fpos_t) -unread, SEEK_CUR);
-                if (pos != (fpos_t) -1) {
-                    fp->_offset = pos;
-                    SET_FLAG(fp->iob_Flags, IOBF_OFF);
-                }
-            } else if (fp->iob_Action != NULL) {
-                struct file_action_message fam;
-                fam.fam_Action = file_action_seek;
-                fam.fam_Offset = -unread;
-                fam.fam_Mode = SEEK_CUR;
-                fam.fam_Error = OK;
-                (*fp->iob_Action)(__clib4, fp, &fam);
-            }
-            /* What cannot seek (a console, a pipe) has no place to go back to. */
-            __set_errno_r(__clib4, saved_errno);
-        }
     }
 
     /* Discard any ungetc buffer */
