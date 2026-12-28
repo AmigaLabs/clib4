@@ -41,6 +41,11 @@ vsscanf(const char *s, const char *format, va_list arg) {
 
     result = vfscanf((FILE * ) &string_iob, format, arg);
 
+    /* What was pushed back past the buffer is kept in memory of its own,
+       and nobody closes this stream. */
+    if (HASUB(&string_iob))
+        FREEUB(__CLIB4, &string_iob);
+
 out:
 
     RETURN(result);
