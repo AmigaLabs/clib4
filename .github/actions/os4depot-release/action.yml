@@ -23,13 +23,14 @@ runs:
         OS4DEPOT_PASSPHRASE: ${{ inputs.passphrase }}
       shell: bash
 
-    - name: Release on OS4Depot
+    - name: Upload via FTP
       uses: SamKirkland/FTP-Deploy-Action@v4.4.0
       with:
         server: os4depot.net
         port: 21
         username: ftp
         password: ftp
+        protocol: ftp
         server-dir: ./upload/
         local-dir: /opt/code/os4depot-release/
     
