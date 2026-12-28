@@ -64,7 +64,15 @@ size_t __fpending(FILE *f) {
 }
 
 int __fpurge(FILE *f) {
+    struct iob *fp = (struct iob *) f;
+
     f->position = f->num_read_bytes = f->num_write_bytes = 0;
+
+    /* What ungetc() kept past the buffer goes, too. */
+    if (HASUB(fp))
+        FREEUB(__CLIB4, fp);
+    CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
+
     return 0;
 }
 

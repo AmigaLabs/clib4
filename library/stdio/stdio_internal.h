@@ -62,7 +62,7 @@ struct _glue {
 #define IOBF_OPT            (1<<16)    /* fseek optimization allowed (can seek within buffer) */
 #define IOBF_NOPT           (1<<17)    /* fseek optimization NOT allowed */
 #define IOBF_OFF            (1<<18)    /* _offset field is valid */
-#define IOBF_UNGETC         (1<<19)    /* Ungetc buffer is active */
+#define IOBF_UNGETC         (1<<19)    /* ungetc() changed the buffer: it no longer shows the file */
 
 /****************************************************************************/
 /*

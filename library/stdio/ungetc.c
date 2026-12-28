@@ -98,10 +98,11 @@ __ungetc_r(struct _clib4 *__clib4, int c, FILE *stream) {
     if (fp->iob_BufferPosition > 0) {
         /*
          * The usual case, a character that was just read: step back. The
-         * byte is stored only if it is another one, which leaves alone a
-         * buffer that is the caller's own string, as in sscanf(). A buffer
-         * that was changed no longer shows the file, and IOBF_UNGETC tells
-         * fseek() not to move inside it.
+         * byte is stored only if it is another one. A buffer that was
+         * changed no longer shows the file, and IOBF_UNGETC tells fseek()
+         * not to move inside it. (After a read that went past the buffer,
+         * fread() has emptied it, so the position is 0 and this is not
+         * the case taken.)
          */
         fp->iob_BufferPosition--;
         if (fp->iob_Buffer[fp->iob_BufferPosition] != (unsigned char) c) {

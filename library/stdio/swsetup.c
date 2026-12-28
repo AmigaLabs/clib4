@@ -51,16 +51,47 @@ swsetup_seek_back(struct _clib4 *__clib4, struct iob *fp) {
     return result;
 }
 
+/* Where the descriptor is, or -1. */
+static int64_t
+swsetup_position(struct _clib4 *__clib4, struct iob *fp) {
+    int64_t result = -1;
+
+    if (fp->_seek != NULL) {
+        fpos_t pos = fp->_seek(fp->_cookie, 0, SEEK_CUR);
+        if (pos != (fpos_t) -1)
+            result = (int64_t) pos;
+    } else if (fp->iob_Action != NULL) {
+        struct file_action_message fam;
+        int64_t pos;
+
+        fam.fam_Action = file_action_seek;
+        fam.fam_Offset = 0;
+        fam.fam_Mode = SEEK_CUR;
+        fam.fam_Error = OK;
+        pos = (int64_t) (*fp->iob_Action)(__clib4, fp, &fam);
+        if (pos != (int64_t) -1 && fam.fam_Error == OK)
+            result = pos;
+    }
+
+    return result;
+}
+
 /*
- * fflush() and fclose() of a stream that was read from: POSIX has the
+ * fflush(stream) and fclose() of a stream that was read from: POSIX has the
  * descriptor's offset set to the stream's position, so that whoever shares
  * the open file goes on where the stream stopped, not where its buffer
  * ended. The data read ahead, and anything pushed back, is dropped. A stream
  * that cannot seek keeps what it has.
+ *
+ * Not every handler says that it cannot seek: NIL: and some pipes answer
+ * position 0 for every question. A file that was read from is at least as
+ * far as what the stream still holds of it, so a position before that is
+ * taken for such an answer, and nothing is dropped.
  */
 void
 __sreadsync(struct _clib4 *__clib4, struct iob *fp) {
     int saved_errno;
+    int64_t held;
 
     if (fp->iob_BufferWriteBytes > 0 || FLAG_IS_SET(fp->iob_Flags, IOBF_STR))
         return;
@@ -70,7 +101,11 @@ __sreadsync(struct _clib4 *__clib4, struct iob *fp) {
 
     saved_errno = __get_errno();
 
-    if (swsetup_seek_back(__clib4, fp) == 0) {
+    held = READABLE_BYTES(fp) > 0 ? (int64_t) READABLE_BYTES(fp) : 0;
+    if (HASUB(fp))
+        held += fp->_ub._size;
+
+    if (swsetup_position(__clib4, fp) >= held && swsetup_seek_back(__clib4, fp) == 0) {
         fp->iob_BufferReadBytes = 0;
         fp->iob_BufferPosition = 0;
 

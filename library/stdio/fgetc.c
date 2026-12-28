@@ -10,8 +10,9 @@
 
 /*
  * __fgetc — internal unlocked getc, called by the __getc() macro
- * when the buffer is empty. Checks ungetc buffer first, then
- * refills via __srefill() and returns the next byte, or EOF.
+ * when the buffer is empty. Refills via __srefill(), which also
+ * brings what ungetc() kept past the buffer, and returns the next
+ * byte, or EOF.
  */
 int
 __fgetc(struct _clib4 *__clib4, FILE *stream) {
