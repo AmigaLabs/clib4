@@ -16,12 +16,17 @@ memcpy(void *dst, const void *src, size_t len) {
 
     assert((len == 0) || (dst != NULL && src != NULL && (int) len > 0));
 
+    /* A length of 0, or a copy onto itself, has nothing to do. It is a
+       successful call: errno must not change (C11 7.5p3). */
+    if (len == 0 || dst == src)
+        goto out;
+
     if (dst == NULL || src == NULL) {
         __set_errno(EFAULT);
         goto out;
     }
 
-    if (len > 0 && dst != src) {
+    {
         char *to = dst;
         const char *from = src;
 
@@ -30,8 +35,6 @@ memcpy(void *dst, const void *src, size_t len) {
 
         /* memcpy will use Exec CopyMem that is ALWAYS optimized for any platform */
         CopyMem((unsigned char *) src, (unsigned char *) dst, len);
-    } else {
-        __set_errno(EFAULT);
     }
 
 out:

@@ -13,9 +13,10 @@ rewind(FILE *stream) {
     ENTER();
     assert(stream != NULL);
 
-    __clearerr_r(__clib4, stream);
-
     fseek(stream, 0, SEEK_SET);
+
+    /* Clear the stream error indicator even if seeking fails. */
+    __clearerr_r(__clib4, stream);
 
     LEAVE();
 }

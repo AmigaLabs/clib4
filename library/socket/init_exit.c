@@ -186,6 +186,19 @@ open_socket_library(struct _clib4 *__clib4) {
             if (__SocketBaseTagList(tags) == 0)
                 __clib4->__thread_safe_errno_h_errno = TRUE;
         }
+
+        /* The hook now sets errno in the calling task. The stack still
+           writes its errno variable after every call, from every task that
+           uses this base; left on _errno, that is the main process's errno,
+           which another thread's successful call would then reset to 0. */
+        if (__clib4->__thread_safe_errno_h_errno) {
+            tags[0].ti_Tag = SBTM_SETVAL(SBTC_ERRNOLONGPTR);
+            tags[0].ti_Data = (ULONG)&__clib4->__socket_errno_sink;
+
+            tags[1].ti_Tag = TAG_END;
+
+            __SocketBaseTagList(tags);
+        }
     }
 
     success = TRUE;

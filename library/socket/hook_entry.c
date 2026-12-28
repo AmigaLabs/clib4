@@ -14,7 +14,6 @@ int64_t
 __socket_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_action_message *fam) {
     struct ExamineData *fib;
     BOOL is_aliased;
-    BOOL is_stdio = FALSE;
     BOOL fd_locked = FALSE;
     int result;
     int param;
@@ -77,6 +76,7 @@ __socket_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_action_me
                     if (res) {
                         size_t iter = 0;
                         void *item;
+                        ObtainSemaphore(&res->mapLock);
                         while (hashmap_iter(res->uxSocketsMap, &iter, &item)) {
                             const struct UnixSocket *socket = item;
                             if (socket->fd == fd) {
@@ -85,25 +85,22 @@ __socket_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_action_me
                                 break;
                             }
                         }
+                        ReleaseSemaphore(&res->mapLock);
                     }
                     result = __CloseSocket(fd->fd_Socket);
                 }
-            } else {
-                /* FDF_STDIO is set — this is a STDIO fd. */
-                is_stdio = TRUE;
             }
+            /* The socket of a standard stream is not ours to close */
             if (fd_locked) {
                 __fd_unlock(fd);
                 fd_locked = FALSE;
             }
 
-            if (NOT is_aliased && !is_stdio)
+            if (NOT is_aliased)
                 __delete_mutex(fd->fd_Lock);
 
-            if (!is_stdio) {
-                memset(fd, 0, sizeof(*fd));
-                fd = NULL;
-            }
+            memset(fd, 0, sizeof(*fd));
+            fd = NULL;
             break;
         case file_action_seek:
             SHOWMSG("file_action_seek");
@@ -127,8 +124,13 @@ __socket_hook_entry(struct _clib4 *__clib4, struct fd *fd, struct file_action_me
         case file_action_examine:
             SHOWMSG("file_action_examine");
 
-            /* Create an empty examineData struct */
+            /* Create an empty examineData struct (fstat() frees it with __free_r()) */
             struct ExamineData *examineData = __malloc_r(__clib4, sizeof(struct ExamineData));
+            if (examineData == NULL) {
+                fam->fam_Error = ENOMEM;
+                result = ERROR;
+                break;
+            }
             fam->fam_FileInfo = examineData;
 
             fib = fam->fam_FileInfo;

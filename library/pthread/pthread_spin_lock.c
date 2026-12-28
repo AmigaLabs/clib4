@@ -45,8 +45,20 @@ pthread_spin_lock(pthread_spinlock_t *lock) {
     unsigned int cnt = 0;
     while (__sync_lock_test_and_set((int *) lock, 1)) {
         asm volatile("":: : "memory");
-        if ((cnt++ & 255) == 0)
-            sched_yield();
+        if ((cnt++ & 255) == 0) {
+            if (__pthread_exit_runs) {
+                /* The one that has the lock may wait for ever. Without the
+                 * pause, this thread would also keep the processor from the
+                 * main one, which has the exit to do. */
+                ThreadInfo *inf = GetCurrentThreadInfo();
+
+                __pthread_wait_begin(inf);
+                Delay(1);
+                if (__pthread_wait_end(inf))
+                    __pthread_end_now(inf);
+            } else
+                sched_yield();
+        }
     }
 
     return 0;

@@ -174,7 +174,11 @@ __hash_open(const char *file, int flags, int mode,
     dbp->sync = hash_sync;
     dbp->type = DB_HASH;
 
-#ifdef DEBUG
+    /* A dump of the table to the program's stderr, for working on this code
+       only. It has its own switch: clib4's debug.h defines DEBUG in every
+       build (as 0 in a release one), so under "#ifdef DEBUG" each
+       dbm_open() and dbopen(DB_HASH) printed it. */
+#ifdef HASH_DEBUG
     (void)fprintf(stderr,
 "%s\n%s%p\n%s%d\n%s%d\n%s%d\n%s%d\n%s%d\n%s%d\n%s%d\n%s%d\n%s%d\n%s%x\n%s%x\n%s%d\n%s%d\n",
 	    "init_htab:",

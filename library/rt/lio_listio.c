@@ -6,6 +6,7 @@
 #endif /* _STDIO_HEADERS_H */
 
 #include <aio.h>
+#include <limits.h>
 #include <pthread.h>
 #include "aio_misc.h"
 
@@ -23,7 +24,8 @@ struct async_waitlist {
 static int
 lio_listio_internal(int mode, struct aiocb *const list[], int nent, struct sigevent *sig) {
     struct sigevent defsigev;
-    struct requestlist *requests[nent];
+    struct requestlist **requests;
+    struct waitlist *waitlist_wait = NULL;
     int cnt;
     volatile unsigned int total = 0;
     int result = 0;
@@ -31,6 +33,16 @@ lio_listio_internal(int mode, struct aiocb *const list[], int nent, struct sigev
     if (sig == NULL) {
         defsigev.sigev_notify = SIGEV_NONE;
         sig = &defsigev;
+    }
+
+    /* The lists come from the heap, not the stack: nent is the caller's */
+    requests = malloc((nent > 0 ? nent : 1) * sizeof(*requests));
+    if (requests != NULL && LIO_MODE(mode) == LIO_WAIT)
+        waitlist_wait = malloc((nent > 0 ? nent : 1) * sizeof(*waitlist_wait));
+    if (requests == NULL || (LIO_MODE(mode) == LIO_WAIT && waitlist_wait == NULL)) {
+        free(requests);
+        errno = EAGAIN;
+        return -1;
     }
 
     /* Request the mutex.  */
@@ -69,13 +81,19 @@ lio_listio_internal(int mode, struct aiocb *const list[], int nent, struct sigev
         if (LIO_MODE(mode) == LIO_NOWAIT)
             __aio_notify_only(sig);
 
+        free(waitlist_wait);
+        free(requests);
+
+        /* A request that could not be queued: its aiocb has the error */
+        if (result != 0)
+            errno = EIO;
         return result;
     } else if (LIO_MODE(mode) == LIO_WAIT) {
 #ifndef DONT_NEED_AIO_MISC_COND
         pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
         int oldstate;
 #endif
-        struct waitlist waitlist[nent];
+        struct waitlist *waitlist = waitlist_wait;
 
         total = 0;
         for (cnt = 0; cnt < nent; ++cnt) {
@@ -116,7 +134,7 @@ lio_listio_internal(int mode, struct aiocb *const list[], int nent, struct sigev
 
         /* If any of the I/O requests failed, return -1 and set errno.  */
         if (result != 0) {
-            //__set_errno(result == EINTR ? EINTR : EIO);
+            errno = EIO;
             result = -1;
         }
     } else {
@@ -127,7 +145,7 @@ lio_listio_internal(int mode, struct aiocb *const list[], int nent, struct sigev
                        + (nent * sizeof(struct waitlist)));
 
         if (waitlist == NULL) {
-            //__set_errno(EAGAIN);
+            errno = EAGAIN;
             result = -1;
         } else {
             total = 0;
@@ -157,14 +175,17 @@ lio_listio_internal(int mode, struct aiocb *const list[], int nent, struct sigev
     /* Release the mutex.  */
     pthread_mutex_unlock(&__aio_requests_mutex);
 
+    free(waitlist_wait);
+    free(requests);
+
     return result;
 }
 
 int
 lio_listio(int mode, struct aiocb *const list[], int nent, struct sigevent *sig) {
     /* Check arguments.  */
-    if (mode != LIO_WAIT && mode != LIO_NOWAIT) {
-        //__set_errno(EINVAL);
+    if ((mode != LIO_WAIT && mode != LIO_NOWAIT) || nent < 0 || nent > AIO_LISTIO_MAX) {
+        errno = EINVAL;
         return -1;
     }
 

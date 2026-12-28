@@ -101,7 +101,10 @@ gethex(const char **sp, const FPI *fpi, int32_t *exp, _Bigint **bp, int sign, lo
     int32_t e, e1;
     struct _clib4 *__clib4 = __CLIB4;
 
-    const unsigned char *decimalpoint = (const unsigned char *) __clib4->__locale_table[LC_NUMERIC]->loc_DecimalPoint;
+    /* No locale loaded for LC_NUMERIC (the "C" locale): the point is '.' */
+    const unsigned char *decimalpoint = (const unsigned char *) ".";
+    if (__clib4->__locale_table[LC_NUMERIC] != NULL)
+        decimalpoint = (const unsigned char *) __clib4->__locale_table[LC_NUMERIC]->loc_DecimalPoint;
     const size_t decp_len = strlen((const char *) decimalpoint);
     const unsigned char decp_end = decimalpoint[decp_len - 1];
 

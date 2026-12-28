@@ -26,8 +26,10 @@ __set_current_path(const char *path_name) {
 
     /* Only store the path if it's absolute. */
     if (__clib4->__unix_path_semantics) {
+        /* getcwd() returns this name: POSIX allows no "." or ".." components
+           in it, and no empty ones. */
         if (path_name[0] == '/')
-            strcpy(__clib4->__current_path_name, path_name);
+            __normalize_absolute_unix_path_name(path_name, strlen(path_name), __clib4->__current_path_name);
         else
             strcpy(__clib4->__current_path_name, "");
     } else {

@@ -50,6 +50,8 @@ C_BYTESWAP := \
 
 C_CTYPE := \
 	ctype/ctype_.o \
+	ctype/ctype_locale.o \
+	ctype/sb_charsets.o \
 	ctype/isalnum.o \
 	ctype/isalpha.o \
 	ctype/isascii.o \
@@ -161,6 +163,7 @@ C_POSIX := \
 	posix/dirname.o \
 	posix/memalign.o \
 	posix/mmap.o \
+	posix/mmap_shared.o \
 	posix/munmap.o \
 	posix/msync.o \
 	posix/mprotect.o \
@@ -176,6 +179,7 @@ C_POSIX := \
 	posix/kill.o \
 	posix/raise.o \
 	posix/sigaction.o \
+	posix/siginterrupt.o \
 	posix/sigaddset.o \
 	posix/sigblock.o \
     posix/sigdelset.o \
@@ -461,6 +465,7 @@ C_STDIO := \
 	stdio/putchar_unlocked.o \
 	stdio/puts.o \
 	stdio/record_locking.o \
+	stdio/delete_object.o \
 	stdio/remove.o \
 	stdio/remove_fd_alias.o \
 	stdio/rename.o \
@@ -685,6 +690,7 @@ C_TIME := \
 	time/asctime.o \
 	time/asctime_r.o \
 	time/clock.o \
+	time/cpu_clock.o \
 	time/clock_getres.o \
 	time/clock_gettime.o \
 	time/clock_gettime64.o \
@@ -992,9 +998,16 @@ ifdef SPE
         cpu/spe/longjmpE500.o \
         cpu/spe/setjmpE500.o \
         cpu/spe/sigsetjmpE500.o
+
+    # Classic ABI entry points, for classic programs (classic_abi.h)
+    C_CLASSIC_ABI := \
+        shared_library/classic_abi.o \
+        shared_library/classic_abi_bridges.o \
+        shared_library/classic_abi_variadic.o
 endif
 
 C_LIBRARY := \
+	shared_library/reap.o \
 	$(C_BASE) \
 	$(C_ARGZ) \
     $(C_BYTESWAP) \
@@ -1026,7 +1039,8 @@ C_LIBRARY := \
 	$(C_UCONTEXT) \
 	$(C_USERGROUP) \
 	$(C_WCHAR) \
-	$(C_WMEM)
+	$(C_WMEM) \
+	$(C_CLASSIC_ABI)
 
 SHARED_LIB_STUBS := \
 	$(patsubst \
@@ -1039,7 +1053,8 @@ SHARED_LIB_STUBS := \
 C_LIB := \
 	c.lib_rev.o \
 	$(SHARED_LIB_STUBS) \
-	ctype/ctype_.o \
+	ctype/ctype_ptr.o \
+	time/tzname.o \
 	unistd/getopt.o \
 	unistd/getopt_long.o \
 	socket/in6addr_any.o \
@@ -1049,7 +1064,38 @@ C_LIB := \
 SOURCES_SHARED = $(addprefix $(OUT_SHARED)/, $(C_LIB))
 SOURCES_STATIC = $(addprefix $(OUT_STATIC)/, $(C_LIB))
 
+# ARM little-endian (TARGETARCH=arm): clib4.library is the shared library, as on
+# PowerPC, and libc.a holds only the stubs (C_LIB). Each stub jumps through IClib4
+# into the library, so every program uses the one clib4 instance. The library
+# takes the PowerPC object list minus its assembly, with ARM replacements from
+# arch/arm/, and it is built non-PIC because the ARM loader takes no GOT or PLT:
+#   byteswap/bswap*   -> arch/arm/byteswap.c   (__builtin_bswap*)
+#   byteswap/swab*    -> arch/arm/swab.c       (C, the same contracts)
+#   stdlib/getsp      -> arch/arm/getsp.c      (mov r0, sp)
+#   debug/backtrace   -> arch/arm/backtrace.c  (return address; no back chain)
+#   stdlib/*si3,*si4  -> libgcc supplies these on ARM
+#   setjmp/{setjmp,_longjmp,longjmp,sigsetjmp} -> arch/arm/setjmp.S (AAPCS)
+#   string/strcat, string/strcmp -> the C versions (cpu/generic is PowerPC asm)
+#   ucontext/*        -> arch/arm/ucontext.c (ENOSYS until the ARM switch exists)
+#   profile, cpu/*    -> not yet on ARM (architecture phase)
+#   posix/sysv_*    -> on ARM too (WakeList's Reschedule() is exec vector 49 there as well)
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
+ARM_PPC_ONLY := $(filter cpu/% ucontext/% profile/% \
+	setjmp/setjmp.o setjmp/_longjmp.o setjmp/longjmp.o setjmp/sigsetjmp.o \
+	byteswap/bswap% byteswap/swab% stdlib/getsp.o debug/backtrace.o \
+	stdlib/divsi3.o stdlib/modsi3.o stdlib/mulsi3.o stdlib/udivsi3.o stdlib/udivsi4.o stdlib/umodsi3.o,$(C_LIBRARY))
+ARM_ARCH_OBJS := arch/arm/setjmp.o arch/arm/byteswap.o arch/arm/swab.o arch/arm/getsp.o arch/arm/backtrace.o \
+	arch/arm/ucontext.o
+# AArch64: its own setjmp (AAPCS64); the other arch/arm files are C for both.
+ifeq ($(TARGETARCH),arm64)
+ARM_ARCH_OBJS := $(subst arch/arm/setjmp.o,arch/arm64/setjmp.o,$(ARM_ARCH_OBJS))
+endif
+ARM_C_EXTRA := string/strcat.o string/strcmp.o
+ARM_LIB_OBJS := $(sort $(filter-out $(ARM_PPC_ONLY),$(C_LIBRARY)) $(ARM_ARCH_OBJS) $(ARM_C_EXTRA))
+OBJ_C_LIB += $(addprefix $(OUT_SHARED_LIB)/, $(ARM_LIB_OBJS))
+else
 OBJ_C_LIB += $(addprefix $(OUT_SHARED_LIB)/, $(C_LIBRARY))
+endif
 OBJ_C_SRC += $(patsubst %.o, $(LIB_DIR)/%.c, $(C_LIBRARY))
 
 # Dependencies to rebuild if the library version changes

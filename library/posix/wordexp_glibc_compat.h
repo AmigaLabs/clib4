@@ -94,16 +94,14 @@ _clib4_itoa_word(unsigned long value, char *buflim, int base, int uppercase) {
     _clib4_itoa_word(value, buflim, base, uppercase)
 #endif
 
-/* glibc _itoa(value, base, ndigit, uppercase) -> decimal string into a
- * static-size buffer. clib4 wordexp only uses base 10. */
-#include <stdio.h>
-#define _itoa(value, base, ndigit, uppercase) _clib4_itoa((value))
-static inline char *
-_clib4_itoa(long value) {
-    static char buf[32];
-    snprintf(buf, sizeof(buf), "%ld", value);
-    return buf;
-}
+/* glibc _itoa() takes an unsigned long long. wordexp only passes it the
+ * magnitude of a long, which fits in the unsigned long of _itoa_word(). It
+ * writes to the caller's buffer as well: a static one would be shared by
+ * every program that uses clib4.library. */
+#ifndef _itoa
+#define _itoa(value, buflim, base, uppercase) \
+    _itoa_word((unsigned long) (value), buflim, base, uppercase)
+#endif
 
 /* bool */
 #ifndef __cplusplus
@@ -123,10 +121,13 @@ _clib4_itoa(long value) {
 #ifndef __alloca
 #define __alloca alloca
 #endif
+/* As in glibc, len is an lvalue and gets the new size: the callers retry in a
+ * loop that passes it on, and never ends if it stays the same. */
 #ifndef extend_alloca
 #define extend_alloca(buf, len, newlen) \
-    (__extension__ ({ char *__new = (char *) alloca((newlen)); \
-        memcpy(__new, (buf), (len)); __new; }))
+    (__extension__ ({ size_t __newlen = (newlen); \
+        char *__new = (char *) alloca(__newlen); \
+        memcpy(__new, (buf), (len)); (len) = __newlen; __new; }))
 #endif
 #ifndef strndupa
 #define strndupa(s, n) \

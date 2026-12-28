@@ -18,6 +18,10 @@ memset(void *ptr, int val, size_t len) {
 
     assert((len == 0) || (ptr != NULL && (int)len > 0));
 
+    /* Nothing to set: a successful call, errno must not change (C11 7.5p3). */
+    if (len == 0)
+        goto out;
+
     if (__IUtility == NULL) {
         __set_errno(EFAULT);
         goto out;

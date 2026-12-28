@@ -296,43 +296,34 @@ _tzset_unlocked(void) {
     struct os_tzinfo_t info;
     __clib4->isTZSet = FALSE;
 
-    if (__clib4->__dyntz == TRUE) {
-        free(__clib4->__tzname[0]);
-        free(__clib4->__tzname[1]);
-        __clib4->__dyntz = FALSE;
+    /* The system's zone is timezone.library's (TZ is written from it): take
+       the variables from there while it is open. */
+    if (__clib4->__ITimezone != NULL) {
+        __timezone_from_library(__clib4);
+        return;
     }
 
-    __clib4->__dyntz = FALSE;
     if ((tzenv = getenv("TZ")) == NULL) {
         __clib4->__timezone = 0;
         __clib4->__daylight = 0;
-        __clib4->__tzname[0] = "GMT";
-        __clib4->__tzname[1] = "GMT";
+        __timezone_set_names(__clib4, "GMT", "GMT");
         return;
     }
 
     /* default to unnamed UTC in case of error */
     __clib4->__timezone = 0;
     __clib4->__daylight = 0;
-    __clib4->__tzname[0] = "GMT";
-    __clib4->__tzname[1] = "GMT";
+    __timezone_set_names(__clib4, "GMT", "GMT");
 
     if (!oss_parse_posix_tz(&info, tzenv, strlen(tzenv), true)) {
         return;
     }
 
-    char *tz0 = strdup(info.std_abbr);
-    char *tz1 = strdup(info.dst_abbr);
-    if (tz0 == NULL || tz1 == NULL) {
-        free(tz0);
-        free(tz1);
-        return;
-    }
-    __clib4->__tzname[0] = tz0;
-    __clib4->__tzname[1] = tz1;
-    __clib4->__timezone = info.std_ofs;
+    __timezone_set_names(__clib4, info.std_abbr, info.dst_abbr);
+    /* POSIX: timezone is the standard offset in seconds west of UTC; the
+       parser gives it east positive. */
+    __clib4->__timezone = -info.std_ofs;
     __clib4->__daylight = info.std_ofs != info.dst_ofs;
-    __clib4->__dyntz = TRUE;
     __clib4->isTZSet = TRUE;
 
 }

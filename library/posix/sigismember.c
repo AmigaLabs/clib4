@@ -13,7 +13,7 @@ sigismember(const sigset_t *set, int sig) {
     SHOWPOINTER(set);
     SHOWVALUE(sig);
 
-    if (sig < 0 || sig > NSIG - 1) {
+    if (sig <= 0 || sig >= NSIG) {
         SHOWMSG("invalid signal");
 
         __set_errno(EINVAL);

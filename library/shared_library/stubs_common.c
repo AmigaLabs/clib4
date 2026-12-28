@@ -28,7 +28,12 @@ static void __init_clib4_so(void) {
     struct ExecIFace *iexec = (struct ExecIFace *)sysbase->MainInterface;
     __clib4_so_base = iexec->OpenLibrary("clib4.library", 1);
     if (__clib4_so_base) {
+#ifdef __SPE__
+        /* "main" has classic ABI entry points, for classic programs */
+        IClib4 = (struct Clib4IFace *)iexec->GetInterface(__clib4_so_base, "spe", 1, NULL);
+#else
         IClib4 = (struct Clib4IFace *)iexec->GetInterface(__clib4_so_base, "main", 1, NULL);
+#endif
         iexec->DropInterface((struct Interface *)IClib4);
     }
 }
@@ -44,13 +49,21 @@ static void __exit_clib4_so(void) {
     }
 }
 
-static void (*__init_clib4_so_ctor)(void) __attribute__((used, section(".ctors"))) = __init_clib4_so;
-static void (*__exit_clib4_so_dtor)(void) __attribute__((used, section(".dtors"))) = __exit_clib4_so;
+/*
+ * The other constructors in libc.so call the library through IClib4, so this one has to run
+ * before them, and its destructor after the others. Constructors run from the last one to the
+ * first and destructors from the first to the last, and the linker puts the section with the
+ * highest number last.
+ */
+static void (*__init_clib4_so_ctor)(void) __attribute__((used, section(".ctors.65535"))) = __init_clib4_so;
+static void (*__exit_clib4_so_dtor)(void) __attribute__((used, section(".dtors.65535"))) = __exit_clib4_so;
 static void (*__init_clib4_so_arr)(void) __attribute__((used, section(".init_array"))) = __init_clib4_so;
 static void (*__exit_clib4_so_fini)(void) __attribute__((used, section(".fini_array"))) = __exit_clib4_so;
 
 #endif /* SHARED */
 
+/* PowerPC only: the ARM stubs (interface.h) carry their own dispatch */
+#if !defined(__arm__) && !defined(__aarch64__)
 asm(".section  \".text\"             \n\
        .align 2                          \n\
        .globl __Clib4Call                \n\
@@ -62,6 +75,7 @@ __Clib4Call:                          \n\
         mtctr %r11                       \n\
         bctr                             \n\
        .size   __Clib4Call, .-__Clib4Call");
+#endif
 
 Clib4Call(__getClib4, 80);
 //Clib4Call(__getGlobalClib4, 84);

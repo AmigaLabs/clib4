@@ -9,23 +9,19 @@
 char *
 strnstr(const char *src, const char *sub, size_t len)
 {
-	const char *max = src + len;
+    if (*sub == '\0')
+        return (char *)src;
 
-	if (*src == '\0')
-		return *sub == '\0' ? (char *)src : (char *)NULL;
+    // Keep len as the remaining byte limit at each starting position.
+    for (; len > 0 && *src != '\0'; ++src, --len) {
+        size_t i = 0;
 
-	while (src < max)
-	{
-		int i = 0;
-		while (1)
-		{
-			if (sub[i] == '\0')
-				return (char *)src;
-			if (src + i >= max || sub[i] != src[i])
-				break;
-			i += 1;
-		}
-		src += 1;
-	}
-	return (char *)NULL;
+        while (i < len && sub[i] != '\0' && src[i] == sub[i])
+            ++i;
+
+        if (sub[i] == '\0')
+            return (char *)src;
+    }
+
+    return NULL;
 }

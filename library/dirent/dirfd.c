@@ -14,5 +14,13 @@ dirfd(DIR *dirp) {
         return -1;
     }
 
+    /* Only a stream that fdopendir() made has a descriptor; opendir()
+       reads the directory through a lock. Returning 0 here handed out
+       standard input. POSIX lets dirfd() fail with ENOTSUP then. */
+    if (((struct DirectoryHandle *) dirp)->dh_Fd <= 0) {
+        __set_errno(ENOTSUP);
+        return -1;
+    }
+
     return ((struct DirectoryHandle *) dirp)->dh_Fd;
 }

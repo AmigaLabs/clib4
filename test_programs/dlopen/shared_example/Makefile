@@ -3,7 +3,7 @@ lib = libcat.so libdog.so
 
 CC = ppc-amigaos-gcc
 CRT ?= clib4
-CFLAGS = -mcrt=$(CRT) -gstabs -Wall -pedantic
+CFLAGS = -mcrt=$(CRT) -g -Wall -pedantic
 #LIBS=-ldl #-ldebug
 LDFLAGS = -mcrt=$(CRT) -use-dynld -athread=native
 ifeq ($(CRT), newlib)

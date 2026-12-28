@@ -89,16 +89,24 @@
 #include "uuid.h"
 
 #include "interface.h"
+#ifdef __SPE__
+#include "classic_abi.h"
+#endif
 #include "stdlib_protos.h"
 
 #ifndef _STDLIB_CONSTRUCTOR_H
 #include "stdlib_constructor.h"
 #endif /* _STDLIB_CONSTRUCTOR_H */
 
+#include "reap.h"
+
 /* This is variable defines where to start to bind unix local ports using inet addresses */
 struct UnixSocket {
     int            port;
     struct fd     *fd;
+#ifdef ARIAOS4
+    struct _clib4 *owner;
+#endif
     char           name[PATH_MAX];
 };
 
@@ -124,6 +132,10 @@ struct Library *__UtilityBase = 0;
 struct UtilityIFace *__IUtility = 0;
 
 struct Clib4IFace *IClib4 = 0;
+#ifdef __SPE__
+/* The "spe" interface; IClib4 is "main", with classic ABI entry points */
+static struct Clib4IFace *ISpeClib4 = 0;
+#endif
 struct Clib4Library *Clib4Base = 0;
 
 const struct Resident RomTag;
@@ -153,6 +165,8 @@ extern BOOL reent_init(struct _clib4 *__clib4, BOOL fallback);
 #define D(x) ;
 #endif // DEBUG
 
+/* Entry point of the library object. Run as a command it fails: the library is
+ * opened, never started. Same on every architecture. */
 int32
 _start(STRPTR args, int32 arglen, struct ExecBase *sysbase) {
     (void) (args);
@@ -441,6 +455,60 @@ static void closeLibraries() {
     }
 }
 
+#if !defined(__arm__) && !defined(__aarch64__)
+/* Select the functions optimized for the CPU in the interface iface.
+ * PowerPC only: the CPU-family vectors (AltiVec, SPE, 4xx). ARM keeps the generic ones. */
+static void
+selectCpuFunctions(struct Clib4IFace *iface, const struct Clib4Resource *res) {
+    switch (res->cpufamily) {
+#ifdef __SPE__
+        case CPUFAMILY_E500:
+            D(bug("(libOpen) Using SPE family functions\n"));
+            iface->setjmp = setjmp_spe;
+            iface->longjmp = longjmp_spe;
+            iface->_longjmp = _longjmp_spe;
+            iface->_setjmp = _setjmp_spe;
+            iface->__sigsetjmp = __sigsetjmp_spe;
+            iface->siglongjmp = siglongjmp_spe;
+            iface->strlen = __strlen_e500;
+            iface->strcpy = __strcpy_e500;
+            iface->strcmp = __strcmp_e500;
+            iface->memcmp = __memcmp_e500;
+            break;
+#endif
+        case CPUFAMILY_4XX:
+            D(bug("(libOpen) Using 4XX family functions\n"));
+            iface->strlen = __strlen440;
+            iface->strcpy = __strcpy440;
+            iface->strcmp = __strcmp440;
+            iface->memcmp = __memcmp440;
+            iface->memchr = __memchr440;
+            iface->strncmp = __strncmp440;
+            iface->strrchr = __strrchr440;
+            iface->strchr = __strchr440;
+            break;
+        default:
+            if (res->altivec) {
+                D(bug("(libOpen) Using Altivec family functions\n"));
+                iface->setjmp = setjmp_altivec;
+                iface->longjmp = longjmp_altivec;
+                iface->strcpy = vec_strcpy;
+                iface->memcmp = vec_memcmp;
+                iface->bzero = vec_bzero;
+                iface->bcopy = vec_bcopy;
+#ifdef SLOWER_ALTIVEC_FUNCTIONS
+                iface->memchr = vec_memchr;
+                iface->strchr = vec_strchr;
+#else
+                iface->strchr = glibc_strchr; // glibc_strchr is faster than ppc one on qemu/G4
+#endif
+            } else {
+                D(bug("(libOpen) Using default family functions\n"));
+            }
+    }
+}
+#endif
+
 struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 version) {
     if (version > VERSION) {
         return NULL;
@@ -453,6 +521,16 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
         D(bug("(libOpen) DropInterface\n"));
         IExec->DropInterface((struct Interface *)IClib4);
     }
+#ifdef __SPE__
+    if (!ISpeClib4) {
+        ISpeClib4 = (struct Clib4IFace *) IExec->GetInterface((struct Library *) libBase, "spe", 1, NULL);
+        IExec->DropInterface((struct Interface *)ISpeClib4);
+        /* Where the "main" interface finds the classic caller's floating point registers */
+        __classic_abi_init();
+        D(bug("(libOpen) Classic floating point registers %s\n",
+              __classic_fprs_direct ? "through SPRG7" : "through stfd and lfd"));
+    }
+#endif
 
     ++libBase->libNode.lib_OpenCnt;
     libBase->libNode.lib_Flags &= ~LIBF_DELEXP;
@@ -524,55 +602,18 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
         D(bug("(libOpen) c2n.pid = %ld\n", c2n.pid));
         D(bug("(libOpen) c2n.pPid = %ld\n", c2n.pPid));
         D(bug("(libOpen) c2n.uuid = %s\n", c2n.uuid));
+        IExec->ObtainSemaphore(&res->mapLock);
         hashmap_set(res->children, &c2n);
+        IExec->ReleaseSemaphore(&res->mapLock);
 
         D(bug("(libOpen) Enabling clib4 optimizations\n"));
-        switch (res->cpufamily) {
+#if !defined(__arm__) && !defined(__aarch64__)
+        /* PowerPC only: the CPU-family vectors (AltiVec, SPE, 4xx). ARM keeps the generic ones. */
+        selectCpuFunctions(IClib4, res);
 #ifdef __SPE__
-            case CPUFAMILY_E500:
-                D(bug("(libOpen) Using SPE family functions\n"));
-                IClib4->setjmp = setjmp_spe;
-                IClib4->longjmp = longjmp_spe;
-                IClib4->_longjmp = _longjmp_spe;
-                IClib4->_setjmp = _setjmp_spe;
-                IClib4->__sigsetjmp = __sigsetjmp_spe;
-                IClib4->siglongjmp = siglongjmp_spe;
-                IClib4->strlen = __strlen_e500;
-                IClib4->strcpy = __strcpy_e500;
-                IClib4->strcmp = __strcmp_e500;
-                IClib4->memcmp = __memcmp_e500;
-                break;
+        selectCpuFunctions(ISpeClib4, res);
 #endif
-            case CPUFAMILY_4XX:
-                D(bug("(libOpen) Using 4XX family functions\n"));
-                IClib4->strlen = __strlen440;
-                IClib4->strcpy = __strcpy440;
-                IClib4->strcmp = __strcmp440;
-                IClib4->memcmp = __memcmp440;
-                IClib4->memchr = __memchr440;
-                IClib4->strncmp = __strncmp440;
-                IClib4->strrchr = __strrchr440;
-                IClib4->strchr = __strchr440;
-                break;
-            default:
-                if (res->altivec) {
-                    D(bug("(libOpen) Using Altivec family functions\n"));
-                    IClib4->setjmp = setjmp_altivec;
-                    IClib4->longjmp = longjmp_altivec;
-                    IClib4->strcpy = vec_strcpy;
-                    IClib4->memcmp = vec_memcmp;
-                    IClib4->bzero = vec_bzero;
-                    IClib4->bcopy = vec_bcopy;
-#ifdef SLOWER_ALTIVEC_FUNCTIONS
-                    IClib4->memchr = vec_memchr;
-                    IClib4->strchr = vec_strchr;
-#else
-                    IClib4->strchr = glibc_strchr; // glibc_strchr is faster than ppc one on qemu/G4
 #endif
-                } else {
-                    D(bug("(libOpen) Using default family functions\n"));
-                }
-        }
 
         /* Let's start.. */
         /* If all libraries are opened correctly we can initialize clib4 reent structure */
@@ -598,7 +639,9 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
                 __clib4 = NULL;
             }
 
+            IExec->ObtainSemaphore(&res->mapLock);
             hashmap_delete(res->children, &c2n);
+            IExec->ReleaseSemaphore(&res->mapLock);
             if (c2n.spawnedProcesses != NULL)
                 hashmap_free(c2n.spawnedProcesses);
 
@@ -697,7 +740,7 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
 
             /* The following code will be executed if the program is to keep
                running in the shell or was launched from Workbench. */
-            res->oldPriority = me->pr_Task.tc_Node.ln_Pri;
+            __clib4->__old_priority = me->pr_Task.tc_Node.ln_Pri;
 
             /* Change the task priority, if requested. */
             if (-128 <= __clib4->__priority && __clib4->__priority <= 127)
@@ -717,9 +760,15 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
             SHOWMSG("Looking for external destructors");
             find_external_ctors_dtors(__clib4);
 
+            /* Count the main task's CPU time (clock(), getrusage()) */
+            __cpu_clock_start(&__clib4->__cpu_main);
+
             /* At this point exe is fully initialized */
             __clib4->__fully_initialized = TRUE;
             __clib4->__lib_open_count = 1;
+#ifdef ARIAOS4
+            __reap_program_add(__clib4);
+#endif
             SHOWMSG("Library initialized");
         }
     }
@@ -736,8 +785,52 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
     return libBase;
 }
 
+/* What a program still has attached goes, with the keymap locked by the caller. */
+void __shm_detach_all(struct Clib4Resource *res, struct _clib4 *__clib4) {
+    for (int s = 0; s < __SHM_TRACKING_MAX; s++) {
+        if (__clib4->__shm_tracking[s].id >= 0) {
+            struct shmid_ds *si = GetIPCById(&res->shmcx.keymap,
+                                             __clib4->__shm_tracking[s].id);
+            if (si) {
+                si->shm_nattach--;
+                if (si->shm_nattach == 0 && (si->flags & SHMFLG_DeleteMe)) {
+                    res->shmcx.totshm -= si->shm_segsz;
+                    /* Destroy inline — shm_destroy is static in sysv_shmget.c */
+                    if (si->shm_amp) {
+                        IExec->FreeVec(si->shm_amp);
+                    }
+                    IExec->FreeVec(si);
+                    res->shmcx.keymap.objv[__clib4->__shm_tracking[s].id] = 0;
+                    res->shmcx.keymap.nused--;
+                }
+            }
+            __clib4->__shm_tracking[s].id = -1;
+            __clib4->__shm_tracking[s].addr = NULL;
+        }
+    }
+    __clib4->__shm_tracking_count = 0;
+}
+
 BPTR libExpunge(struct LibraryManagerInterface *Self) {
     BPTR result = 0;
+    struct Clib4Library *libBase = (struct Clib4Library *) Self->Data.LibBase;
+
+    /* Still open: only mark the library for expunge at its last close.
+     * This has to come before anything is torn down. ramlib asks every
+     * library to expunge when memory runs short, whoever has it open, and
+     * the resource below is what libOpen() and libClose() find each
+     * process' context through: freed under running programs, a close skips
+     * its process' teardown and the next open makes no context at all.
+     * On ARiAOS4 the reaper must also stop first (__reap_stop()): while it
+     * cannot, programs still use the resource and all of it stays. */
+#ifdef ARIAOS4
+    if (libBase->libNode.lib_OpenCnt || !__reap_stop()) {
+#else
+    if (libBase->libNode.lib_OpenCnt) {
+#endif
+        libBase->libNode.lib_Flags |= LIBF_DELEXP;
+        return result;
+    }
 
     struct Clib4Resource *res = (APTR) IExec->OpenResource(RESOURCE_NAME);
     if (res) {
@@ -789,12 +882,6 @@ BPTR libExpunge(struct LibraryManagerInterface *Self) {
         IExec->FreeVec(res);
     }
 
-    struct Clib4Library *libBase = (struct Clib4Library *) Self->Data.LibBase;
-    if (libBase->libNode.lib_OpenCnt) {
-        libBase->libNode.lib_Flags |= LIBF_DELEXP;
-        return result;
-    }
-
     closeLibraries();
 
     IExec->Remove(&libBase->libNode.lib_Node);
@@ -813,8 +900,27 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
         struct Process *me = (struct Process *) IExec->FindTask(NULL);
         void *item;
 
-        struct _clib4 * __clib4 = (struct _clib4 *) me->pr_UID;
-        
+        struct _clib4 * __clib4 = NULL;
+
+        if (me->pr_Task.tc_Node.ln_Type == NT_PROCESS)
+            __clib4 = (struct _clib4 *) me->pr_UID;
+
+        /*
+         * Closed by a task that has no context of its own to end: it never
+         * opened the library (a library that opened clib4.library in its init,
+         * on the loader's process, may be expunged by another one), or pr_UID
+         * is only its parent's, whose last reference is not the child's to
+         * give up. The context belongs to the process that opened it and only
+         * that process can end it, so nothing is torn down here and the
+         * reference stays counted: with it gone the library could be expunged
+         * while that process still has its context.
+         */
+        if (__clib4 == NULL || !__clib4->__fully_initialized ||
+            (__clib4->self != me && __clib4->__lib_open_count <= 1)) {
+            D(bug("(libClose) Closed by a task that did not open it, reference kept\n"));
+            return 0;
+        }
+
         struct Task *t = IExec->FindTask(NULL);
         D(("[__getclib4 :] ln_Type == %ld, pr_UID == %ld\n", t->tc_Node.ln_Type, ((struct Process *)t)->pr_UID));
 
@@ -831,6 +937,11 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
             return 0;
         }
         __clib4->__lib_open_count = 0;
+
+#ifdef ARIAOS4
+        /* Closed from outside from here on, it is left to dos alone: this context is about to go. */
+        __reap_program_remove(__clib4);
+#endif
 
         /* Call external destructors only for -nostartfiles executables.
          * For normal executables, call_main() already calls _end_ctors(__EXT_DTOR_LIST__).
@@ -865,9 +976,14 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
         clib4_exit();
         SHOWMSG("Done. All clib4 exit functions called");
 
+#ifdef ARIAOS4
+        /* Its threads are done with: the task is in no thread group, and the shell that ran it is no thread of it. */
+        __reap_threads_done();
+#endif
+
         /* Now safe to restore task priority and deallocate resources */
         /* Restore the task priority. */
-        IExec->SetTaskPri((struct Task *) me, res->oldPriority);
+        IExec->SetTaskPri((struct Task *) me, __clib4->__old_priority);
 
         /* Free environment memory */
         if (__clib4->__environment_allocated) {
@@ -881,36 +997,19 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
         if (__clib4->__shm_tracking_count > 0) {
             SHOWMSG("Auto-detaching orphaned SHM segments");
             IPCLock(&res->shmcx.keymap);
-            for (int s = 0; s < __SHM_TRACKING_MAX; s++) {
-                if (__clib4->__shm_tracking[s].id >= 0) {
-                    struct shmid_ds *si = GetIPCById(&res->shmcx.keymap,
-                                                     __clib4->__shm_tracking[s].id);
-                    if (si) {
-                        si->shm_nattach--;
-                        if (si->shm_nattach == 0 && (si->flags & SHMFLG_DeleteMe)) {
-                            res->shmcx.totshm -= si->shm_segsz;
-                            /* Destroy inline — shm_destroy is static in sysv_shmget.c */
-                            if (si->shm_amp) {
-                                IExec->FreeVec(si->shm_amp);
-                            }
-                            IExec->FreeVec(si);
-                            res->shmcx.keymap.objv[__clib4->__shm_tracking[s].id] = 0;
-                            res->shmcx.keymap.nused--;
-                        }
-                    }
-                    __clib4->__shm_tracking[s].id = -1;
-                    __clib4->__shm_tracking[s].addr = NULL;
-                }
-            }
-            __clib4->__shm_tracking_count = 0;
+            __shm_detach_all(res, __clib4);
             IPCUnlock(&res->shmcx.keymap);
         }
+
+        /* The count's hooks use __clib4 through pr_UID: they stop first */
+        __cpu_clock_stop(&__clib4->__cpu_main);
 
         SHOWMSG("Calling reent_exit on _clib4");
         __clib4->__fully_initialized = FALSE;
         reent_exit(__clib4);
         SHOWMSG("Done");
 
+        IExec->ObtainSemaphore(&res->mapLock);
         while (hashmap_iter(res->children, &iter, &item)) {
             const struct Clib4Node *node = item;
             if (node->pid == pid) {
@@ -935,6 +1034,7 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
                 break;
             }
         }
+        IExec->ReleaseSemaphore(&res->mapLock);
 
         /*
          * Destroy this process' wmem allocator. Everything the program
@@ -1003,6 +1103,10 @@ uint32 clib4Release(struct Clib4IFace *Self) {
 /* These are generic. Replace if you need more fancy stuff */
 static uint32 _manager_Obtain(struct LibraryManagerInterface *Self) {
     uint32 res;
+#if defined(__arm__) || defined(__aarch64__)
+    /* ARM: the compiler's atomic (ldrex/strex); the PowerPC lwarx loop is below */
+    res = __atomic_add_fetch(&Self->Data.RefCount, 1, __ATOMIC_SEQ_CST);
+#else
     __asm__ __volatile__(
             "1:	lwarx	%0,0,%1\n"
             "addic	%0,%0,1\n"
@@ -1011,12 +1115,16 @@ static uint32 _manager_Obtain(struct LibraryManagerInterface *Self) {
             : "=&r" (res)
             : "r" (&Self->Data.RefCount)
             : "cc", "memory");
+#endif
 
     return res;
 }
 
 static uint32 _manager_Release(struct LibraryManagerInterface *Self) {
     uint32 res;
+#if defined(__arm__) || defined(__aarch64__)
+    res = __atomic_sub_fetch(&Self->Data.RefCount, 1, __ATOMIC_SEQ_CST);
+#else
     __asm__ __volatile__(
             "1:	lwarx	%0,0,%1\n"
             "addic	%0,%0,-1\n"
@@ -1025,6 +1133,7 @@ static uint32 _manager_Release(struct LibraryManagerInterface *Self) {
             : "=&r" (res)
             : "r" (&Self->Data.RefCount)
             : "cc", "memory");
+#endif
 
     return res;
 }
@@ -1150,6 +1259,8 @@ struct Clib4Library *libInit(struct Clib4Library *libBase, BPTR seglist, struct 
             res->resource.lib_Node.ln_Type = NT_RESOURCE;
 
             iexec->InitSemaphore(&res->semaphore);
+            iexec->InitSemaphore(&res->mapLock);
+            iexec->InitSemaphore(&res->appendLock);
             res->debugLevel = getDebugLevel(SysBase);
             D(bug("(libInit) Current Exec debug level: %ld\n", res->debugLevel));
             /* Initialize clib4 children hashmap */
@@ -1204,6 +1315,10 @@ struct Clib4Library *libInit(struct Clib4Library *libBase, BPTR seglist, struct 
         }
     }
 
+#ifdef ARIAOS4
+    __reap_init();
+#endif
+
     Clib4Base = libBase;
 
     return libBase;
@@ -1237,7 +1352,40 @@ static struct TagItem libManagerTags[] = {
 
 extern struct _clib4 *__getClib4(void);
 
+#ifdef __SPE__
+/*
+ * The SPE library has two interfaces: "main", for classic programs, with
+ * classic ABI entry points for the functions that need them, and "spe",
+ * for SPE programs (see classic_abi.h).
+ */
+#include "classic_abi_entries.h"
+
+#define CLIB4_VECTORS clib4Vectors
+#define CLASSIC_ABI(function) (__classic_##function)
 #include "clib4_vectors.h"
+#undef CLIB4_VECTORS
+#undef CLASSIC_ABI
+
+#define CLIB4_VECTORS clib4SpeVectors
+#define CLASSIC_ABI(function) (function)
+#include "clib4_vectors.h"
+#undef CLIB4_VECTORS
+#undef CLASSIC_ABI
+
+static struct TagItem speTags[] = {
+        {MIT_Name,        (uint32) "spe"},
+        {MIT_VectorTable, (uint32) clib4SpeVectors},
+        {MIT_Version,     1},
+        {MIT_DataSize,    0},
+        {TAG_DONE,        0}
+};
+#else
+#define CLIB4_VECTORS clib4Vectors
+#define CLASSIC_ABI(function) (function)
+#include "clib4_vectors.h"
+#undef CLIB4_VECTORS
+#undef CLASSIC_ABI
+#endif
 
 static struct TagItem mainTags[] = {
         {MIT_Name,        (uint32) "main"},
@@ -1251,6 +1399,9 @@ static struct TagItem mainTags[] = {
 static uint32 libInterfaces[] = {
         (uint32) libManagerTags,
         (uint32) mainTags,
+#ifdef __SPE__
+        (uint32) speTags,
+#endif
         0
 };
 

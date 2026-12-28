@@ -27,8 +27,6 @@ vsnprintf(char *buffer, size_t size, const char *format, va_list arg) {
         __set_errno(EFAULT);
         goto out;
     }
-    memset(buffer, 0, size);
-
     __initialize_iob(&string_iob, __vsnprintf_hook_entry,
                      NULL,
                      local_buffer, sizeof(local_buffer),
@@ -45,6 +43,10 @@ vsnprintf(char *buffer, size_t size, const char *format, va_list arg) {
     /* We will return the number of characters that would have been
        stored if there had been enough room. */
     result = vfprintf((FILE * ) &string_iob, format, arg);
+
+    /* Terminate what was stored; nothing after it is written (C11 7.21.6.5) */
+    if (size > 0)
+        buffer[string_iob.iob_StringPosition] = '\0';
 
 out:
 

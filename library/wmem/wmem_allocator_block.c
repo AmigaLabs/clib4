@@ -144,8 +144,17 @@
 /* When required, allocate more memory from the OS in chunks of this size.
  * 8MB is a pretty arbitrary value - it's big enough that it should last a while
  * and small enough that a mostly-unused one doesn't waste *too* much. It's
- * also a nice power of two, of course. */
+ * also a nice power of two, of course.
+ *
+ * On ARiAOS4 a program closed from outside keeps the blocks of its heap that anything
+ * still names, each whole, so the size of a block is what such a program can cost:
+ * 256 KB lasts a small program its whole run and keeps that cost small. A request
+ * that does not fit in one block gets a jumbo block of its own size. */
+#ifdef ARIAOS4
+#define WMEM_BLOCK_SIZE (256 * 1024)
+#else
 #define WMEM_BLOCK_SIZE (8 * 1024 * 1024)
+#endif
 
 /* The header for an entire OS-level 'block' of memory */
 typedef struct _wmem_block_hdr_t {
@@ -205,11 +214,123 @@ typedef struct _wmem_block_pre_t {
     wmem_block_chunk_t *chunk;
 } wmem_block_pre_t;
 
+#ifdef ARIAOS4
+/* The OS blocks, apart from the list inside them: a program closed from outside is read from here. */
+typedef struct _wmem_os_block_t {
+    void   *addr;
+    size_t  size;
+} wmem_os_block_t;
+#endif
+
 typedef struct _wmem_block_allocator_t {
     wmem_block_hdr_t *block_list;
     wmem_block_chunk_t *master_head;
     wmem_block_chunk_t *recycler_head;
+#ifdef ARIAOS4
+    uint32_t os_count;
+    bool os_lost;                   /* one had no room, and the table no longer names them all */
+    wmem_os_block_t os_blocks[WMEM_OS_BLOCKS];
+#endif
+    /* Every block of block_list again, sorted by address, so that free() and
+     * realloc() can tell their own chunks by a binary search instead of a
+     * walk of the whole list. Should it fail to grow, sorted_lost is set
+     * and the ownership test goes back to walking block_list. */
+    wmem_block_hdr_t **sorted;
+    uint32_t sorted_count;
+    uint32_t sorted_size;
+    bool sorted_lost;
+    /* The last block that free() left empty and kept. A block that becomes
+     * empty is given back to the OS only while this one is still empty, so
+     * that an allocate/free loop at the end of a full block reuses a block
+     * instead of getting and releasing one on every turn. */
+    wmem_block_hdr_t *spare;
 } wmem_block_allocator_t;
+
+#ifdef ARIAOS4
+static void
+wmem_block_os_add(wmem_block_allocator_t *allocator, void *addr, size_t size) {
+    if (allocator->os_count >= WMEM_OS_BLOCKS) {
+        allocator->os_lost = true;
+        return;
+    }
+    allocator->os_blocks[allocator->os_count].addr = addr;
+    allocator->os_blocks[allocator->os_count].size = size;
+    allocator->os_count++;
+}
+
+static void
+wmem_block_os_remove(wmem_block_allocator_t *allocator, void *addr) {
+    uint32_t i;
+
+    for (i = 0; i < allocator->os_count; i++)
+        if (allocator->os_blocks[i].addr == addr) {
+            allocator->os_blocks[i] = allocator->os_blocks[--allocator->os_count];
+            return;
+        }
+}
+#else
+#define wmem_block_os_add(allocator, addr, size) ((void) 0)
+#define wmem_block_os_remove(allocator, addr) ((void) 0)
+#endif
+
+/* Index of the first sorted block above 'addr'. */
+static uint32_t
+wmem_block_sorted_upper(const wmem_block_allocator_t *allocator, uintptr_t addr) {
+    uint32_t lo = 0, hi = allocator->sorted_count;
+
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+
+        if ((uintptr_t) allocator->sorted[mid] <= addr)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+static void
+wmem_block_sorted_insert(wmem_block_allocator_t *allocator, wmem_block_hdr_t *block) {
+    uint32_t at;
+
+    if (allocator->sorted_lost)
+        return;
+    if (allocator->sorted_count == allocator->sorted_size) {
+        uint32_t size = allocator->sorted_size ? allocator->sorted_size * 2 : 64;
+        wmem_block_hdr_t **grown = (wmem_block_hdr_t **) wmem_alloc(NULL, size * sizeof(*grown));
+
+        if (grown == NULL) {
+            allocator->sorted_lost = true;
+            return;
+        }
+        if (allocator->sorted != NULL) {
+            memcpy(grown, allocator->sorted, allocator->sorted_count * sizeof(*grown));
+            wmem_free(NULL, allocator->sorted);
+        }
+        allocator->sorted = grown;
+        allocator->sorted_size = size;
+    }
+    at = wmem_block_sorted_upper(allocator, (uintptr_t) block);
+    memmove(&allocator->sorted[at + 1], &allocator->sorted[at],
+            (allocator->sorted_count - at) * sizeof(*allocator->sorted));
+    allocator->sorted[at] = block;
+    allocator->sorted_count++;
+}
+
+static void
+wmem_block_sorted_remove(wmem_block_allocator_t *allocator, wmem_block_hdr_t *block) {
+    uint32_t at;
+
+    if (allocator->sorted_lost)
+        return;
+    at = wmem_block_sorted_upper(allocator, (uintptr_t) block);
+    if (at == 0 || allocator->sorted[at - 1] != block)
+        return;
+    at--;
+    memmove(&allocator->sorted[at], &allocator->sorted[at + 1],
+            (allocator->sorted_count - at - 1) * sizeof(*allocator->sorted));
+    allocator->sorted_count--;
+}
 
 /* DEBUG AND TEST */
 static int
@@ -452,11 +573,31 @@ wmem_block_remove_from_recycler(wmem_block_allocator_t *allocator,
     }
 }
 
-/* Returns true if chunk belongs to one of this allocator's OS blocks. */
+/* Does this block of ours hold chunk? A jumbo block holds only its first. */
+static bool
+wmem_block_holds_chunk(wmem_block_hdr_t *block, wmem_block_chunk_t *chunk) {
+    wmem_block_chunk_t *first = WMEM_BLOCK_TO_CHUNK(block);
+    uint8_t *cur = (uint8_t *) chunk;
+
+    if (first->jumbo)
+        return chunk == first;
+    return cur >= (uint8_t *) first && cur < ((uint8_t *) block) + WMEM_BLOCK_SIZE;
+}
+
+/* Returns true if chunk belongs to one of this allocator's OS blocks. Called
+ * on every free and realloc: the block is found by address in the sorted
+ * table, not by walking a list that grows with the heap (with a few hundred
+ * blocks that walk was most of a busy program's time). */
 static bool
 wmem_block_owns_chunk(wmem_block_allocator_t *allocator,
                       wmem_block_chunk_t *chunk) {
     wmem_block_hdr_t *block;
+
+    if (!allocator->sorted_lost) {
+        uint32_t at = wmem_block_sorted_upper(allocator, (uintptr_t) chunk);
+
+        return at != 0 && wmem_block_holds_chunk(allocator->sorted[at - 1], chunk);
+    }
 
     for (block = allocator->block_list; block != NULL; block = block->next) {
         wmem_block_chunk_t *first = WMEM_BLOCK_TO_CHUNK(block);
@@ -761,6 +902,7 @@ wmem_block_add_to_block_list(wmem_block_allocator_t *allocator,
         block->next->prev = block;
     }
     allocator->block_list = block;
+    wmem_block_sorted_insert(allocator, block);
 }
 
 /* Remove a block from the allocator's embedded doubly-linked list of OS-level
@@ -777,6 +919,15 @@ wmem_block_remove_from_block_list(wmem_block_allocator_t *allocator,
     if (block->next) {
         block->next->prev = block->prev;
     }
+    wmem_block_sorted_remove(allocator, block);
+}
+
+/* Is the whole of this (normal) block one free chunk? */
+static bool
+wmem_block_is_empty(wmem_block_hdr_t *block) {
+    wmem_block_chunk_t *chunk = WMEM_BLOCK_TO_CHUNK(block);
+
+    return !chunk->used && !chunk->jumbo && chunk->last;
 }
 
 /* Initializes a single unused chunk at the beginning of the block, and
@@ -813,6 +964,7 @@ wmem_block_new_block(wmem_block_allocator_t *allocator) {
     if (!block)
         return;
 
+    wmem_block_os_add(allocator, block, WMEM_BLOCK_SIZE);
     wmem_block_add_to_block_list(allocator, block);
 
     /* initialize it */
@@ -833,6 +985,7 @@ wmem_block_alloc_jumbo(wmem_block_allocator_t *allocator, const size_t size, con
     /* allocate a new block of exactly the right size */
     block = (wmem_block_hdr_t *) wmem_alloc(NULL, total_len);
     if(!block) return 0;
+    wmem_block_os_add(allocator, block, total_len);
 
     /* add it to the block list */
     wmem_block_add_to_block_list(allocator, block);
@@ -862,6 +1015,7 @@ wmem_block_free_jumbo(wmem_block_allocator_t *allocator,
     block = WMEM_CHUNK_TO_BLOCK(chunk);
 
     wmem_block_remove_from_block_list(allocator, block);
+    wmem_block_os_remove(allocator, block);
 
     wmem_free(NULL, block);
 }
@@ -893,6 +1047,47 @@ wmem_block_size(void *private_data, const void *ptr) {
     return chunk->len - ((uintptr_t)ptr - (uintptr_t)chunk);
 }
 
+/* A chunk for a request aligned beyond WMEM_ALIGN_AMOUNT is cut with room for
+ * the worst padding, a whole alignment, though only part of it comes before
+ * the data and the rest is left after it. JavaScriptCore asks for each of its
+ * 16 KB blocks at 16 KB alignment, so each one cost 32 KB: seven to a 256 KB
+ * block instead of fifteen.
+ *
+ * This gives the part before the data back as a free chunk of its own and
+ * returns the chunk the data now lies in, its header just below the data;
+ * the caller then gives back what is left after the data with
+ * wmem_block_split_used_chunk(). A part before the data too small to be a
+ * free chunk on the lists stays in the chunk. */
+static wmem_block_chunk_t *
+wmem_block_trim_aligned(wmem_block_allocator_t *allocator,
+                        wmem_block_chunk_t *chunk, void *data) {
+    wmem_block_chunk_t *used;
+    size_t lead;
+
+    /* Chunk lengths are multiples of WMEM_ALIGN_AMOUNT, counted from the chunk. */
+    lead = ((uintptr_t) data - sizeof(wmem_block_pre_t) - WMEM_CHUNK_HEADER_SIZE - (uintptr_t) chunk) &
+           ~(uintptr_t) (WMEM_ALIGN_AMOUNT - 1);
+    if (lead < WMEM_ALIGN_SIZE(WMEM_CHUNK_HEADER_SIZE + sizeof(wmem_block_free_t)))
+        return chunk;
+
+    used = (wmem_block_chunk_t *) ((uint8_t *) chunk + lead);
+    used->len = chunk->len - (uint32_t) lead;
+    used->last = chunk->last;
+    used->prev = (uint32_t) lead;
+    used->used = true;
+    used->jumbo = false;
+    if (!used->last)
+        WMEM_CHUNK_NEXT(used)->prev = used->len;
+
+    /* 'chunk' keeps its own prev; it is on no list, since it was being handed out. */
+    chunk->len = (uint32_t) lead;
+    chunk->last = false;
+    chunk->used = false;
+    wmem_block_merge_free(allocator, chunk);
+
+    return used;
+}
+
 static void *
 wmem_block_alloc(void *private_data, const size_t size, int32_t alignment) {
     wmem_block_allocator_t *allocator = (wmem_block_allocator_t *) private_data;
@@ -921,6 +1116,16 @@ wmem_block_alloc(void *private_data, const size_t size, int32_t alignment) {
             wmem_block_add_to_recycler(allocator, chunk);
         }
 
+        if (!allocator->master_head && allocator->spare != NULL &&
+            wmem_block_is_empty(allocator->spare)) {
+            /* free() kept an empty block. With no master chunk it is in the
+             * recycler, but perhaps far behind the head, the only chunk looked
+             * at above: use it before the OS is asked for another. */
+            chunk = WMEM_BLOCK_TO_CHUNK(allocator->spare);
+            wmem_block_remove_from_recycler(allocator, chunk);
+            wmem_block_push_master(allocator, chunk);
+        }
+
         if (!allocator->master_head) {        
             /* Allocate a new block if necessary. */
             wmem_block_new_block(allocator);
@@ -943,8 +1148,14 @@ wmem_block_alloc(void *private_data, const size_t size, int32_t alignment) {
     chunk->used = true;
     void *data = (void*)align_address((uintptr_t)chunk + WMEM_CHUNK_HEADER_SIZE + sizeof(wmem_block_pre_t), alignment);
 
+    if (alignment > (int32_t) WMEM_ALIGN_AMOUNT)
+        chunk = wmem_block_trim_aligned(allocator, chunk, data);
+
     wmem_block_pre_t *pre = WMEM_DATA_TO_PRE(data);
     pre->chunk = chunk;
+
+    if (alignment > (int32_t) WMEM_ALIGN_AMOUNT)
+        wmem_block_split_used_chunk(allocator, data, size, alignment);
 
     /* and return the data pointer */
     return data; //WMEM_CHUNK_TO_DATA(chunk);
@@ -979,9 +1190,10 @@ wmem_block_free(void *private_data, void *ptr) {
     wmem_block_cycle_recycler(allocator);
 
     /* If the merged chunk now covers the entire block (prev==0, last==true),
-     * the block is completely unused.  Return it to the OS -- but keep at
-     * least one block alive so that a tight alloc/free loop does not
-     * continuously request and release OS memory (thrashing).
+     * the block is completely unused.  Return it to the OS only if another
+     * block is already empty, and keep it otherwise, so that at most one
+     * empty block stays allocated and a tight alloc/free loop at the end of
+     * a full block does not request and release OS memory on every turn.
      * Guard against cross-thread frees: a recycler chunk always has a
      * non-NULL free-header prev (circular-list invariant).  If prev is NULL
      * the chunk belongs to a different allocator's master list and must not
@@ -989,6 +1201,12 @@ wmem_block_free(void *private_data, void *ptr) {
     if (chunk->prev == 0 && chunk->last) {
         wmem_block_hdr_t *block = WMEM_CHUNK_TO_BLOCK(chunk);
         bool safe_to_release = false;
+
+        if (allocator->spare == NULL || allocator->spare == block ||
+            !wmem_block_is_empty(allocator->spare)) {
+            allocator->spare = block;
+            return;
+        }
 
         /* There must be at least one OTHER block in the list. */
         if (block->prev != NULL || block->next != NULL) {
@@ -1003,6 +1221,7 @@ wmem_block_free(void *private_data, void *ptr) {
 
             if (safe_to_release) {
                 wmem_block_remove_from_block_list(allocator, block);
+                wmem_block_os_remove(allocator, block);
                 wmem_free(NULL, block);
             }
         }
@@ -1120,6 +1339,7 @@ wmem_block_free_all(void *private_data) {
         chunk = WMEM_BLOCK_TO_CHUNK(cur);
         if (chunk->jumbo) {
             wmem_block_remove_from_block_list(allocator, cur);
+            wmem_block_os_remove(allocator, cur);
             cur = cur->next;
             wmem_free(NULL, WMEM_CHUNK_TO_BLOCK(chunk));
         } else {
@@ -1140,6 +1360,8 @@ wmem_block_gc(void *private_data) {
      * completely destroying unused blocks. */
     cur = allocator->block_list;
     allocator->block_list = NULL;
+    allocator->sorted_count = 0;        /* the kept blocks are added back */
+    allocator->spare = NULL;            /* empty blocks are all released */
     ENTER();
     while (cur) {
         SHOWMSG("found block");
@@ -1167,6 +1389,7 @@ wmem_block_gc(void *private_data) {
             } else if (allocator->master_head == chunk) {
                 allocator->master_head = free_chunk->next;
             }
+            wmem_block_os_remove(allocator, cur);
             wmem_free(NULL, cur);
         } else {
             /* part of this block is used, so add it to the new block list */
@@ -1247,6 +1470,8 @@ wmem_block_allocator_cleanup(void *private_data) {
     wmem_block_gc(private_data);
 
     /* then just free the allocator structs */
+    if (((wmem_block_allocator_t *) private_data)->sorted != NULL)
+        wmem_free(NULL, ((wmem_block_allocator_t *) private_data)->sorted);
     wmem_free(NULL, private_data);
 }
 
@@ -1271,6 +1496,110 @@ wmem_block_allocator_init(wmem_allocator_t *allocator) {
     block_allocator->block_list = NULL;
     block_allocator->master_head = NULL;
     block_allocator->recycler_head = NULL;
+#ifdef ARIAOS4
+    block_allocator->os_count = 0;
+    block_allocator->os_lost = false;
+#endif
+    block_allocator->sorted = NULL;
+    block_allocator->sorted_count = 0;
+    block_allocator->sorted_size = 0;
+    block_allocator->sorted_lost = false;
+    block_allocator->spare = NULL;
+}
+
+#ifdef ARIAOS4
+int
+wmem_block_os_blocks(const wmem_allocator_t *allocator, void **addr, size_t *size, int max) {
+    const wmem_block_allocator_t *block_allocator;
+    uint32_t i, count;
+
+    if (allocator->type != WMEM_ALLOCATOR_BLOCK || allocator->private_data == NULL)
+        return WMEM_OS_NOTABLE;
+    block_allocator = (const wmem_block_allocator_t *) allocator->private_data;
+    if (TypeOfMem((APTR) block_allocator) == 0 ||
+        TypeOfMem((APTR) ((const char *) block_allocator + sizeof(*block_allocator) - 1)) == 0)
+        return WMEM_OS_NOTABLE;
+    count = block_allocator->os_count;
+    if (block_allocator->os_lost || count > WMEM_OS_BLOCKS || count > (uint32_t) max)
+        return WMEM_OS_LOST;
+    for (i = 0; i < count; i++) {
+        addr[i] = block_allocator->os_blocks[i].addr;
+        size[i] = block_allocator->os_blocks[i].size;
+    }
+    return (int) count;
+}
+
+/*
+ * Whether the chunks of a normal block add up: each header names its neighbours, none
+ * runs past the block, the last ends it, and a free chunk long enough for its links has
+ * them. Nothing is written and nothing asserted: a block that fails is only reported whole.
+ */
+static bool
+wmem_block_walk_ok(const uint8_t *base, size_t size) {
+    size_t offset = WMEM_BLOCK_HEADER_SIZE, chunks = 0;
+    uint32_t prev = 0;
+
+    while (offset + WMEM_CHUNK_HEADER_SIZE <= size && chunks++ < size / WMEM_CHUNK_HEADER_SIZE) {
+        const wmem_block_chunk_t *chunk = (const wmem_block_chunk_t *) (base + offset);
+
+        if (chunk->prev != prev || chunk->jumbo || chunk->len < WMEM_CHUNK_HEADER_SIZE ||
+            (chunk->len & 3) != 0 || chunk->len > size - offset)
+            return false;
+        if (!chunk->used && !chunk->last && WMEM_CHUNK_DATA_LEN(chunk) >= sizeof(wmem_block_free_t) &&
+            (WMEM_GET_FREE(chunk)->next == NULL || WMEM_GET_FREE(chunk)->prev == NULL))
+            return false;
+        offset += chunk->len;
+        if (chunk->last)
+            return offset == size;
+        prev = chunk->len;
+    }
+    return false;
+}
+
+int
+wmem_block_live_ranges(const wmem_allocator_t *allocator, wmem_live_fn say, void *data) {
+    const wmem_block_allocator_t *block_allocator;
+    uint32_t i, count;
+
+    if (allocator->type != WMEM_ALLOCATOR_BLOCK || allocator->private_data == NULL)
+        return WMEM_OS_NOTABLE;
+    block_allocator = (const wmem_block_allocator_t *) allocator->private_data;
+    if (TypeOfMem((APTR) block_allocator) == 0 ||
+        TypeOfMem((APTR) ((const char *) block_allocator + sizeof(*block_allocator) - 1)) == 0)
+        return WMEM_OS_NOTABLE;
+    count = block_allocator->os_count;
+    if (block_allocator->os_lost || count > WMEM_OS_BLOCKS)
+        return WMEM_OS_LOST;
+    for (i = 0; i < count; i++) {
+        const uint8_t *base = (const uint8_t *) block_allocator->os_blocks[i].addr;
+        size_t size = block_allocator->os_blocks[i].size, offset;
+        size_t run = 0, runAt = 0;
+
+        say(data, WMEM_LIVE_BLOCK, (void *) base, size);
+        if (size != WMEM_BLOCK_SIZE || TypeOfMem((APTR) base) == 0 || TypeOfMem((APTR) (base + size - 1)) == 0 ||
+            !wmem_block_walk_ok(base, size)) {
+            /* A jumbo block is one chunk in use; anything else that does not add up may be in use anywhere. */
+            say(data, WMEM_LIVE_WHOLE, (void *) base, size);
+            continue;
+        }
+        /* Used chunks in a row are one range, headers included: a pointer to the data lies inside. */
+        for (offset = WMEM_BLOCK_HEADER_SIZE; offset < size;) {
+            const wmem_block_chunk_t *chunk = (const wmem_block_chunk_t *) (base + offset);
+
+            if (chunk->used) {
+                if (run == 0)
+                    runAt = offset;
+                run += chunk->len;
+            } else if (run != 0) {
+                say(data, WMEM_LIVE_RANGE, (void *) (base + runAt), run);
+                run = 0;
+            }
+            offset += chunk->len;
+        }
+        if (run != 0)
+            say(data, WMEM_LIVE_RANGE, (void *) (base + runAt), run);
+    }
+    return (int) count;
 }
 
 /*
@@ -1285,3 +1614,4 @@ wmem_block_allocator_init(wmem_allocator_t *allocator) {
  * vi: set shiftwidth=4 tabstop=8 expandtab:
  * :indentSize=4:tabSize=8:noTabs=true:
  */
+#endif /* ARIAOS4 */

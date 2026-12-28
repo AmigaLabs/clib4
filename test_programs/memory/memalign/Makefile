@@ -1,5 +1,5 @@
 CC := ppc-amigaos-gcc
-CFLAGS := -mcrt=clib4 -O3 -gstabs
+CFLAGS := -mcrt=clib4 -O3 -g
 SRC = src
 
 all:

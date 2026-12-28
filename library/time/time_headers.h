@@ -118,6 +118,9 @@ extern const char * const NOCOMMON __month_names[12];
 extern char * __asctime_r(const struct tm *tm,char * buffer,size_t buffer_size);
 extern char * __number_to_string(unsigned int number,char * string,size_t max_len,size_t min_len);
 extern struct tm * __convert_time(struct _clib4 *__clib4, ULONG seconds, LONG gmt_offset, struct tm * tm);
+extern LONG __time_offset(struct _clib4 *__clib4, ULONG seconds, BOOL is_utc, int *isdst, const char **zone);
+extern void __timezone_from_library(struct _clib4 *__clib4);
+extern void __timezone_set_names(struct _clib4 *__clib4, const char *stdname, const char *dstname);
 extern int32 __get_gmt_offset(void);
 extern time_t __convert_datestamp_to_time(const struct DateStamp * ds);
 extern BOOL __convert_time_to_datestamp(time_t time_value,struct DateStamp * ds);
@@ -128,6 +131,24 @@ extern long long __tm_to_secs(const struct tm *tm);
 extern long long __year_to_secs(long long year, int *is_leap);
 extern int __month_to_secs(int month, int is_leap);
 extern int __setitimer(int which, const struct itimerval *new_value, struct itimerval *old_value);
+
+/* The ITIMER_REAL timer process (itimer_tasks.c) and its owner thread talk
+ * with these messages: the owner sends one and waits for the reply. */
+#define ITIMER_CMD_START   1    /* The start message: arm im_Value; replied with ITIMER_CMD_STARTED or 0 */
+#define ITIMER_CMD_STARTED 2
+#define ITIMER_CMD_SET     3    /* Arm im_Value (0 0 disarms); the reply has the old value */
+#define ITIMER_CMD_QUIT    4    /* Disarm and end; replied as the process's last act */
+
+struct itimer_msg {
+    struct Message im_Message;
+    int im_Command;
+    struct itimerval im_Value;
+};
+
+extern void __itimer_uptime(struct _clib4 *__clib4, struct timeval *tv);
+extern struct TimerNode *__itimer_find(struct _clib4 *__clib4, BOOL *on_timer);
+extern void __itimer_get(struct _clib4 *__clib4, struct TimerNode *node, struct itimerval *value);
+extern void __itimer_exit_from_handler(struct _clib4 *__clib4, int return_code);
 
 static inline void
 fix_datestamp(struct DateStamp *ds) {

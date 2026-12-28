@@ -105,10 +105,52 @@ extern struct DOSIFace *IDOS;
 extern struct ExecIFace *IExec;
 extern struct MMUIFace  *__IMMU; /* cached MMU interface from libInit */
 
+/* ARM is built with -Os, where a plain C99 inline is not always inlined, and the call then
+ * needs an external definition that nothing provides. static makes each use local. */
+#if defined(__arm__) || defined(__aarch64__)
+#define CLIB4_INLINE static inline
+#else
+#define CLIB4_INLINE inline
+#endif
+
+/* kill.c: raise the signals kill() left pending that are not in keep and
+ * not blocked; TRUE when one has a handler (run only if run_handlers) */
+extern BOOL __kill_deliver(struct _clib4 *__clib4, uint32 keep, BOOL run_handlers);
+
+/* The signal kill() from another program rings, for a wait on the main
+ * process (another thread does not own that bit) */
+static inline uint32
+__kill_wake_mask(struct _clib4 *__clib4) {
+	return ((struct Task *)__clib4->self == (IExec->FindTask)(NULL)) ? __clib4->__kill_wake_signal : 0;
+}
+
 /* Faster __check_abort version used when __clib4 is available in the caller function */
-inline void
+CLIB4_INLINE void
 __check_abort_f(struct _clib4 *__clib4) {
-	if (__clib4->__check_abort_enabled && 
+	/* Another thread ended the process (_exit() on a pthread): the main
+	 * process leaves through its own exit path with that thread's value.
+	 * Not gated by __check_abort_enabled, which abort() clears. */
+	if (__clib4->__exit_requested &&
+		(struct Task *)__clib4->self == (IExec->FindTask)(NULL)) {
+		/* Taken once: the exit path itself calls in here and joins. */
+		__clib4->__exit_requested = FALSE;
+		_exit(__clib4->__exit_value);
+	}
+	/* Signals sent by kill() from another process (see kill.c) */
+	if (__clib4->__kill_pending != 0 &&
+		(struct Task *)__clib4->self == (IExec->FindTask)(NULL)) {
+		uint32 pending = __atomic_exchange_n(&__clib4->__kill_pending, 0, __ATOMIC_SEQ_CST);
+		int sig;
+
+		/* Bit sig, as sigmask() sets it */
+		for (sig = 1; sig < 32 && pending != 0; sig++) {
+			if (pending & (1U << sig)) {
+				pending &= ~(1U << sig);
+				raise(sig);
+			}
+		}
+	}
+	if (__clib4->__check_abort_enabled &&
 		(IDOS->CheckSignal)(__clib4->__break_signal_mask)) {
 		/* If we aren't on the main thread, skip it because checking it on ITIMER_TASK etc can run into a deadlock */
 		if( (struct Task *)__clib4->self == (IExec->FindTask)(NULL) ) {
@@ -122,7 +164,37 @@ __check_abort_f(struct _clib4 *__clib4) {
 	}
 }
 
-inline void
+/* What struct _clib4's __thread_wait_hook is told or asked by the calling
+ * thread. It does nothing and answers FALSE for the main thread, a task that
+ * libpthread did not start and a thread that is already ending.
+ *
+ * exit() ends the threads that its cancel did not end when all of them wait
+ * in the library at the same time: then none is left that could still do
+ * something. They are woken with SIGBREAKF_CTRL_C, and only then, so a wait
+ * that is not the end of its thread is never cut short. */
+#define THREAD_WAITS   0    /* begins to wait */
+#define THREAD_WAITED  1    /* waits no more: TRUE if the thread is to end */
+#define THREAD_ENDS    2    /* ends the thread, does not return: after THREAD_WAITED said so */
+#define THREAD_EXITS   3    /* called exit(): while the main thread does as well, does not return */
+#define THREAD_LEFT    4    /* is it one that the exit has not ended so far? */
+#define THREAD_CANCELLED 5  /* was it cancelled, with the signal that SIGALRM has too? */
+
+CLIB4_INLINE int
+__thread_wait_f(struct _clib4 *__clib4, int op) {
+	int (*hook)(int) = __clib4->__thread_wait_hook;
+
+	return (hook != NULL && (struct Task *)__clib4->self != (IExec->FindTask)(NULL)) ? hook(op) : FALSE;
+}
+
+/* At the end of a call that waited, where it holds nothing any more, and
+ * before __check_abort_f(), which would pass the break to the main thread. */
+CLIB4_INLINE void
+__thread_waited_f(struct _clib4 *__clib4) {
+	if (__thread_wait_f(__clib4, THREAD_WAITED))
+		__thread_wait_f(__clib4, THREAD_ENDS);
+}
+
+CLIB4_INLINE void
 __check_abort(void) {
     struct _clib4 *__clib4 = __CLIB4;
 

@@ -47,6 +47,18 @@
 
 typedef void (*signal_handler_t)(int sig);
 
+/* A thread in sigtimedwait() (on its stack, in __clib4->__sigwaiters under
+ * __itimer_semaphore): raise() of a signal in sw_Mask that it keeps pending
+ * signals sw_Task with sw_Signal. */
+struct __sigwaiter {
+    struct MinNode sw_Node;
+    struct Task *sw_Task;
+    uint32 sw_Mask;
+    uint32 sw_Signal;
+};
+
+extern void __sigwait_ring(struct _clib4 *__clib4, int sig);
+
 #ifndef _STDLIB_HEADERS_H
 #include "stdlib_headers.h"
 #endif /* _STDLIB_HEADERS_H */

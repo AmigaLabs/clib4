@@ -21,7 +21,8 @@ strncpy(char *dst0, const char *src0, size_t count) {
         /* align src and dst */
         while ((unsigned long)dst & 3) {
             count--;
-            if (!(*dst++ = *src++)) break;
+            if (!(*dst++ = *src++))
+                goto pad;
         }
     }
 
@@ -47,6 +48,7 @@ strncpy(char *dst0, const char *src0, size_t count) {
             break;
     }
 
+pad:
     while (count-- > 0)
         *dst++ = '\0';
 

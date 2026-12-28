@@ -65,7 +65,18 @@ __lookup_serv(struct service buf[static MAXSERVS], const char *name, int proto, 
                 default:
                     return EAI_SERVICE;
             }
+            break;
         case 0:
+            /* Another protocol than TCP or UDP has no services and is
+               reached through a raw socket: the address alone, with
+               SOCK_RAW and that protocol, and no result for a service. */
+            if (proto != 0 && proto != IPPROTO_TCP && proto != IPPROTO_UDP) {
+                if (name) return EAI_SERVICE;
+                buf[0].port = 0;
+                buf[0].proto = proto;
+                buf[0].socktype = SOCK_RAW;
+                return 1;
+            }
             break;
         default:
             if (name) return EAI_SERVICE;

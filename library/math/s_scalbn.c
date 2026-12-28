@@ -25,6 +25,11 @@ scalbn(double x, int n) {
         if (n < -50000) return tiny * x;    /*underflow*/
     }
     if (k == 0x7ff) return x + x;        /* NaN or Inf */
+    /* Beyond +-50000 every finite non-zero x overflows or underflows; bound
+     * n first, so that k + n cannot overflow (signed overflow is undefined,
+     * and the compiler removed the old check after the addition). */
+    if (n > 50000) return huge * copysign(huge, x);    /*overflow*/
+    if (n < -50000) return tiny * copysign(tiny, x);   /*underflow*/
     k = k + n;
     if (k > 0x7fe) return huge * copysign(huge, x); /* overflow  */
     if (k > 0)                /* normal result */
@@ -32,11 +37,8 @@ scalbn(double x, int n) {
         SET_HIGH_WORD(x, (hx & 0x800fffff) | (k << 20));
         return x;
     }
-    if (k <= -54) {
-        if (n > 50000)    /* in case integer overflow in n+k */
-            return huge * copysign(huge, x);    /*overflow*/
-        else return tiny * copysign(tiny, x);    /*underflow*/
-    }
+    if (k <= -54)
+        return tiny * copysign(tiny, x);    /*underflow*/
     k += 54;                /* subnormal result */
     SET_HIGH_WORD(x, (hx & 0x800fffff) | (k << 20));
     return x * twom54;

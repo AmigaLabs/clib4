@@ -6,13 +6,22 @@
 #include "uio_headers.h"
 #endif /* _UIO_HEADERS_H */
 
+#ifndef _FCNTL_HEADERS_H
+#include "fcntl/fcntl_headers.h"
+#endif /* _FCNTL_HEADERS_H */
+
+/*
+ * No lock is held here: the write may wait for ever, and whoever needs the lock,
+ * such as exit(), would wait with it.
+ */
 ssize_t
 writev(int file_descriptor, const struct iovec *iov, int vec_count) {
     ssize_t result = EOF;
-    struct file_action_message msg;
-    ssize_t total_num_bytes_written;
-    char *buffer = NULL;
-    struct fd *fd = NULL;
+    ssize_t written;
+    size_t total = 0;
+    char *buffer;
+    int first = 0;
+    int error;
     int i;
     struct _clib4 *__clib4 = __CLIB4;
 
@@ -22,79 +31,78 @@ writev(int file_descriptor, const struct iovec *iov, int vec_count) {
     SHOWPOINTER(iov);
     SHOWVALUE(vec_count);
 
-    __stdio_lock(__clib4);
-
-    if (iov == NULL) {
-        __set_errno_r(__clib4, EFAULT);
+    error = __check_iovec(iov, vec_count);
+    if (error != 0) {
+        __set_errno_r(__clib4, error);
         goto out;
     }
 
-    if (vec_count < 1 || vec_count > MAX_IOVEC) {
-        __set_errno_r(__clib4, EINVAL);
-        goto out;
-    }
-
-    /* Check for overflow. An expensive test, but better to do it
-       here than in the write loop. */
-    for (i = 0, total_num_bytes_written = 0; i < vec_count; i++) {
-        if (iov[i].iov_len > (size_t)(SSIZE_MAX - total_num_bytes_written)) /* Overflow. */
-        {
-            __set_errno_r(__clib4, EINVAL);
-            goto out;
-        }
-        total_num_bytes_written += iov[i].iov_len;
-    }
-
-    fd = __get_file_descriptor(__clib4, file_descriptor);
-    if (fd == NULL) {
+    if (__get_file_descriptor(__clib4, file_descriptor) == NULL) {
         __set_errno_r(__clib4, EBADF);
         goto out;
     }
 
-    __fd_lock(fd);
+    /* The first vector with data */
+    while (first < vec_count - 1 && iov[first].iov_len == 0)
+        first++;
 
-    buffer = __malloc_r(__clib4, total_num_bytes_written);
+    for (i = first; i < vec_count; i++)
+        total += iov[i].iov_len;
+
+    /* A write can be short (a blocking pipe write cut by a signal): the count is
+       what was written. A console with output processing may count more than it
+       was given; that is all of it. */
+
+    /* No other one: no copy is needed. Also for a size of 0, which only checks
+     * the descriptor. */
+    if (total == iov[first].iov_len) {
+        written = __write_r(__clib4, file_descriptor, total > 0 ? iov[first].iov_base : &total, total);
+        result = (written < (ssize_t) total) ? written : (ssize_t) total;
+        goto out;
+    }
+
+    buffer = __malloc_r(__clib4, total);
     if (buffer != NULL) {
         char *b = buffer;
 
-        for (i = 0; i < vec_count; i++) {
-            memcpy(b, iov[i].iov_base, iov[i].iov_len);
+        for (i = first; i < vec_count; i++) {
+            if (iov[i].iov_len > 0)
+                memcpy(b, iov[i].iov_base, iov[i].iov_len);
             b += iov[i].iov_len;
         }
 
-        msg.fam_Action = file_action_write;
-        msg.fam_Data = buffer;
-        msg.fam_Size = total_num_bytes_written;
+        written = __write_r(__clib4, file_descriptor, buffer, total);
+        result = (written < (ssize_t) total) ? written : (ssize_t) total;
 
-        if ((*fd->fd_Action)(__clib4, fd, &msg) == EOF) {
-            __set_errno_r(__clib4, msg.fam_Error);
-            goto out;
-        }
-    } else {
-        for (i = 0; i < vec_count; i++) {
-
-            if (iov[i].iov_len > 0) {
-                msg.fam_Action = file_action_write;
-                msg.fam_Data = (char *) iov[i].iov_base;
-                msg.fam_Size = iov[i].iov_len;
-
-                if ((*fd->fd_Action)(__clib4, fd, &msg) == EOF) {
-                    __set_errno_r(__clib4, msg.fam_Error);
-                    goto out;
-                }
-            }
-        }
+        __free_r(__clib4, buffer);
+        goto out;
     }
 
-    result = total_num_bytes_written;
+    /* Too large for a copy: one vector after the other */
+    result = 0;
+    for (i = first; i < vec_count; i++) {
+        if (iov[i].iov_len == 0)
+            continue;
+
+        written = __write_r(__clib4, file_descriptor, iov[i].iov_base, iov[i].iov_len);
+        if (written < 0) {
+            /* POSIX: after part of the data, the count written */
+            if (result == 0)
+                result = EOF;
+            break;
+        }
+
+        /* A short write ends the call: the following buffers must not be
+           written after a gap. */
+        if ((size_t) written < iov[i].iov_len) {
+            result += written;
+            break;
+        }
+
+        result += iov[i].iov_len;
+    }
 
 out:
-
-    if (buffer != NULL)
-        __free_r(__clib4, buffer);
-
-    __fd_unlock(fd);
-    __stdio_unlock(__clib4);
 
     RETURN(result);
     return (result);

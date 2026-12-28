@@ -83,7 +83,7 @@ spawnvpe_fork(
     /* The child's command name (its argv[0]) is the name it was called
      * with, also when that is a link: programs like git select what to
      * do from it. Only the program that is loaded comes from the link. */
-    if (__translate_unix_to_amiga_path_name(&command_name, &nti_command)) {
+    if (__translate_unix_to_amiga_command_name(&command_name, &nti_command)) {
         __set_errno(EINVAL);
         return ret;
     }
@@ -98,10 +98,10 @@ spawnvpe_fork(
     }
 
     /* Translate path from Unix to Amiga format */
-    int error = __translate_unix_to_amiga_path_name(&name, &nti_name);
+    int error = __translate_unix_to_amiga_command_name(&name, &nti_name);
     if (error) {
         __set_errno(EINVAL);
-        D(("__translate_unix_to_amiga_path_name failed: %s\n", strerror(error)));
+        D(("__translate_unix_to_amiga_command_name failed: %s\n", strerror(error)));
         return ret;
     }
 
@@ -340,7 +340,7 @@ spawnvpe_fork(
     }
 
     D(("Closed %d file descriptors with FD_CLOEXEC before exec\n", num_closed));
-    struct spawnData data = { getgid(), thisTask, "", NULL, FALSE };
+    struct spawnData data = { getgid(), thisTask, "", NULL, FALSE, 0, FALSE };
 	if (__CLIB4->uuid) strncpy(data.parentUuid, __CLIB4->uuid, UUID4_LEN);
     struct TagItem tags[] = {
         { NP_Seglist,           (ULONG) seglist },     /* FIX: Use NP_Seglist not NP_Entry! */
@@ -367,7 +367,12 @@ spawnvpe_fork(
     };
 
     if ((child_proc = CreateNewProc(tags))) {
-		Wait(SIGF_CHILD);
+		/* data lives on this stack until the child has read it. SIGF_CHILD
+		 * alone does not say so: the start of any other spawned child and
+		 * NP_NotifyOnDeathSigTask set it too, and it may still be set from
+		 * an earlier child. Only childReady is specific to this child. */
+		while (!data.childReady)
+			Wait(SIGF_CHILD);
 	}
 	//if (oldDir != BZERO)
 	//	SetCurrentDir(oldDir);
@@ -396,8 +401,13 @@ spawnvpe_fork(
         goto cleanup;
     }
 
-    /* Success! Get the child PID */
-    ret = child_proc->pr_ProcessID;
+    /* Success! Get the child PID. The child may have ended by now, so take
+     * it from data rather than from child_proc. */
+    ret = data.childPid;
+
+    /* Pipe write ends the child got as its output (nothing is inherited
+     * here): lets select()/poll() see end-of-file */
+    __note_pipe_writer_child(__clib4, (uint32) ret, fhin, fhout, fherr, FALSE);
 
     /* Register child process in our tracking system (no fd inheritance for fork-style spawn) */
     if (insertSpawnedChildren(ret, getgid(), __clib4->uuid ? __clib4->uuid : "", NULL)) {

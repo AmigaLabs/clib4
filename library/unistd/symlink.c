@@ -6,6 +6,63 @@
 #include "unistd_headers.h"
 #endif /* _UNISTD_HEADERS_H */
 
+/*
+ * An empty target names the directory that holds the link (the Unix "."),
+ * and SmartFilesystem stores it as is; ram-handler refuses it with
+ * ERROR_INVALID_COMPONENT_NAME. The same directory as a relative name is
+ * "/" followed by its own name; in a volume's root directory, which has no
+ * parent to go through, it is the volume ("Volume:").
+ *
+ * Puts that name in 'target' and returns TRUE, or returns FALSE with
+ * IoErr() set if the directory cannot be named.
+ */
+static BOOL
+own_directory_name(const char *link_name, char *target, size_t target_size) {
+    size_t dir_len = (size_t) ((const char *) PathPart((STRPTR) link_name) - link_name);
+    char dir_name[PATH_MAX];
+    char full_name[PATH_MAX];
+    const char *last;
+    BPTR dir;
+    BOOL ok;
+
+    if (dir_len >= sizeof(dir_name)) {
+        SetIoErr(ERROR_LINE_TOO_LONG);
+        return FALSE;
+    }
+
+    memcpy(dir_name, link_name, dir_len);
+    dir_name[dir_len] = '\0';
+
+    /* An empty name locks the current directory. */
+    dir = Lock((STRPTR) dir_name, SHARED_LOCK);
+    if (dir == BZERO)
+        return FALSE;
+
+    ok = NameFromLock(dir, (STRPTR) full_name, sizeof(full_name));
+    UnLock(dir);
+    if (!ok)
+        return FALSE;
+
+    last = (const char *) FilePart((STRPTR) full_name);
+    if (last[0] == '\0') {
+        /* The root directory: "Volume:". */
+        if (strlen(full_name) >= target_size) {
+            SetIoErr(ERROR_LINE_TOO_LONG);
+            return FALSE;
+        }
+        strcpy(target, full_name);
+    } else {
+        if (strlen(last) + 2 > target_size) {
+            SetIoErr(ERROR_LINE_TOO_LONG);
+            return FALSE;
+        }
+        target[0] = '/';
+        strcpy(&target[1], last);
+    }
+
+    return TRUE;
+}
+
 int
 symlink(const char *actual_path, const char *symbolic_path) {
     struct name_translation_info actual_path_name_nti;
@@ -53,6 +110,15 @@ symlink(const char *actual_path, const char *symbolic_path) {
     SHOWMSG("trying to make that link");
 
     status = MakeLink((STRPTR) symbolic_path, (APTR) actual_path, LINK_SOFT);
+    if (status == DOSFALSE && actual_path[0] == '\0' && IoErr() == ERROR_INVALID_COMPONENT_NAME) {
+        char own_directory[PATH_MAX];
+
+        SHOWMSG("empty target refused; naming the directory instead");
+
+        if (own_directory_name(symbolic_path, own_directory, sizeof(own_directory)))
+            status = MakeLink((STRPTR) symbolic_path, (APTR) own_directory, LINK_SOFT);
+    }
+
     if (status == DOSFALSE) {
         SHOWMSG("that didn't work");
 

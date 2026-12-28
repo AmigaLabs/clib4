@@ -6,12 +6,18 @@
 #include "unistd_headers.h"
 #endif /* _UNISTD_HEADERS_H */
 
+#ifndef _STAT_HEADERS_H
+#include "stat_headers.h"
+#endif /* _STAT_HEADERS_H */
+
 int
 access(const char *path_name, int mode) {
     struct name_translation_info path_name_nti;
     int result = ERROR;
     BPTR lock = BZERO;
     struct ExamineData *status = NULL;
+    struct ExamineData device_info;
+    BOOL is_device = FALSE;
     struct _clib4 *__clib4 = __CLIB4;
 
     ENTER();
@@ -60,8 +66,15 @@ access(const char *path_name, int mode) {
 
             lock = Lock(actual_path_name, SHARED_LOCK);
             if (lock == BZERO) {
-                __set_errno(__translate_access_io_error_to_errno(IoErr()));
-                goto out;
+                LONG error = IoErr();
+
+                /* NIL: and handlers such as CON: cannot be locked, but exist. */
+                if (NOT __examine_device_name(actual_path_name, error, &device_info)) {
+                    __set_errno(__translate_access_io_error_to_errno(error));
+                    goto out;
+                }
+
+                is_device = TRUE;
             }
         }
     } else {
@@ -69,13 +82,28 @@ access(const char *path_name, int mode) {
 
         lock = Lock((STRPTR) path_name, SHARED_LOCK);
         if (lock == BZERO) {
-            __set_errno(__translate_access_io_error_to_errno(IoErr()));
-            goto out;
+            LONG error = IoErr();
+
+            if (NOT __examine_device_name(path_name, error, &device_info)) {
+                __set_errno(__translate_access_io_error_to_errno(error));
+                goto out;
+            }
+
+            is_device = TRUE;
         }
     }
 
     if ((mode != F_OK) && (mode & (R_OK | W_OK | X_OK)) != 0) {
-        if (__clib4->__unix_path_semantics) {
+        if (is_device) {
+            status = AllocDosObjectTags(DOS_EXAMINEDATA, TAG_END);
+            if (!status) {
+                __set_errno(ENOMEM);
+                goto out;
+            }
+
+            status->Protection = device_info.Protection;
+            status->Type = device_info.Type;
+        } else if (__clib4->__unix_path_semantics) {
             if (lock == BZERO) {
                 status = AllocDosObjectTags(DOS_EXAMINEDATA, TAG_END);
                 if(!status) {

@@ -26,15 +26,14 @@ rewinddir(DIR *directory_pointer) {
 
             dh->dh_VolumeNode = NULL;
         } else {
-            SHOWMSG("calling Examine() again");
-            dh->dh_FileInfo = ExamineObjectTags(EX_FileLockInput, dh->dh_DirLock, TAG_DONE);
-            if (dh->dh_FileInfo == NULL) {
+            /* readdir() reads on in this context, so the scan of the directory has to begin
+               again there. */
+            SHOWMSG("resetting the directory context");
+            dh->dh_FileInfo = NULL;
+            dh->dh_Context = ObtainDirContextTags(EX_ResetContext, dh->dh_Context, TAG_DONE);
+            if (dh->dh_Context == NULL) {
                 SHOWMSG("ouch. that didn't work");
                 __set_errno(__translate_io_error_to_errno(IoErr()));
-            } else {
-                dh->dh_ObjectID = dh->dh_FileInfo->ObjectID;
-                FreeDosObject(DOS_EXAMINEDATA, dh->dh_FileInfo);
-                dh->dh_FileInfo = NULL;
             }
         }
     }

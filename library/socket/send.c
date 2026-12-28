@@ -43,10 +43,12 @@ __send_r(struct _clib4 *__clib4, int sockfd, const void *buff, size_t nbytes, in
     if (fd == NULL)
         goto out;
 
+    __thread_wait_f(__clib4, THREAD_WAITS);
     result = __send(fd->fd_Socket, (void *) buff, (LONG) nbytes, flags);
 
 out:
 
+    __thread_waited_f(__clib4);
     __check_abort_f(__clib4);
 
     RETURN(result);

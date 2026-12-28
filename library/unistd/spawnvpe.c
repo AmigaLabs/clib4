@@ -65,10 +65,10 @@ spawnvpe(
     }
 
     /* Now translate the path (either original or resolved) from Unix to Amiga format */
-    int error = __translate_unix_to_amiga_path_name(&name, &nti_name);
+    int error = __translate_unix_to_amiga_command_name(&name, &nti_name);
     if (error) {
         __set_errno(EINVAL);
-        D(("__translate_unix_to_amiga_path_name failed: %s\n", strerror(error)));
+        D(("__translate_unix_to_amiga_command_name failed: %s\n", strerror(error)));
         return ret;
     }
 
@@ -288,6 +288,9 @@ spawnvpe(
 
         pid_t pid = IoErr();
         ret = pid;
+
+        /* Pipe write ends the child got: lets select()/poll() see end-of-file */
+        __note_pipe_writer_child(__clib4, (uint32) pid, fhin, fhout, fherr, TRUE);
     }
 
 	/* Restore environment variables if we modified them */

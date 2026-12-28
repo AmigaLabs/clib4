@@ -59,7 +59,7 @@ pthread_kill(pthread_t thread, int sig) {
         return 0;
 
     /* Send the signal as an AmigaOS signal bit to the target task */
-    Signal((struct Task *)inf->task, 1 << sig);
+    Signal((struct Task *)inf->task, 1U << sig);
 
     return 0;
 }

@@ -89,6 +89,12 @@ typedef enum {
 /* internal function to translate JP to Unicode */
 extern wint_t __jp2uc(wint_t c, int type);
 
+/* The Unicode classification and case maps of iswalpha(), towlower() and
+ * towupper(), whatever the locale (also used by ctype/ctype_locale.c) */
+extern int __iswalpha_unicode(wint_t c);
+extern wint_t __towlower_unicode(wint_t c);
+extern wint_t __towupper_unicode(wint_t c);
+
 #define __NELE(a) (sizeof(a) / sizeof(a[0]))
 
 #define __MAX(a, b) ((a) > (b) ? (a) : (b))

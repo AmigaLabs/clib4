@@ -40,7 +40,6 @@
 int
 pthread_getname_np(pthread_t thread, char *name, size_t len) {
     ThreadInfo *inf;
-    char *currentname;
 
     if (name == NULL || len == 0)
         return ERANGE;
@@ -50,13 +49,11 @@ pthread_getname_np(pthread_t thread, char *name, size_t len) {
     if (inf == NULL)
         return ERANGE;
 
-    currentname = GetNodeName(inf->task);
-
-    if (strlen(currentname) + 1 > len)
+    if (strlen(inf->name) + 1 > len)
         return ERANGE;
 
     // length check passed - strcpy is ok.
-    strcpy(name, currentname);
+    strcpy(name, inf->name);
 
     return 0;
 }

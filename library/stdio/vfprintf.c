@@ -21,6 +21,10 @@
 #include <sys/param.h> // max
 #include "wchar_wprintf_core.h"
 
+#ifdef __SPE__
+#include "shared_library/classic_abi.h"
+#endif
+
 static void pad(struct _clib4 *__clib4, Out *f, char c, int w, int l, int fl);
 
 static void out_init_file(Out *out, FILE *f) {
@@ -111,6 +115,12 @@ static char *fmt_u(uintmax_t x, char *s) {
 
 typedef void (*pop_arg_long_double_t)(union arg *arg, va_list *ap);
 static void pop_arg_long_double(union arg *arg, va_list *ap) {
+#ifdef __SPE__
+    if (CLASSIC_VA_LIST(*ap)) {
+        arg->f = classic_va_arg_double(*ap);
+        return;
+    }
+#endif
     arg->f = va_arg(*ap, long double);
 }
 
@@ -169,6 +179,12 @@ static inline void pop_arg(union arg *arg, int type, va_list *ap, pop_arg_long_d
             arg->i = (uintptr_t) va_arg(*ap, void * );
             break;
         case _DBL:
+#ifdef __SPE__
+            if (CLASSIC_VA_LIST(*ap)) {
+                arg->f = classic_va_arg_double(*ap);
+                break;
+            }
+#endif
             arg->f = va_arg(*ap, double);
             break;
         case _LDBL:
@@ -470,7 +486,8 @@ static int printf_core(struct _clib4 *__clib4, Out *f, const char *fmt, va_list 
     const char *prefix;
     int t, pl;
     wchar_t wc[2], *ws;
-    char mb[4];
+    /* wctomb() writes up to 6 bytes in a UTF-8 locale; MB_LEN_MAX is 1. */
+    char mb[8];
 
     for (;;) {
         /* This error is only specified for snprintf, but since it's
@@ -706,8 +723,11 @@ static int printf_core(struct _clib4 *__clib4, Out *f, const char *fmt, va_list 
                 p = -1;
                 /* fallthrough */
             case 'S':
+                /* NULL prints "(null)", as for %s. */
+                if (arg.p == NULL)
+                    arg.p = (void *) L"(null)";
                 ws = arg.p;
-                for (i = l = 0; (int) i < p && *ws && (l = wctomb(mb, *ws++)) >= 0 && (uint32) l <= p - i; i += l);
+                for (i = l = 0; i < 0U + p && *ws && (l = wctomb(mb, *ws++)) >= 0 && (uint32) l <= p - i; i += l);
                 if (l < 0)
                     return -1;
                 if (i > INT_MAX)
@@ -789,8 +809,8 @@ vfprintf(FILE *f, const char *format, va_list ap) {
 int
 __vfprintf_r(struct _clib4 *__clib4, FILE *f, const char *format, va_list ap) {
     va_list ap2;
-    int ret, nl_type[NL_ARGMAX] = {0};
-    union arg nl_arg[NL_ARGMAX] = {0};
+    int ret, nl_type[NL_ARGMAX + 1] = {0};
+    union arg nl_arg[NL_ARGMAX + 1] = {0};
 
     ENTER();
     SHOWPOINTER(f);
@@ -806,6 +826,14 @@ __vfprintf_r(struct _clib4 *__clib4, FILE *f, const char *format, va_list ap) {
     Out _out[1];
     out_init_file(_out, f);
     va_copy(ap2, ap);
+
+    /* Collect the positional arguments ("%1$d"), if the format uses them */
+    if (printf_core(__clib4, NULL, format, &ap2, nl_arg, nl_type, fmt_fp, pop_arg_long_double) < 0) {
+        va_end(ap2);
+
+        RETURN(EOF);
+        return EOF;
+    }
 
     SHOWMSG("Write result to the file");
     ret = printf_core(__clib4, _out, format, &ap2, nl_arg, nl_type, fmt_fp, pop_arg_long_double);

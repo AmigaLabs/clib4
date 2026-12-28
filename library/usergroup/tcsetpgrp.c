@@ -11,11 +11,33 @@
  */
 
 int tcsetpgrp(int filedes, pid_t pgrp) {
-    (void) (filedes);
+    int result = -1;
+    struct _clib4 *__clib4 = __CLIB4;
 
     ENTER();
 
-    int result = setgid((gid_t) pgrp);
+    /* There is no job control: on a terminal, the program's own process
+       group is the only one it can make the foreground group. */
+    if (__get_file_descriptor(__clib4, filedes) == NULL) {
+        __set_errno_r(__clib4, EBADF);
+        goto out;
+    }
+    if (!isatty(filedes)) {
+        __set_errno_r(__clib4, ENOTTY);
+        goto out;
+    }
+    if (pgrp < 0) {
+        __set_errno_r(__clib4, EINVAL);
+        goto out;
+    }
+    if (pgrp != tcgetpgrp(filedes)) {
+        __set_errno_r(__clib4, EPERM);
+        goto out;
+    }
+
+    result = 0;
+
+out:
 
     RETURN(result);
     return (result);

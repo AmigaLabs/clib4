@@ -14,6 +14,7 @@
 #include "include/sys/syslimits.h"
 #include "include/wchar.h"
 #include "include/setjmp.h"
+#include "include/time.h"
 #include "include/resolv.h"
 
 #include "wmem_allocator.h"
@@ -21,17 +22,55 @@
 #include <exec/types.h>
 #include <exec/lists.h>
 #include <exec/semaphores.h>
+/* struct StackSwapStruct is a member of struct _clib4 below; its definition is
+ * in exec/tasks.h, which the PowerPC SDK's own includes happened to pull in. */
+#include <exec/tasks.h>
 
-/* Node structure for timer list */
+/* The CPU time of one task of a program, counted by exec's tc_Launch and
+ * tc_Switch hooks (see time/cpu_clock.c): time base ticks in the slices it
+ * ran, up to its last switch. Only the task's own hooks write it; switches
+ * changes with each slice, so that a reader can tell that it was switched
+ * out while it read. */
+struct __cpu_clock {
+    volatile uint64 launched;      /* The time base when the task last got the CPU */
+    volatile uint64 total;         /* Ticks counted so far */
+    volatile uint32 switches;      /* Changes at each switch */
+    volatile BOOL counting;        /* The hooks are set */
+};
+
+/* Node structure for timer list. One per thread that armed an ITIMER_REAL
+ * timer (setitimer(), alarm()); the list is __clib4->tmr_real_list, guarded
+ * by __clib4->__itimer_semaphore. The node, its reply port and the timer
+ * process belong to the owner thread, which created them and is the only one
+ * that sends commands and removes the node; the timer process stays alive,
+ * disarmed, until the owner removes the node (see itimer_tasks.c). */
 struct TimerNode {
     struct MinNode tn_Node;
     struct Process *tn_Process;    /* The timer process */
     uint32 tn_ThreadID;            /* The thread ID that created this timer */
+    /* Only clib4.library itself uses what follows: libpthread.a of older
+       releases knows the three fields above, and stops a timer process
+       with SIGBREAKF_CTRL_F, which this one still honours. */
+    struct MsgPort *tn_Port;       /* The timer process's command port, NULL once it has gone */
+    struct MsgPort *tn_ReplyPort;  /* The owner's port for the replies */
+    struct Task *tn_Owner;         /* The owner thread, woken when SIGALRM is raised */
+    struct itimerval tn_Value;     /* it_interval as armed; it_value unused */
+    struct timeval tn_Expire;      /* Uptime of the next expiry, 0 0 while disarmed */
+    BOOL tn_Changed;               /* tn_New was set by a handler on the timer process */
+    struct itimerval tn_New;
+    uint32 tn_ProcessID;           /* Of tn_Process, to wait for its end */
+    void *tn_Startup;              /* The owner's start message, while it starts */
+    void *tn_ExitJmp;              /* A jmp_buf of the timer process while a handler runs there:
+                                      exit() in the handler goes back to it (itimer_tasks.c) */
 };
 
 /* Category name handling variables.  */
 #define NUM_LOCALES                (LC_MAX + 1)
 #define MAX_LOCALE_NAME_LEN        256
+/* "C" or "C-<codeset>": the LC_CTYPE encoding the wide character functions use */
+#define LOCALE_ENCODING_LEN        (ENCODING_LEN + 3)
+/* setlocale(LC_ALL, NULL) of a mixed locale: "LC_<category>=<name>" per category */
+#define LOCALE_ALL_NAME_LEN        1024
 /* arc4Random stuff */
 #define RANDOMDEV               "RANDOM:"
 #define KEYSIZE                    128
@@ -100,6 +139,7 @@ extern int __translate_relative_path_name(char const **name_ptr, char *replace, 
 extern void __restore_path_name(char const **name_ptr, struct name_translation_info *nti);
 extern int __translate_amiga_to_unix_path_name(char const **name_ptr, struct name_translation_info *nti);
 extern int __translate_unix_to_amiga_path_name(char const **name_ptr, struct name_translation_info *nti);
+extern int __translate_unix_to_amiga_command_name(char const **name_ptr, struct name_translation_info *nti);
 extern int __translate_io_error_to_errno(LONG io_error);
 extern void __print_termination_message(const char *termination_message);
 
@@ -199,7 +239,7 @@ struct _clib4 {
     char *__tzname[2];     /* Current timezone names.  */
     int __daylight;        /* If daylight-saving time is ever in use.  */
     long int __timezone;   /* Seconds west of UTC.  */
-    int __dyntz;           /* Set to TRUE if created with malloc */
+    int __dyntz;           /* Not used: the names are in __tzname_buf */
     struct SignalSemaphore *timezone_lock;
 
     /*
@@ -651,7 +691,158 @@ struct _clib4 {
      * others. pthread threads share it with their parent, like the
      * allocator, protected by memory_mutex. */
     void *__mmap_records;
+
+    /* Ending the process from a thread other than the main one (exit(),
+     * _exit(), abort() on a pthread). _exit() there records the exit value,
+     * sets __exit_requested and calls __thread_exit_hook, which libpthread
+     * sets at its start (__pthread_exit_from_exit): it wakes the main thread
+     * it recorded with SIGBREAKF_CTRL_C and ends the calling thread as
+     * pthread_exit() does, so its joiner is released. The main process
+     * leaves through its own exit path at its next __check_abort_f() or
+     * pthread_join(). Without libpthread, _exit() wakes `self` and removes
+     * the task as before. Kept last so that no existing field changes
+     * offset. */
+    void (*__thread_exit_hook)(void);
+    volatile int __exit_requested;
+
+    /* The results of localtime() and gmtime(), one of each per program.
+     * localtime()'s tm_zone names this program's own zone string, so the
+     * structure that holds it must go away with the program. */
+    struct tm __localtime_tm;
+    struct tm __gmtime_tm;
+
+    /* poll() and select() are cancellation points, as POSIX wants. libpthread
+     * sets these at its start: __thread_cancel_pending_hook() tells whether
+     * the calling thread has a cancellation pending (and enabled), and
+     * __thread_testcancel_hook() acts on it, like pthread_testcancel(). The
+     * waiting loops in __select() check the first on every pass, leave with
+     * EINTR, and call the second once their buffers are freed. exit() cancels
+     * every thread before it joins them, so a thread parked in poll(-1)
+     * (GLib's worker thread, for one) no longer keeps the process from
+     * ending. Without libpthread both stay NULL. */
+    int (*__thread_cancel_pending_hook)(void);
+    void (*__thread_testcancel_hook)(void);
+
+    /* errno is per thread (POSIX): libpthread sets this to a function that
+     * gives the calling thread's own errno, or NULL for the main process and
+     * any task that is no pthread; those use _errno above. */
+    int *(*__thread_errno_hook)(void);
+    /* Signals another process sent with kill() (1 << signal, as sigmask()), other than
+     * the ones that map to Ctrl-C. The main process raises them at its next
+     * __check_abort_f(): any select()/poll() pass, I/O loop and the like. */
+    volatile uint32 __kill_pending;
+    /* Threads waiting in select()/poll() for input on a pipe() of this
+     * process (struct pipe_waiter, guarded by __pipe_semaphore). A write to
+     * such a pipe, or closing its write end, signals the ones that wait on
+     * it (__pipe_ring()), so they need not poll for it tick by tick. */
+    struct MinList __pipe_waiters;
+
+    /* Guards tmr_real_list, the timer state in its nodes, and __sigwaiters */
+    void *__itimer_semaphore;
+    /* Threads in sigtimedwait()/sigwait()/sigwaitinfo() (struct __sigwaiter on
+     * their stacks). raise() of a signal they wait for, which is blocked so
+     * that it stays pending, signals them. */
+    struct MinList __sigwaiters;
+    /* clib4.library's own way to remove the calling thread's ITIMER_REAL
+     * timer: libpthread.a calls it when a thread ends. */
+    void (*__itimer_kill)(void);
+
+    /* Signal bit of the main process that kill() from another program sets
+     * after it marked __kill_pending: pause(), sigsuspend(), the sleeps,
+     * sigtimedwait() and select()/poll() of the main process wait for it as
+     * well, so that the signal ends them at once (0: none could be
+     * allocated, the signal waits for __check_abort_f()). */
+    uint32_t __kill_wake_signal;
+
+    /* CPU time: the main task's count, and clib4.library's functions that
+     * start and stop counting the calling task in a record (libpthread does
+     * it for each thread, whose ThreadInfo begins with one). libpthread sets
+     * __cpu_threads_hook to a function that gives the ticks of all threads
+     * but the main one, ended ones included; NULL without libpthread. Kept
+     * last so that no existing field changes offset. */
+    struct __cpu_clock __cpu_main;
+    BOOL (*__cpu_count_start)(struct __cpu_clock *cc);
+    void (*__cpu_count_stop)(struct __cpu_clock *cc);
+    uint64 (*__cpu_threads_hook)(void);
+    /* Where bsdsocket.library writes its errno once the stack sets errno
+     * through the error hook instead (__thread_safe_errno_h_errno). The
+     * stack writes this variable after every call, failed or not, from
+     * every task that shares the program's socket base, so it must not be
+     * any task's errno. Nothing reads it. Kept last so that no existing
+     * field changes offset. */
+    LONG __socket_errno_sink;
+    /* The time zone names __tzname[0] and __tzname[1] point to. The buffers
+     * keep their address for the life of the program and tzset() only
+     * rewrites their contents, so copies of the pointers (libc's tzname[],
+     * localtime()'s tm_zone) stay valid and current. Kept last so that no
+     * existing field changes offset. */
+    char __tzname_buf[2][TZNAME_MAX + 1];
+
+    /* The encoding of the LC_CTYPE category, which _current_locale points
+     * to, and the name setlocale(LC_ALL, NULL) returns. Kept last so that
+     * no existing field changes offset. */
+    char __locale_ctype_encoding[LOCALE_ENCODING_LEN];
+    char __locale_all_name[LOCALE_ALL_NAME_LEN];
+
+    /* <ctype.h> in this process' LC_CTYPE (ctype/ctype_locale.c): the
+     * classes of the values -128..255 (__ctype_class_table[128 + c]; -1 is EOF,
+     * so always 0) and the case maps of tolower()/toupper(). setlocale()
+     * rewrites them in place; a program's __ctype_ptr points into the
+     * table (__get_ctype_table()). Kept last so that no existing field
+     * changes offset. */
+    char __ctype_class_table[128 + 256];
+    unsigned char __ctype_lower[256];
+    unsigned char __ctype_upper[256];
+    /* How many files, locks and scans of this program are in the ARiAOS4
+     * kernel's ledger now (shared_library/reap.c). Used by ARiAOS4 builds
+     * only, but present in every build, so that struct _clib4 has the same
+     * layout everywhere. */
+    volatile uint32 __reap_tracked;
+    /* The task priority at this program's start, put back when it ends. */
+    int32 __old_priority;
+    /* Where usergroup.library writes its errno (UGT_ERRNOLPTR). The library
+     * keeps one address for every task of the program, so it must not be
+     * any task's errno: each call clears and reads it under usergroup_lock
+     * and passes an error on to the calling task's errno
+     * (usergroup/usergroup_headers.h). */
+    LONG __usergroup_errno;
+
+    /* Count the signals delivered to a handler of this program: all of
+     * them (select() and poll() fail with EINTR after any), and those whose
+     * handler was installed without SA_RESTART (a blocking pipe read or
+     * write fails with EINTR only after one of those, and starts again
+     * after the others). A call that waits notes them before it waits. */
+    volatile uint32_t __signals_caught;
+    volatile uint32_t __signals_interrupting;
+
+    /* The calls into the library in which a thread can wait for long tell
+     * libpthread, which sets this at its start, when such a wait begins and
+     * when it is over (THREAD_*, stdlib_protos.h). That way the exit knows when
+     * all the threads that are left wait, and can end them there. Without
+     * libpthread it stays NULL. Kept last so that no existing field changes
+     * offset. */
+    int (*__thread_wait_hook)(int op);
 };
+
+/* The ticks in CC, the record of a task that is not running now: read again
+ * if a switch came in between. */
+static inline uint64
+__cpu_clock_ticks(const struct __cpu_clock *cc) {
+    uint32 switches;
+    uint64 total;
+
+    do {
+        switches = cc->switches;
+        total = cc->total;
+    } while (switches != cc->switches);
+
+    return total;
+}
+
+extern BOOL __cpu_clock_start(struct __cpu_clock *cc);
+extern void __cpu_clock_stop(struct __cpu_clock *cc);
+extern void __cpu_time(struct _clib4 *__clib4, BOOL thread, struct timespec *ts);
+extern void __cpu_time_resolution(struct timespec *ts);
 
 #ifndef __getClib4
 extern struct _clib4 *__getClib4(void);

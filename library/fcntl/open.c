@@ -6,6 +6,10 @@
 #include "fcntl_headers.h"
 #endif /* _FCNTL_HEADERS_H */
 
+#ifdef ARIAOS4
+#include "../shared_library/reap.h"
+#endif
+
 #ifndef _STDLIB_MEMORY_H
 #include "stdlib_memory.h"
 #endif /* _STDLIB_MEMORY_H */
@@ -15,8 +19,9 @@ open(const char *path_name, int open_flag, ... /* mode_t mode */) {
     struct _clib4 *__clib4 = __CLIB4;
     va_list ap;
     va_start(ap, open_flag);
-    return __open_r(__clib4, path_name, open_flag, va_arg(ap, int));
+    int result = __open_r(__clib4, path_name, open_flag, va_arg(ap, int));
     va_end(ap);
+    return result;
 }
 
 int
@@ -30,6 +35,9 @@ __open_r(struct _clib4 *__clib4, const char *path_name, int open_flag, ... /* mo
     BPTR lock = BZERO, dir_lock = BZERO;
     BPTR handle = BZERO;
     BOOL create_new_file = FALSE;
+#ifdef ARIAOS4
+    BOOL existing_file = FALSE;
+#endif
     LONG is_interactive;
     int fd_slot_number;
     struct fd *fd;
@@ -85,6 +93,7 @@ __open_r(struct _clib4 *__clib4, const char *path_name, int open_flag, ... /* mo
             }
 
             FreeDosObject(DOS_EXAMINEDATA, fib);
+            fib = NULL;
         }
     }
 
@@ -226,8 +235,19 @@ __open_r(struct _clib4 *__clib4, const char *path_name, int open_flag, ... /* mo
 
             UnLock(dir_lock);
             dir_lock = BZERO;
+#ifdef ARIAOS4
+            existing_file = TRUE;
+#endif
         }
         open_mode = MODE_OLDFILE;
+#ifdef ARIAOS4
+        /* MODE_OLDFILE is a shared, read-only open on the FAT handler (AROS
+         * lineage), which refuses every write. Once the file is known to exist,
+         * a write-enabled open takes MODE_READWRITE (it creates only a missing
+         * file, and this one is there). Stock AmigaOS 4 keeps MODE_OLDFILE. */
+        if (existing_file && (access_mode == O_WRONLY || access_mode == O_RDWR))
+            open_mode = MODE_READWRITE;
+#endif
     }
 
     SHOWSTRING(path_name);
@@ -271,8 +291,6 @@ directory:
     else {
         __initialize_fd(fd, __fd_hook_entry, handle, 0, fd_lock);
     }
-
-    fd->fd_Aux = (char *) path_name;
 
     /* If O_PATH is set only stat* functions can be used */
     if (FLAG_IS_SET(open_flag, O_PATH))
@@ -376,6 +394,11 @@ directory:
     }
 
     SET_FLAG(fd->fd_Flags, FDF_IN_USE);
+
+#ifdef ARIAOS4
+    if (handle != BZERO ? __reap_track_file(__clib4, handle) : (dir_lock != BZERO && __reap_track_lock(__clib4, dir_lock)))
+        SET_FLAG(fd->fd_Flags, FDF_IN_LEDGER);
+#endif
 
     result = fd_slot_number;
     handle = BZERO;

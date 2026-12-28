@@ -29,22 +29,29 @@ fdopendir(int fd) {
         return NULL;
     }
 
+    /* The name of the directory the descriptor holds a lock on: the string
+       open() was given can be gone, or mean another directory by now. It
+       starts with the device's name, as two volumes can have the same one. */
+    char name[MAXPATHLEN + 1];
+    BOOL named;
+
     __fd_lock(fd1);
+    named = DevNameFromLock(__resolve_fd_file(fd1), name, sizeof(name), DN_FULLPATH);
+    __fd_unlock(fd1);
 
-    dir = opendir(fd1->fd_Aux);
-    if (!dir) {
-        __set_errno(ENOENT);
-
-        goto out;
+    if (!named) {
+        __set_errno(__translate_io_error_to_errno(IoErr()));
+        return NULL;
     }
+
+    dir = opendir(name);
+    if (dir == NULL)
+        return NULL;
 
     /* Set the fd field on directory handler
      * This will be used on closedir()
      */
     ((struct DirectoryHandle *) dir)->dh_Fd = fd;
-
-out:
-    __fd_unlock(fd1);
 
     return dir;
 }

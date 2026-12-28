@@ -48,6 +48,8 @@ argz_create_sep(const char *string, int sep, char **argz, size_t *argz_len) {
 
     if (!running) {
         free(*argz);
+        *argz = NULL;
+        *argz_len = 0;
         return ENOMEM;
     }
 

@@ -65,8 +65,8 @@ __BEGIN_DECLS
 #define	S_ISREG(m)	(((m) & S_IFMT) == S_IFREG)		/* regular file */
 #define	S_ISLNK(m)	(((m) & S_IFMT) == S_IFLNK)		/* symbolic link */
 #define	S_ISFIFO(m)	(((m) & S_IFMT) == S_IFIFO)		/* fifo */
-#define	S_ISBLK(m)	(0)								/* block special */
-#define S_ISSOCK(m)	(((m) & S_IFSOCK) == S_IFSOCK)	/* socket */
+#define	S_ISBLK(m)	(((m) & S_IFMT) == S_IFBLK)		/* block special */
+#define S_ISSOCK(m)	(((m) & S_IFMT) == S_IFSOCK)	/* socket */
 
 /****************************************************************************/
 #ifdef __USE_LARGEFILE64

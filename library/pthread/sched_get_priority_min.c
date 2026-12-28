@@ -29,9 +29,14 @@
 #include "unistd_headers.h"
 #endif /* _UNISTD_HEADERS_H */
 
+#include <errno.h>
 #include "sched.h"
 
 int sched_get_priority_min(int policy) {
-    (void) (policy);
+    if (policy != SCHED_OTHER && policy != SCHED_FIFO && policy != SCHED_RR && policy != SCHED_BATCH) {
+        errno = EINVAL;
+        return -1;
+    }
+
     return PRIO_MIN;
 }

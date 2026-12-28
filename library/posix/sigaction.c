@@ -131,7 +131,9 @@ sigaction(int sig, const struct sigaction *act, struct sigaction *oact) {
             if (oact->sa_handler == SIG_ERR)
                 goto failure;
             signal(sig, oact->sa_handler);
-            oact->sa_flags = SA_RESETHAND | SA_NODEFER;
+            /* A handler set with signal() stays installed after it ran, and
+               raise() blocks its signal while it runs. */
+            oact->sa_flags = 0;
             sigemptyset(&oact->sa_mask);
         }
     }

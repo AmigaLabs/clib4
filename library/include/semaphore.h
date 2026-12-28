@@ -66,7 +66,7 @@ extern int sem_trywait(sem_t *sem);
 extern int sem_wait(sem_t *sem);
 extern int sem_timedwait(sem_t *sem, const struct timespec *abstime);
 extern int sem_post(sem_t *sem);
-extern sem_t *sem_open(const char *name, int oflag, mode_t mode, unsigned int value);
+extern sem_t *sem_open(const char *name, int oflag, ...);
 extern int sem_close(sem_t *sem);
 extern int sem_unlink(const char *name);
 extern int sem_getvalue(sem_t *sem, int *sval);

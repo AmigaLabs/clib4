@@ -11,12 +11,14 @@
 #define SCHAR_MAX     127
 #define UCHAR_MAX     0xff
 
-#ifndef _CHAR_UNSIGNED
+/* gcc defines __CHAR_UNSIGNED__ where char is unsigned (PowerPC and ARM,
+ * unless -fsigned-char) */
+#if defined(__CHAR_UNSIGNED__) || defined(_CHAR_UNSIGNED)
+    #define CHAR_MIN    0
+    #define CHAR_MAX    UCHAR_MAX
+#else
     #define CHAR_MIN    SCHAR_MIN
     #define CHAR_MAX    SCHAR_MAX
-#else
-#define CHAR_MIN    0
-    #define CHAR_MAX    UCHAR_MAX
 #endif
 
 #define SHRT_MIN	-32768
@@ -103,6 +105,9 @@
 /* And a maximum minimum value. */
 #define _POSIX_CLOCKRES_MIN		20000000 /* Nanoseconds */
 #endif
+
+/* The most requests one lio_listio() call takes */
+#define AIO_LISTIO_MAX  1024
 
 #define TZNAME_MIN    3    /* POSIX min TZ abbr size local def */
 #define TZNAME_MAX    10    /* POSIX max TZ abbr size local def */

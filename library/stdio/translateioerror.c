@@ -40,7 +40,9 @@ __translate_io_error_to_errno(LONG io_err) {
             {ERROR_RENAME_ACROSS_DEVICES,  EXDEV},
             {ERROR_DIRECTORY_NOT_EMPTY,    ENOTEMPTY},
             {ERROR_TOO_MANY_LEVELS,        ENAMETOOLONG},
-            {ERROR_DEVICE_NOT_MOUNTED,     ENXIO},
+            /* A name whose volume or assign does not exist names no file:
+               "/etc/x" in Unix path mode becomes "etc:x". */
+            {ERROR_DEVICE_NOT_MOUNTED,     ENOENT},
             {ERROR_COMMENT_TOO_BIG,        ENAMETOOLONG},
             {ERROR_DISK_FULL,              ENOSPC},
             {ERROR_DELETE_PROTECTED,       EACCES},

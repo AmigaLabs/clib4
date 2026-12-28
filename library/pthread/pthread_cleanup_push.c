@@ -45,13 +45,13 @@ pthread_cleanup_push(void (*routine)(void *), void *arg) {
     if (routine == NULL)
         return;
 
+    inf = GetCurrentThreadInfo();
+    if (inf == NULL)
+        return;
+
     handler = calloc(1, sizeof(CleanupHandler));
     if (handler == NULL)
         return;
-
-    inf = GetCurrentThreadInfo();
-	if (!inf)
-		return;
 
     handler->routine = routine;
     handler->arg = arg;

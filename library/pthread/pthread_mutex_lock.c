@@ -37,6 +37,34 @@
 #include "common.h"
 #include "pthread.h"
 
+/* Waits so that the exit can end the thread. A cancel is not acted on here; its
+ * signal is kept for later. */
+static void
+obtain_mutex(APTR mx) {
+    ThreadInfo *inf = GetCurrentThreadInfo();
+    ULONG owed = 0, sigs;
+
+    if (inf == NULL || inf == &threads[0] || inf->cancel_signal_mask == 0) {
+        MutexObtain(mx);
+        return;
+    }
+    __pthread_wait_begin(inf);
+    do {
+        sigs = MutexAttemptWithSignal(mx, inf->cancel_signal_mask);
+        if (sigs != 0) {
+            owed |= sigs;
+            SetSignal(0, sigs);
+        }
+    } while (sigs != 0 && !__pthread_wait_over());
+    if (__pthread_wait_end(inf))
+        __pthread_end_now(inf);
+    /* A thread that is already ending is not ended here */
+    if (sigs != 0)
+        MutexObtain(mx);
+    if (owed != 0)
+        Signal((struct Task *) inf->task, owed);
+}
+
 int
 pthread_mutex_lock(pthread_mutex_t *mutex) {
     ENTER();
@@ -49,7 +77,7 @@ pthread_mutex_lock(pthread_mutex_t *mutex) {
 
     if (mutex->mutex == NULL) {
         SHOWMSG("mutex was not initalized. Initialize it");
-        int ret = _pthread_mutex_init(mutex, NULL, TRUE);
+        int ret = _pthread_mutex_lazy_init(mutex);
         if (ret != 0) {
             SHOWMSG("Cannot initialize mutex");
             LEAVE();
@@ -58,14 +86,17 @@ pthread_mutex_lock(pthread_mutex_t *mutex) {
     }
 
 	// ERRORCHECK mutexes return EDEADLK instead of deadlocking
-	if (mutex->kind == PTHREAD_MUTEX_ERRORCHECK && MutexIsMine(mutex)) {
+	int mine = MutexIsMine(mutex);
+
+	if (MUTEX_KIND(mutex) == PTHREAD_MUTEX_ERRORCHECK && mine) {
 		LEAVE();
 		return EDEADLK;
 	}
 
     SHOWMSG("MutexObtain");
-    MutexObtain(mutex->mutex);
-    mutex->owner = FindTask(NULL);
+    if (!MutexAttempt(mutex->mutex))
+        obtain_mutex(mutex->mutex);
+    MutexTaken(mutex, mine);
     SHOWMSG("Done");
 
     RETURN(0);

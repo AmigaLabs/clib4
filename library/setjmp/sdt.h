@@ -100,7 +100,7 @@
 # ifndef STAP_SDT_ARG_CONSTRAINT
 # if defined __powerpc__
 # define STAP_SDT_ARG_CONSTRAINT        nZr
-# elif defined __arm__
+# elif defined __arm__ || defined __aarch64__
 # define STAP_SDT_ARG_CONSTRAINT        g
 # else
 # define STAP_SDT_ARG_CONSTRAINT        nor

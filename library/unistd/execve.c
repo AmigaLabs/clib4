@@ -215,7 +215,7 @@ find_command(const char *path, struct program_info **result_ptr) {
         goto out;
     }
 
-    error = __translate_unix_to_amiga_path_name(&path, &nti);
+    error = __translate_unix_to_amiga_command_name(&path, &nti);
     if (error != 0) {
         __set_errno(error);
         goto out;
@@ -588,9 +588,12 @@ out:
     if (arg_string != NULL)
         free(arg_string);
 
-    /* If things went well, we can actually quit now. */
-    if (success)
+    /* If things went well, we can actually quit now. A break signal that is left was meant for
+       the program that has ended. */
+    if (success) {
+        SetSignal(0, SIGBREAKF_CTRL_C);
         __execve_exit(result);
+    }
 
     /* Just in case somebody wants to quit... */
     __check_abort();

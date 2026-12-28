@@ -122,16 +122,17 @@ memchr(const void *ptr, int val, size_t len) {
     const unsigned char *m = ptr;
     void *result = NULL;
 
-    assert(ptr != NULL);
+    assert(len == 0 || ptr != NULL);
     assert((int) len >= 0);
+
+    /* Nothing to search: not found, and errno must not change (C11 7.5p3). */
+    if (len == 0)
+        goto out;
 
     if (ptr == NULL) {
         __set_errno(EFAULT);
         goto out;
     }
-
-    if (len == 0)
-        return NULL;
 
     result = __memchr(m, (unsigned char) (val & 255), len);
 

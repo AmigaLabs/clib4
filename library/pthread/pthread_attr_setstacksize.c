@@ -39,5 +39,8 @@
 
 int
 pthread_attr_setstacksize(pthread_attr_t *attr, size_t stacksize) {
+    if (stacksize < PTHREAD_STACK_MIN)
+        return EINVAL;
+
     return pthread_attr_setstack(attr, NULL, stacksize);
 }

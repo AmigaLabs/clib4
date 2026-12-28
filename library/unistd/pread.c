@@ -36,6 +36,13 @@ pread(int fd_num, void *buf, size_t n, off_t off) {
         return -1;
     }
 
+    /* POSIX: a pipe, a FIFO or a socket has no file offset to read at */
+    if (FLAG_IS_SET(fd->fd_Flags, FDF_PIPE) || FLAG_IS_SET(fd->fd_Flags, FDF_IS_SOCKET)) {
+        __stdio_unlock(__clib4);
+        __set_errno(ESPIPE);
+        return -1;
+    }
+
     __fd_lock(fd);
     __stdio_unlock(__clib4);
 

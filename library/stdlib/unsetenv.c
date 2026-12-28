@@ -25,6 +25,12 @@ unsetenv(const char *name) {
         __set_errno_r(__clib4, EFAULT);
         return -1;
     }
+    /* POSIX: an empty name or one with '=' is EINVAL, and nothing changes
+       (getenv_r() would stop the name at the '=' and remove another) */
+    if (name[0] == '\0' || strchr(name, '=') != NULL) {
+        __set_errno_r(__clib4, EINVAL);
+        return -1;
+    }
 
     register char **P;
     int offset;

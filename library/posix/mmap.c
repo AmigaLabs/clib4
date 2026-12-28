@@ -6,6 +6,7 @@
 #include "unistd_headers.h"
 #endif /* _UNISTD_HEADERS_H */
 
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <proto/exec.h>
 #include <exec/memory.h>
@@ -38,6 +39,57 @@ mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset) {
         offset = 0;
     }
     struct _clib4 *__clib4 = __CLIB4;
+
+    /* A file mapped MAP_SHARED is the same memory for every program that
+     * maps the same part of it. */
+    if ((flags & MAP_SHARED) && fd >= 0 && !(prot & PROT_EXEC)) {
+        struct mmap_record *rec;
+        void *data;
+        int dfd;
+
+        /* Its changes could not be written to the file */
+        if (prot & PROT_WRITE) {
+            int file_flags = fcntl(fd, F_GETFL);
+
+            if (file_flags < 0) {
+                RETURN(MAP_FAILED);
+                return MAP_FAILED;
+            }
+            if ((file_flags & O_ACCMODE) == O_RDONLY) {
+                __set_errno(EACCES);
+                RETURN(MAP_FAILED);
+                return MAP_FAILED;
+            }
+        }
+
+        dfd = dup(fd);
+        if (dfd < 0) {
+            __set_errno(EBADF);
+            RETURN(MAP_FAILED);
+            return MAP_FAILED;
+        }
+        rec = AllocVecTags(sizeof(*rec), AVT_Type, MEMF_SHARED, AVT_ClearWithValue, 0, TAG_DONE);
+        data = rec != NULL ? __mmap_shared(dfd, offset, len, prot) : MAP_FAILED;
+        if (data == MAP_FAILED) {
+            if (rec == NULL)
+                __set_errno(ENOMEM);
+            FreeVec(rec);
+            close(dfd);
+            RETURN(MAP_FAILED);
+            return MAP_FAILED;
+        }
+        rec->user_ptr = data;
+        rec->alloc_base = NULL;
+        rec->fd = dfd;
+        rec->shared = 1;
+        rec->writable = (prot & PROT_WRITE) != 0;
+        __memory_lock(__clib4);
+        rec->next = __mmap_records;
+        __mmap_records = rec;
+        __memory_unlock(__clib4);
+        RETURN(data);
+        return data;
+    }
 
     /*
      * Allocate a page-aligned block with space for our tracking header.
@@ -183,6 +235,8 @@ mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset) {
         rec->alloc_base = block;
         rec->exec_alloc = exec_alloc;
         rec->fd         = hdr->fd;
+        rec->shared     = 0;
+        rec->writable   = 0;    /* only used for shared ones */
         rec->next       = NULL;
         __memory_lock(__clib4);
         rec->next       = __mmap_records;

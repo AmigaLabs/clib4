@@ -17,8 +17,8 @@ clock_nanosleep(clockid_t clock_id, int flags, const struct timespec *request, s
     // Validate timespec
     if (request == NULL || request->tv_nsec < 0 || (unsigned long)request->tv_nsec >= NSEC_PER_SEC) {
         __set_errno(EINVAL);
-        RETURN(-1);
-        return -1;
+        RETURN(EINVAL);
+        return EINVAL;
     }
 
     // Validate clock
@@ -27,9 +27,9 @@ clock_nanosleep(clockid_t clock_id, int flags, const struct timespec *request, s
         case CLOCK_REALTIME:
             break;
         default:
-        __set_errno(EINVAL);
-            RETURN(-1);
-            return -1;
+            __set_errno(EINVAL);
+            RETURN(EINVAL);
+            return EINVAL;
     }
 
     if (flags == TIMER_ABSTIME) {
@@ -39,8 +39,17 @@ clock_nanosleep(clockid_t clock_id, int flags, const struct timespec *request, s
         do {
             // Get current time with requested clock
             if (clock_gettime(clock_id, &ts_now) != 0) {
-                RETURN(-1);
-                return -1;
+                int error = errno;
+                RETURN(error);
+                return error;
+            }
+
+            // With TIMER_ABSTIME, return immediately if the deadline is
+            // at or before the current time.
+            if (request->tv_sec < ts_now.tv_sec ||
+                (request->tv_sec == ts_now.tv_sec && request->tv_nsec <= ts_now.tv_nsec)) {
+                RETURN(0);
+                return 0;
             }
 
             // Calculate relative timespec
@@ -51,28 +60,24 @@ clock_nanosleep(clockid_t clock_id, int flags, const struct timespec *request, s
                 ts_rel.tv_nsec += NSEC_PER_SEC;
             }
 
-            // Check if time already elapsed
-            if (ts_rel.tv_sec == 0 && ts_rel.tv_nsec == 0) {
-                RETURN(0);
-                return 0;
-            }
-
             // "The absolute clock_nanosleep() function has no effect on the
             // structure referenced by remain", so do not pass remain here
         } while (nanosleep(&ts_rel, NULL) == 0);
 
-        // If nanosleep failed or was interrupted by a signal,
-        // return so the caller can handle it appropriately
-        RETURN(-1);
-        return -1;
+        // Return the error reported by nanosleep.
+        int error = errno;
+        RETURN(error);
+        return error;
     } else if (flags == 0) {
         int result = nanosleep(request, remain);
+        if (result == -1)
+            result = errno;
         RETURN(result);
         return result;
     } else {
         // Invalid flags
         __set_errno(EINVAL);
-        RETURN(-1);
-        return -1;
+        RETURN(EINVAL);
+        return EINVAL;
     }
 }

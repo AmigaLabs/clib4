@@ -39,10 +39,12 @@ recvfrom(int sockfd, void *buff, size_t len, int flags, struct sockaddr *from, s
     if (fd == NULL)
         goto out;
 
+    __thread_wait_f(__clib4, THREAD_WAITS);
     result = __recvfrom(fd->fd_Socket, buff, len, flags, from, fromlen);
 
 out:
 
+    __thread_waited_f(__clib4);
     __check_abort_f(__clib4);
 
     RETURN(result);

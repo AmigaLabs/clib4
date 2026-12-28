@@ -40,8 +40,6 @@
 int
 pthread_setname_np(pthread_t thread, const char *name) {
     ThreadInfo *inf;
-    char *currentname;
-    size_t namelen;
 
     if (name == NULL)
         return ERANGE;
@@ -51,17 +49,18 @@ pthread_setname_np(pthread_t thread, const char *name) {
     if (inf == NULL)
         return ERANGE;
 
-    currentname = GetNodeName(inf->task);
-
-    if (inf->parent == NULL)
-        namelen = strlen(currentname) + 1;
-    else
-        namelen = NAMELEN;
-
-    if (strlen(name) + 1 > namelen)
+    /* Up to NAMELEN - 1 bytes on every thread, the main one included */
+    if (strlen(name) + 1 > NAMELEN)
         return ERANGE;
 
-    strncpy(currentname, name, namelen);
+    /* The name is kept in the thread's own buffer. A thread started by
+     * pthread_create() also shows it as its task's name, whose buffer was
+     * made NAMELEN bytes long for this; the main thread's task name belongs
+     * to the program's process and is left alone. */
+    strncpy(inf->name, name, NAMELEN);
+
+    if (inf->parent != NULL)
+        strncpy(GetNodeName(inf->task), name, NAMELEN);
 
     return 0;
 }

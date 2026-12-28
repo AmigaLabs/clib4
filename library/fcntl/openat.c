@@ -67,24 +67,35 @@ openat(int fd, const char *filename, int flags, ...) {
             goto out;
         }
 
-        /* Create file name */
-        char filename_complete[MAXPATHLEN + 1] = {0};
+        /* The full name of the directory the descriptor holds a lock on,
+           and the name given below it. The name open() was given for the
+           directory does not matter any more: its string can be gone, and
+           a relative one means something else after chdir(). It starts with
+           the device's name, as two volumes can have the same one. */
+        char filename_complete[MAXPATHLEN + 1];
+        size_t length;
+        BOOL named;
 
         __fd_lock(fd1);
-
-        char *fn = (char *) fd1->fd_Aux;
-        /* Create the filename to open based on directory and filename
-         * Check if we are accessing a directory that ends with :
-         * If so don't add a / in the file name
-        */
-        if (fn[strlen(fn) - 1] == ':')
-            snprintf(filename_complete, MAXPATHLEN, "%s%s", fn, filename);
-        else
-            snprintf(filename_complete, MAXPATHLEN, "%s/%s", fn, filename);
-
+        named = DevNameFromLock(__resolve_fd_file(fd1), filename_complete, sizeof(filename_complete), DN_FULLPATH);
         __fd_unlock(fd1);
 
-        // Do something with open in fd directory
+        if (!named) {
+            __set_errno(__translate_io_error_to_errno(IoErr()));
+            goto out;
+        }
+
+        length = strlen(filename_complete);
+        if (length + 1 + strlen(filename) >= sizeof(filename_complete)) {
+            __set_errno(ENAMETOOLONG);
+            goto out;
+        }
+
+        /* No '/' after the ':' of a volume */
+        if (length > 0 && filename_complete[length - 1] != ':')
+            filename_complete[length++] = '/';
+        strcpy(filename_complete + length, filename);
+
         result = open(filename_complete, flags, mode);
     }
 out:

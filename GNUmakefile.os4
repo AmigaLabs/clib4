@@ -8,7 +8,7 @@
 ##############################################################################
 
 .PHONY : all prepare all-targets all-libs clean \
-	gitver version compile-tests install release dpkg
+	gitver version compile-tests classic-abi install release dpkg
 
 # Determines the Amiga SDK version that CLIB4 is being built with and
 # will only be relevant when building CLIB4 during the building of a
@@ -34,7 +34,21 @@ UNAME := $(shell uname)
 
 INSTALL_PREFIX ?= /usr/ppc-amigaos/SDK/clib4
 
+# ARiAOS4 builds (-DARIAOS4): always for ARM and AArch64, and for PowerPC with ARIAOS4=1.
+# They use the ARiAOS4 kernel's own interface (execext), for what closes a program from
+# outside (shared_library/reap.c). A stock AmigaOS 4 build needs neither.
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
+ARIAOS4 := 1
+endif
+ifeq ($(ARIAOS4),1)
+EXECEXT_INCLUDE ?= $(abspath ../../rom/kernel/include)
+ifeq ($(wildcard $(EXECEXT_INCLUDE)/execext/execext.h),)
+$(error ARIAOS4=1 needs the ARiAOS4 kernel headers: set EXECEXT_INCLUDE (no execext/execext.h in $(EXECEXT_INCLUDE)))
+endif
+endif
+
 CC := ppc-amigaos-gcc
+CXX := ppc-amigaos-g++
 AR := ppc-amigaos-ar -q
 LD := ppc-amigaos-ld
 RANLIB := ppc-amigaos-ranlib
@@ -43,6 +57,34 @@ RANLIB := ppc-amigaos-ranlib
 HOST_CXX := g++
 SDK_INCLUDE ?= $(abspath $(addsuffix ../ppc-amigaos/SDK/include/,$(dir $(shell which $(word 1,$(CC))))))
 MAKELINK := ln -s
+
+# ARM little-endian (pass TARGETARCH=arm): clib4.library and the stub libc.a for the
+# Raspberry Pi 2, built
+# from the same sources with the arm-amigaos cross toolchain. The SDK headers
+# are architecture neutral, so SDK_INCLUDE above serves both targets.
+ifeq ($(TARGETARCH),arm)
+CC     := arm-amigaos-gcc
+CXX    := arm-amigaos-g++
+AR     := arm-amigaos-ar -q
+LD     := arm-amigaos-ld
+RANLIB := arm-amigaos-ranlib
+STRIP  := arm-amigaos-strip
+endif
+# AArch64 (TARGETARCH=arm64, Raspberry Pi 5): the same library for AArch64 with
+# 32-bit pointers (-mabi=ilp32), from the aarch64-amigaos cross toolchain.
+ifeq ($(TARGETARCH),arm64)
+CC     := aarch64-amigaos-gcc
+CXX    := aarch64-amigaos-g++
+AR     := aarch64-amigaos-ar -q
+LD     := aarch64-amigaos-ld
+RANLIB := aarch64-amigaos-ranlib
+STRIP  := aarch64-amigaos-strip
+# The OS4 SDK headers come from the PowerPC cross SDK, as for ARM; the AArch64
+# toolchain lives in a different prefix, so the path is found from ppc-amigaos-gcc.
+ifeq ($(origin SDK_INCLUDE),file)
+SDK_INCLUDE := $(abspath $(dir $(shell which ppc-amigaos-gcc))../ppc-amigaos/SDK/include)/
+endif
+endif
 
 # On AmigaOS use native commands
 ifeq ($(UNAME), AmigaOS)
@@ -135,28 +177,89 @@ OPTIMIZE := -O3 -mregnames
 STABS :=
 DLIBS :=
 
+# ARM little-endian (TARGETARCH=arm): clib4.library and the stub libc.a. A separate build tree
+# keeps every PowerPC object in build/ untouched. No -mregnames (PowerPC
+# assembler syntax), no -Werror until the ARM tree is warning clean, and the
+# install prefix is never the PowerPC SDK (it holds the installed crt objects).
+ifeq ($(TARGETARCH),arm)
+BUILD_DIR      := $(LIB_ROOT)/build/arm
+SHARED         := no
+STATIC         := yes
+ARCH_FLAGS     := -march=armv7-a -marm -mfloat-abi=soft -mno-unaligned-access -mtune=cortex-a7 -funwind-tables
+# One EHABI index entry per function, which the kernel reads to walk a stopped task's frames. The
+# entries name the personality routines, which nothing calls: defined here, so libgcc's own unwinder
+# stays out of the link.
+ARM_EXIDX_LD   := --no-merge-exidx-entries --defsym=__aeabi_unwind_cpp_pr0=0 --defsym=__aeabi_unwind_cpp_pr1=0 \
+                  --defsym=__aeabi_unwind_cpp_pr2=0
+# -Os: the library lives in LIBS:, and the 1 MB test volume has to hold it.
+OPTIMIZE       := -Os $(ARCH_FLAGS)
+OPTIONS        := $(filter-out -Wa%,$(OPTIONS))
+WARNINGS       := $(filter-out -Werror,$(WARNINGS))
+INSTALL_PREFIX := $(BUILD_DIR)/sdk
+# The compiler's own helpers (__aeabi_*): the ARM library is linked with ld -r, and
+# every symbol must resolve inside it, so libgcc goes in as an archive.
+ARM_LIBGCC     := $(shell $(CC) -print-libgcc-file-name)
+# The ExecBase layout must be the kernel's. exec/exectags.h packs two bytes (Node
+# is 14 bytes), so SysBase->MainInterface is at 632. The system PowerPC SDK does
+# not pack and would put it at 684: a libc built against it reads the wrong field
+# on the first call. The superproject's own SDK (src/sdk) is the packed one the
+# kernel and the modules use, so on ARM it comes ahead of every other include.
+SDKROOT        ?= $(abspath ../../sdk)
+INCLUDES       := -I$(SDKROOT)/include $(INCLUDES)
+endif
+
+# AArch64 (TARGETARCH=arm64): as ARM, in build/arm64. The library runs in tasks
+# only, so it uses the FP/SIMD registers (the kernel saves them per task). No
+# EHABI index on AArch64: frames are walked by the frame pointer. Strict
+# alignment as the rest of the system: a 2-packed structure is common here.
+ifeq ($(TARGETARCH),arm64)
+BUILD_DIR      := $(LIB_ROOT)/build/arm64
+SHARED         := no
+STATIC         := yes
+ARCH_FLAGS     := -mabi=ilp32 -march=armv8-a -mtune=cortex-a76 -mstrict-align -fno-omit-frame-pointer
+ARM_EXIDX_LD   :=
+OPTIMIZE       := -Os $(ARCH_FLAGS)
+OPTIONS        := $(filter-out -Wa%,$(OPTIONS))
+WARNINGS       := $(filter-out -Werror,$(WARNINGS))
+INSTALL_PREFIX := $(BUILD_DIR)/sdk
+ARM_LIBGCC     := $(shell $(CC) -print-libgcc-file-name)
+SDKROOT        ?= $(abspath ../../sdk)
+INCLUDES       := -I$(SDKROOT)/include $(INCLUDES)
+endif
+
 ifndef DEBUG
 	OPTIMIZE += $(STABS) -DNDEBUG
 else
-	OPTIMIZE += -gstabs -DDEBUG
+	OPTIMIZE += -g -DDEBUG
 	DLIBS += $(BUILD_DIR)/lib/libdebug.a
 endif
 
 
+ifeq ($(ARIAOS4),1)
+OPTIONS    += -DARIAOS4
+INCLUDES   += -idirafter $(EXECEXT_INCLUDE)
+endif
+
 CFLAGS     := $(WARNINGS) $(OPTIMIZE) $(OPTIONS) $(INCLUDES) -D__USE_INLINE__
 CFLAGS_N   := $(WARNINGS) $(OPTIMIZE) $(OPTIONS) $(INCLUDES)
 AFLAGS     := -Wa,-mregnames
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
+AFLAGS     := $(ARCH_FLAGS)
+endif
 
 ifdef USE_TEMPFILES
 	CFLAGS += -DUSE_TEMPFILES
 endif
 
+# SPEFLAGS select the SPE code generation.  C files built with flags of
+# their own add them too, so that they see __SPE__ like the rest of the library.
 ifdef SPE
 	CC := ppc-amigaos-gcc-6.4.0
 	AS := ppc-amigaos-as-6.4.0
 	CMATH := -mfpu=dp_lite
 	OUTPUT_LIB = $(BUILD_DIR)/lib/soft-float
-	CFLAGS := $(CFLAGS) -D__SPE__ -msoft-float -mspe -mtune=8540 -mcpu=8540 -mabi=spe -mfloat-gprs=double $(CMATH) -fno-inline-functions -fno-partial-inlining \
+	SPEFLAGS := -D__SPE__ -msoft-float -mspe -mtune=8540 -mcpu=8540 -mabi=spe -mfloat-gprs=double $(CMATH)
+	CFLAGS := $(CFLAGS) $(SPEFLAGS) -fno-inline-functions -fno-partial-inlining \
 				-fno-align-functions -fno-align-jumps -fno-align-loops -fno-align-labels -fno-inline-small-functions \
 				-fno-indirect-inlining -Wno-overflow -Wno-unused-but-set-variable -Wno-uninitialized #-Wdouble-promotion
 	AFLAGS := $(AFLAGS) -mvrsave -D__SPE__ -mspe -mtune=8540 -mcpu=8540 -mfloat-gprs=double $(CMATH) -Wno-overflow
@@ -253,6 +356,18 @@ all-targets: $(ALL_TARGETS)
 
 all-libs: $(LIBS)
 
+# The ARM build (make TARGETARCH=arm arm-clib4 arm-libc): clib4.library into
+# build/arm, and the stub libc.a and libm.a beside it with libpthread.a. Deliberately not part of
+# `all`: `all` runs gitver, which rewrites tracked version files, and it builds
+# the PowerPC shared library.
+# The start objects are part of the ARM build, so the clib4.library target gives them too.
+arm-clib4: prepare clib4.library $(OUTPUT_LIB)/crtbegin.o $(OUTPUT_LIB)/crtend.o
+
+arm-libc: prepare $(OUTPUT_LIB)/libc.a $(OUTPUT_LIB)/libm.a $(OUTPUT_LIB)/libpthread.a \
+	$(OUTPUT_LIB)/crtbegin.o $(OUTPUT_LIB)/crtend.o
+
+.PHONY: arm-clib4 arm-libc
+
 ##############################################################################
 
 # Delete all object files and libraries
@@ -297,12 +412,32 @@ version:
 
 # Shared clib4.library rules
 
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
+# ARM: a relocatable object, the form elf.library loads from LIBS: (the other ARM
+# libraries are built the same way). The loader takes no GOT, PLT or COPY
+# relocations, so the library is non-PIC, and it must be complete: an undefined
+# symbol fails the load. math.o is PowerPC double-double support, not needed here.
+clib4.library.debug: $(OUT_SHARED_LIB)/shared_library/clib4.o $(OBJ_C_LIB) $(OUTPUT_LIB)/crtend.o
+	$(VERBOSE)$(LD) -r $(ARM_EXIDX_LD) -o $(BUILD_DIR)/$@ $(OUT_SHARED_LIB)/shared_library/clib4.o $(OBJ_C_LIB) $(OUTPUT_LIB)/crtend.o --start-group $(ARM_LIBGCC) --end-group
+else
 clib4.library.debug: $(OUT_SHARED_LIB)/shared_library/clib4.o $(OUT_SHARED_LIB)/shared_library/math.o $(OBJ_C_LIB)
 	$(VERBOSE)$(CC) -o $(BUILD_DIR)/$@ $(CFLAGS) $(BUILD_DIR)/shared/shared_library/clib4.o $(BUILD_DIR)/shared/shared_library/math.o $(OBJ_C_LIB) $(OUTPUT_LIB)/crtend.o $(DLIBS) -Wl,-export-dynamic -Wl,--cref,-M,-Map=$(BUILD_DIR)/$@.map
+endif
 
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
+# ARM: only the debug sections go. The symbol table stays whole: the loader resolves the
+# relocations against it, a stack walk names local functions such as call_main by it, and
+# the ARM mapping symbols ($a/$d) in it prove the code holds no Thumb instructions.
+# (--strip-unneeded-rel-relocs, used on PowerPC, fails on this relocatable object with
+# binutils 2.23.)
+clib4.library: clib4.library.debug
+	cp $(BUILD_DIR)/$< $(BUILD_DIR)/$@
+	$(STRIP) --strip-debug -R .comment $(BUILD_DIR)/$@
+else
 clib4.library: clib4.library.debug
 	cp $(BUILD_DIR)/$< $(BUILD_DIR)/$@
 	$(STRIP) -R.comment -R.sdata2 --strip-unneeded-rel-relocs $(BUILD_DIR)/$@
+endif
 
 ##############################################################################
 
@@ -320,17 +455,25 @@ $(OUTPUT_LIB)/crt0.o : $(LIB_DIR)/crt0.S
 	$(VERBOSE)$(ASSEMBLE)
 	-$(COPY) $(OUTPUT_LIB)/crt0.o $(INSTALL_PREFIX)/lib/
 
-$(OUTPUT_LIB)/crtbegin.o : CFLAGS = $(STABS) $(OPTIONS) $(INCLUDES) -O0 -fno-aggressive-loop-optimizations
-$(OUTPUT_LIB)/crtbegin.o : $(LIB_DIR)/crtbegin.c
+# The start code: the PowerPC and ARM crtbegin both open clib4.library and call its
+# library_start(); the ARM one has no global register (arch/arm/crtbegin.c).
+ifneq ($(filter arm arm64,$(TARGETARCH)),)
+CRTBEGIN_SRC := $(LIB_DIR)/arch/arm/crtbegin.c
+else
+CRTBEGIN_SRC := $(LIB_DIR)/crtbegin.c
+endif
+
+$(OUTPUT_LIB)/crtbegin.o : CFLAGS = $(STABS) $(OPTIONS) $(INCLUDES) $(ARCH_FLAGS) $(SPEFLAGS) -O0 -fno-aggressive-loop-optimizations
+$(OUTPUT_LIB)/crtbegin.o : $(CRTBEGIN_SRC)
 	$(VERBOSE)$(COMPILE)
 	-$(COPY) $(OUTPUT_LIB)/crtbegin.o $(INSTALL_PREFIX)/lib/
 
-$(OUTPUT_LIB)/baserel/crtbegin.o: CFLAGS = $(STABS) $(OPTIONS) $(INCLUDES) -O0 -fno-aggressive-loop-optimizations
+$(OUTPUT_LIB)/baserel/crtbegin.o: CFLAGS = $(STABS) $(OPTIONS) $(INCLUDES) $(SPEFLAGS) -O0 -fno-aggressive-loop-optimizations
 $(OUTPUT_LIB)/baserel/crtbegin.o : $(LIB_DIR)/crtbegin.c
 	$(VERBOSE)$(COMPILE_BASEREL)
 	-$(COPY) $(OUTPUT_LIB)/baserel/crtbegin.o $(INSTALL_PREFIX)/lib/baserel/crtbegin.o
 
-$(OUTPUT_LIB)/crtend.o : CFLAGS = -O0 $(OPTIONS) $(INCLUDES) -fno-aggressive-loop-optimizations
+$(OUTPUT_LIB)/crtend.o : CFLAGS = -O0 $(OPTIONS) $(INCLUDES) $(ARCH_FLAGS) $(SPEFLAGS) -fno-aggressive-loop-optimizations
 $(OUTPUT_LIB)/crtend.o : $(LIB_DIR)/crtend.c
 	$(VERBOSE)$(COMPILE)
 	-$(COPY) $(OUTPUT_LIB)/crtend.o $(INSTALL_PREFIX)/lib/
@@ -407,10 +550,15 @@ $(VERBOSE)echo -e "\rAssembling SPE with regnames \033[0;33m[$(@D)]\033[0m \r\t\
 $(VERBOSE)$(CC) $(AFLAGS) -mregnames -DVRSAVE -o $@ -c $< $(LOG_COMMAND)
 endef
 
+# PatchForSPE replaces the stack frame allocation in the generated assembly
+# with code that aligns the stack, using r11, so the code it patches must not
+# keep anything there
+PATCHFORSPE_CFLAGS := -ffixed-r11
+
 define COMPILE_SPE
 $(VERBOSE)@$(MAKEDIR) $(@D)
 $(VERBOSE)echo -e "\rPreprocessing and compiling SPE \033[0;33m[$(@D)]\033[0m \r\t\t\t\t\t\t\t\t\t\t\t \033[0;31m$(@F)\033[0m"
-$(VERBOSE)$(CC) -c $(CFLAGS) -mno-regnames -MMD -MP -MF $(@:.o=.d) -MT $@ -S -o $@_in $< $(LOG_COMMAND)
+$(VERBOSE)$(CC) -c $(CFLAGS) $(PATCHFORSPE_CFLAGS) -mno-regnames -MMD -MP -MF $(@:.o=.d) -MT $@ -S -o $@_in $< $(LOG_COMMAND)
 $(VERBOSE)$(BUILD_DIR)/PatchForSPE $@_in $@.S >/dev/null
 $(VERBOSE)$(CC) $(CFLAGS) -c $@.S -o $@ $(LOG_COMMAND)
 $(VERBOSE)-$(DELETE) $@_in $@.S
@@ -419,7 +567,7 @@ endef
 define COMPILE_SHARED_SPE
 $(VERBOSE)@$(MAKEDIR) $(@D)
 $(VERBOSE)echo -e "\rPreprocessing and compiling SPE \033[0;33m[$(@D)]\033[0m \r\t\t\t\t\t\t\t\t\t\t\t \033[0;31m$(@F)\033[0m"
-$(VERBOSE)$(CC) -c $(PIC) -mabi=spe $(CFLAGS) -mno-regnames -MMD -MP -MF $(@:.o=.d) -MT $@ -S -o $@_in $< $(LOG_COMMAND)
+$(VERBOSE)$(CC) -c $(PIC) -mabi=spe $(CFLAGS) $(PATCHFORSPE_CFLAGS) -mno-regnames -MMD -MP -MF $(@:.o=.d) -MT $@ -S -o $@_in $< $(LOG_COMMAND)
 $(VERBOSE)$(BUILD_DIR)/PatchForSPE $@_in $@.S >/dev/null
 $(VERBOSE)$(CC) $(PIC) -mabi=spe $(CFLAGS) -c $@.S -o $@ $(LOG_COMMAND)
 $(VERBOSE)-$(DELETE) $@_in $@.S
@@ -448,7 +596,19 @@ ifdef SPE
 endif
 
 compile-tests:
-	+make -C $(LIB_ROOT)/test_programs; CC="$(CC)" CXX="$(CXX)" COPY="$(COPY)" DELETE="$(DELETE)" MAKEDIR="$(MAKEDIR)"
+	$(MAKE) -C "$(LIB_ROOT)/test_programs" CC="$(CC)" CXX="$(CXX)" COPY="$(COPY)" DELETE="$(DELETE)" MAKEDIR="$(MAKEDIR)"
+
+# Regenerate the classic ABI entry points of the SPE library from its
+# vector table (see library/shared_library/classic_abi.h).  Run it with
+# SPE=yes after adding functions to clib4_vectors.h.
+classic-abi:
+ifndef SPE
+	$(error classic-abi needs SPE=yes)
+endif
+	@$(MAKEDIR) $(BUILD_DIR)
+	$(CC) $(INCLUDES) $(OPTIONS) $(OPTIMIZE) $(SPEFLAGS) -O0 -fsyntax-only \
+		-aux-info $(BUILD_DIR)/clib4.aux $(LIB_DIR)/shared_library/clib4.c
+	python3 $(LIB_ROOT)/misc/gen_classic_abi.py $(LIB_DIR) $(BUILD_DIR)/clib4.aux
 
 install:
 	$(DELETE) $(INSTALL_PREFIX)/include/*

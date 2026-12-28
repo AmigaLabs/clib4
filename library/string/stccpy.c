@@ -11,6 +11,13 @@ stccpy(char *dest, const char *src, size_t n) {
     char *ptr = dest;
 
     ENTER();
+
+    // A zero capacity leaves the destination untouched.
+    if (n == 0) {
+        LEAVE();
+        return 0;
+    }
+
     SHOWSTRING(dest);
     SHOWSTRING(src);
     SHOWVALUE(n);

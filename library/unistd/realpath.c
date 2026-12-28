@@ -56,6 +56,17 @@ realpath(const char *path_name, char *buffer) {
 
         if (__translate_unix_to_amiga_path_name(&path_name, &path_name_nti) != 0)
             goto out;
+
+        /* The root directory, in which the volumes are directories, has no
+           lock of its own. Its name is "/". */
+        if (path_name_nti.is_root) {
+            SHOWMSG("this is the / directory");
+
+            strcpy(buffer, "/");
+
+            result = buffer;
+            goto out;
+        }
     }
 
     D(("trying to get a lock on '%s'", path_name));

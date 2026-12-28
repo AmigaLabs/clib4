@@ -8,8 +8,11 @@
 
 #include <sys/resource.h>
 
+/* AmigaOS has no limits that could be set for a program, so the only ones
+ * accepted are those that getrlimit() returns. */
 int
 setrlimit(int resource, const struct rlimit *rlp) {
+    struct rlimit now;
     int ret = -1;
 
     ENTER();
@@ -22,22 +25,18 @@ setrlimit(int resource, const struct rlimit *rlp) {
         goto out;
     }
 
-    switch (resource) {
-        case RLIM_VMEM:
-        case RLIM_CORE:
-        case RLIM_CPU:
-        case RLIM_DATA:
-        case RLIM_FSIZE:
-        case RLIM_NOFILE:
-        case RLIM_STACK: /* TODO: See if it might be possible to set the stacksize here. */
+    /* Fails with EINVAL for an unknown resource */
+    if (getrlimit(resource, &now) != 0)
+        goto out;
 
-            __set_errno(EPERM);
-            goto out;
+    if (rlp->rlim_cur > rlp->rlim_max) {
+        __set_errno(EINVAL);
+        goto out;
+    }
 
-        default:
-
-            __set_errno(EINVAL);
-            goto out;
+    if (rlp->rlim_cur != now.rlim_cur || rlp->rlim_max != now.rlim_max) {
+        __set_errno(EPERM);
+        goto out;
     }
 
     ret = 0;

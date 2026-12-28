@@ -8,7 +8,7 @@
 
 int
 pthread_attr_setinheritsched(pthread_attr_t *attr, int inherit) {
-    if (inherit > 1)
+    if (inherit != PTHREAD_INHERIT_SCHED && inherit != PTHREAD_EXPLICIT_SCHED)
         return EINVAL;
     attr->inheritsched = inherit;
     return 0;

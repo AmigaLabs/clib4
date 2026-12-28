@@ -8,6 +8,8 @@
 
 #include <time.h>
 
+#include "spawn_utils.h"
+
 int pipe2(int fd[2], int flags) {
     char pipe_name[1024] = {0};
     struct _clib4 *__clib4 = __CLIB4;
@@ -29,9 +31,9 @@ int pipe2(int fd[2], int flags) {
     Delete(pipe_name);
 #else
     if (flags & O_NONBLOCK)
-        snprintf(pipe_name, sizeof(pipe_name), "PIPE:%x%lx%lx/131072/0/NOBLOCK", __clib4->__pipenum++, (unsigned long) getpid(), (unsigned long) time(NULL));
+        snprintf(pipe_name, sizeof(pipe_name), "PIPE:%x.%lx.%lx/%d/1/NOBLOCK", __clib4->__pipenum++, (unsigned long) getpid(), (unsigned long) time(NULL), PIPE_CAPACITY);
     else
-        snprintf(pipe_name, sizeof(pipe_name), "PIPE:%x%lx%lx/131072/0", __clib4->__pipenum++, (unsigned long) getpid(), (unsigned long) time(NULL));
+        snprintf(pipe_name, sizeof(pipe_name), "PIPE:%x.%lx.%lx/%d/1", __clib4->__pipenum++, (unsigned long) getpid(), (unsigned long) time(NULL), PIPE_CAPACITY);
 #endif // USE_TEMPFILES
     ReleaseSemaphore(__clib4->__pipe_semaphore);
 
@@ -71,6 +73,13 @@ int pipe2(int fd[2], int flags) {
         SET_FLAG(fd1->fd_Flags, FDF_NON_BLOCKING);
         SET_FLAG(fd2->fd_Flags, FDF_NON_BLOCKING);
     }
+
+    /* One id for both ends: select()/poll() use it to find the writers */
+    uint32 pipe_id = __new_pipe_id();
+    if (fd1 != NULL)
+        fd1->fd_PipeId = pipe_id;
+    if (fd2 != NULL)
+        fd2->fd_PipeId = pipe_id;
     RETURN(0);
     return 0;
 }

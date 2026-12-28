@@ -49,7 +49,9 @@ pthread_rwlock_unlock(pthread_rwlock_t *lock) {
     //if (!SemaphoreIsMine(&lock->semaphore))
     // if no one has obtained the semaphore don't unlock the rwlock
     // this can be a leap of faith because we don't maintain a separate list of readers
-    if (((struct SignalSemaphore *)lock->semaphore)->ss_NestCount < 1)
+    // held exclusively the count is positive, held shared it is positive
+    // or negative depending on the system's exec: only 0 means free
+    if (((struct SignalSemaphore *)lock->semaphore)->ss_NestCount == 0)
         return EPERM;
 
     ReleaseSemaphore(lock->semaphore);

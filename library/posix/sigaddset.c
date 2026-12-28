@@ -23,6 +23,11 @@ sigaddset(sigset_t *set, int sig) {
         goto out;
     }
 
+    if (sig <= 0 || sig >= NSIG) {
+        __set_errno(EINVAL);
+        goto out;
+    }
+
     (*set) |= sigmask(sig);
 
     result = OK;

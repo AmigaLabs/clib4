@@ -28,8 +28,8 @@ __BEGIN_DECLS
 /* Monotonic system-wide clock, not adjusted for frequency scaling.  */
 #define CLOCK_MONOTONIC_RAW (clockid_t) 4
 
-#define CLOCK_PROCESS_CPUTIME_ID (clockid_t)2 /* Not used in clock_ functions yet */
-#define CLOCK_THREAD_CPUTIME_ID (clockid_t)3  /* Not used in clock_ functions yet */
+#define CLOCK_PROCESS_CPUTIME_ID (clockid_t)2 /* CPU time of the program */
+#define CLOCK_THREAD_CPUTIME_ID (clockid_t)3  /* CPU time of the calling thread */
 
 #define NSEC_PER_SEC 1000000000ull
 #define TIMER_ABSTIME 0x01
@@ -47,10 +47,8 @@ extern char **__get_tzname(void);
 #define _daylight (__get_daylight())
 #define _tzname   (__get_tzname())
 
-/* POSIX defines the external tzname being defined in time.h */
-#ifndef tzname
-#define tzname _tzname
-#endif
+/* POSIX: the names of the standard and the summer time zone, set by tzset() */
+extern char *tzname[2];
 
 struct tm {
     int tm_sec;   /* Number of seconds past the minute (0..59) */

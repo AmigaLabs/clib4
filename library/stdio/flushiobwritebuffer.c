@@ -40,6 +40,12 @@ __sflush(struct _clib4 *__clib4, struct iob *fp) {
         while (n > 0) {
             written = fp->_write(fp->_cookie, (const char *) p, (int) n);
             if (written <= 0) {
+                /* Keep only what was not written, so that the next flush
+                   does not send the first part again. */
+                if (p != fp->iob_Buffer) {
+                    memmove(fp->iob_Buffer, p, n);
+                    fp->iob_BufferWriteBytes = n;
+                }
                 SET_FLAG(fp->iob_Flags, IOBF_ERROR);
                 return EOF;
             }

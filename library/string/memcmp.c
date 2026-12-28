@@ -114,17 +114,17 @@ int
 memcmp(const void *ptr1, const void *ptr2, size_t len) {
     int result = 0;
 
-    assert(ptr1 != NULL && ptr2 != NULL);
+    assert(len == 0 || (ptr1 != NULL && ptr2 != NULL));
     assert((int) len >= 0);
 
+    /* A length of 0, or the same memory twice, compares equal; it is a
+       successful call and errno must not change (C11 7.5p3). */
     if (ptr1 != ptr2 && len > 0) {
         const char *m1 = ptr1;
         const char *m2 = ptr2;
 
         result = __memcmp(m1, m2, len);
-
-    } else
-        __set_errno(EFAULT);
+    }
 
     return (result);
 }

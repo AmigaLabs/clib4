@@ -69,10 +69,14 @@
 struct UnixSocket {
     int            port;
     struct fd     *fd;
+#ifdef ARIAOS4
+    struct _clib4 *owner;
+#endif
     char           name[PATH_MAX];
 };
 
 #define START_UX_LOCAL_PORTS 30000
+#define UX_BIND_TRIES 16
 #define UX_QUEUE 0xEA123
 
 /* Code value. */
@@ -148,28 +152,51 @@ extern int __send_r(struct _clib4 *__clib4, int sockfd, const void *buff, size_t
 
 #include <interfaces/bsdsocket.h>
 
-#define __socket(domain, type, protocol) __CLIB4->__ISocket->socket(domain , type , protocol)
-#define __bind(sock, name, namelen) __CLIB4->__ISocket->bind(sock , name , namelen)
-#define __listen(sock, backlog) __CLIB4->__ISocket->listen(sock , backlog)
-#define __accept(sock, addr, addrlen) __CLIB4->__ISocket->accept(sock , addr , addrlen)
-#define __connect(sock, name, namelen) __CLIB4->__ISocket->connect(sock , name , namelen)
-#define __sendto(sock, buf, len, flags, to, tolen) __CLIB4->__ISocket->sendto(sock , buf , len , flags , to , tolen)
-#define __send(sock, buf, len, flags) __CLIB4->__ISocket->send(sock , buf , len , flags)
-#define __recvfrom(sock, buf, len, flags, addr, addrlen) __CLIB4->__ISocket->recvfrom(sock , buf , len , flags , addr , addrlen)
-#define __recv(sock, buf, len, flags) __CLIB4->__ISocket->recv(sock , buf , len , flags)
-#define __shutdown(sock, how) __CLIB4->__ISocket->shutdown(sock , how)
-#define __setsockopt(sock, level, optname, optval, optlen) __CLIB4->__ISocket->setsockopt(sock , level , optname , optval , optlen)
-#define __getsockopt(sock, level, optname, optval, optlen) __CLIB4->__ISocket->getsockopt(sock , level , optname , optval , optlen)
-#define __getsockname(sock, name, namelen) __CLIB4->__ISocket->getsockname(sock , name , namelen)
-#define __getpeername(sock, name, namelen) __CLIB4->__ISocket->getpeername(sock , name , namelen)
-#define __IoctlSocket(sock, req, argp) __CLIB4->__ISocket->IoctlSocket(sock , req , argp)
-#define __CloseSocket(sock) __CLIB4->__ISocket->CloseSocket(sock)
-#define __WaitSelect(nfds, read_fds, write_fds, except_fds, timeout, signals) __CLIB4->__ISocket->WaitSelect(nfds , read_fds , write_fds , except_fds , timeout , signals)
+/* bsdsocket.library's database functions (gethostbyname(), getservbyname(),
+   getservbyport(), getprotobyname(), getprotobynumber(), getnetbyname(),
+   getnetbyaddr()) keep their state and their result in the library base, and
+   all threads of a program share one base (SBTC_CAN_SHARE_LIBRARY_BASES).
+   Two tasks must not be in them at the same time: with Roadshow both can
+   wait for ever. Each call is made with socket_lock held. A caller that
+   reads the result must hold socket_lock (it nests) until it has copied what
+   it needs, because the next call from any thread overwrites it. */
+#define __SOCKET_DB_CALL(call) ({ \
+	struct _clib4 *__db_clib4 = __CLIB4; \
+	if (__db_clib4->socket_lock != NULL) \
+		ObtainSemaphore(__db_clib4->socket_lock); \
+	__typeof__(call) __db_result = (call); \
+	if (__db_clib4->socket_lock != NULL) \
+		ReleaseSemaphore(__db_clib4->socket_lock); \
+	__db_result; })
+
+/* A socket call that fails sets errno in the program's _errno (the socket
+ * base is shared), unless the stack calls our error hook (Roadshow): then
+ * copy it to the calling thread's own errno. */
+extern void __socket_errno_to_thread(void);
+#define __SOCKET_ERRNO(call) ({ __typeof__(call) __socket_result = (call); if (__socket_result < 0) __socket_errno_to_thread(); __socket_result; })
+
+#define __socket(domain, type, protocol) __SOCKET_ERRNO(__CLIB4->__ISocket->socket(domain , type , protocol))
+#define __bind(sock, name, namelen) __SOCKET_ERRNO(__CLIB4->__ISocket->bind(sock , name , namelen))
+#define __listen(sock, backlog) __SOCKET_ERRNO(__CLIB4->__ISocket->listen(sock , backlog))
+#define __accept(sock, addr, addrlen) __SOCKET_ERRNO(__CLIB4->__ISocket->accept(sock , addr , addrlen))
+#define __connect(sock, name, namelen) __SOCKET_ERRNO(__CLIB4->__ISocket->connect(sock , name , namelen))
+#define __sendto(sock, buf, len, flags, to, tolen) __SOCKET_ERRNO(__CLIB4->__ISocket->sendto(sock , buf , len , flags , to , tolen))
+#define __send(sock, buf, len, flags) __SOCKET_ERRNO(__CLIB4->__ISocket->send(sock , buf , len , flags))
+#define __recvfrom(sock, buf, len, flags, addr, addrlen) __SOCKET_ERRNO(__CLIB4->__ISocket->recvfrom(sock , buf , len , flags , addr , addrlen))
+#define __recv(sock, buf, len, flags) __SOCKET_ERRNO(__CLIB4->__ISocket->recv(sock , buf , len , flags))
+#define __shutdown(sock, how) __SOCKET_ERRNO(__CLIB4->__ISocket->shutdown(sock , how))
+#define __setsockopt(sock, level, optname, optval, optlen) __SOCKET_ERRNO(__CLIB4->__ISocket->setsockopt(sock , level , optname , optval , optlen))
+#define __getsockopt(sock, level, optname, optval, optlen) __SOCKET_ERRNO(__CLIB4->__ISocket->getsockopt(sock , level , optname , optval , optlen))
+#define __getsockname(sock, name, namelen) __SOCKET_ERRNO(__CLIB4->__ISocket->getsockname(sock , name , namelen))
+#define __getpeername(sock, name, namelen) __SOCKET_ERRNO(__CLIB4->__ISocket->getpeername(sock , name , namelen))
+#define __IoctlSocket(sock, req, argp) __SOCKET_ERRNO(__CLIB4->__ISocket->IoctlSocket(sock , req , argp))
+#define __CloseSocket(sock) __SOCKET_ERRNO(__CLIB4->__ISocket->CloseSocket(sock))
+#define __WaitSelect(nfds, read_fds, write_fds, except_fds, timeout, signals) __SOCKET_ERRNO(__CLIB4->__ISocket->WaitSelect(nfds , read_fds , write_fds , except_fds , timeout , signals))
 #define __SetSocketSignals(int_mask, io_mask, urgent_mask) __CLIB4->__ISocket->SetSocketSignals(int_mask , io_mask , urgent_mask)
 #define __getdtablesize() __CLIB4->__ISocket->getdtablesize()
-#define __ObtainSocket(id, domain, type, protocol) __CLIB4->__ISocket->ObtainSocket(id , domain , type , protocol)
-#define __ReleaseSocket(sock, id) __CLIB4->__ISocket->ReleaseSocket(sock , id)
-#define __ReleaseCopyOfSocket(sock, id) __CLIB4->__ISocket->ReleaseCopyOfSocket(sock , id)
+#define __ObtainSocket(id, domain, type, protocol) __SOCKET_ERRNO(__CLIB4->__ISocket->ObtainSocket(id , domain , type , protocol))
+#define __ReleaseSocket(sock, id) __SOCKET_ERRNO(__CLIB4->__ISocket->ReleaseSocket(sock , id))
+#define __ReleaseCopyOfSocket(sock, id) __SOCKET_ERRNO(__CLIB4->__ISocket->ReleaseCopyOfSocket(sock , id))
 #define __Errno() __CLIB4->__ISocket->Errno()
 #define __SetErrnoPtr(errno_ptr, size) __CLIB4->__ISocket->SetErrnoPtr(errno_ptr , size)
 //#define __Inet_NtoA(ip) __CLIB4->__ISocket->Inet_NtoA(ip)
@@ -179,20 +206,23 @@ extern int __send_r(struct _clib4 *__clib4, int sockfd, const void *buff, size_t
 //#define __Inet_NetOf(in) __CLIB4->__ISocket->Inet_NetOf(in)
 //#define __Inet_MakeAddr(net, host) __CLIB4->__ISocket->Inet_MakeAddr(net , host)
 //#define __inet_network(cp) __CLIB4->__ISocket->inet_network(cp)
-#define __gethostbyname(name) __CLIB4->__ISocket->gethostbyname(name)
+#define __gethostbyname(name) __SOCKET_DB_CALL(__CLIB4->__ISocket->gethostbyname(name))
 //#define __gethostbyaddr(addr, len, type) __CLIB4->__ISocket->gethostbyaddr(addr , len , type)
-#define __getnetbyname(name) __CLIB4->__ISocket->getnetbyname(name)
-#define __getnetbyaddr(net, type) __CLIB4->__ISocket->getnetbyaddr(net , type)
-#define __getservbyname(name, proto) __CLIB4->__ISocket->getservbyname(name , proto)
-#define __getservbyport(port, proto) __CLIB4->__ISocket->getservbyport(port , proto)
-#define __getprotobyname(name) __CLIB4->__ISocket->getprotobyname(name)
-#define __getprotobynumber(proto) __CLIB4->__ISocket->getprotobynumber(proto)
+#define __getnetbyname(name) __SOCKET_DB_CALL(__CLIB4->__ISocket->getnetbyname(name))
+#define __getnetbyaddr(net, type) __SOCKET_DB_CALL(__CLIB4->__ISocket->getnetbyaddr(net , type))
+#define __getservbyname(name, proto) __SOCKET_DB_CALL(__CLIB4->__ISocket->getservbyname(name , proto))
+#define __getservbyport(port, proto) __SOCKET_DB_CALL(__CLIB4->__ISocket->getservbyport(port , proto))
+#define __getprotobyname(name) __SOCKET_DB_CALL(__CLIB4->__ISocket->getprotobyname(name))
+#define __getprotobynumber(proto) __SOCKET_DB_CALL(__CLIB4->__ISocket->getprotobynumber(proto))
 #define __vsyslog(pri, msg, args) __CLIB4->__ISocket->vsyslog(pri , msg , args)
 #define __syslog(pri, msg, tag1...) __CLIB4->__ISocket->syslog(pri , msg , ## tag1)
-#define __Dup2Socket(old_socket, new_socket) __CLIB4->__ISocket->Dup2Socket(old_socket , new_socket)
-#define __sendmsg(sock, msg, flags) __CLIB4->__ISocket->sendmsg(sock , msg , flags)
-#define __recvmsg(sock, msg, flags) __CLIB4->__ISocket->recvmsg(sock , msg , flags)
-#define __gethostname(name, namelen) __CLIB4->__ISocket->gethostname(name , namelen)
+#define __Dup2Socket(old_socket, new_socket) __SOCKET_ERRNO(__CLIB4->__ISocket->Dup2Socket(old_socket , new_socket))
+#define __sendmsg(sock, msg, flags) __SOCKET_ERRNO(__CLIB4->__ISocket->sendmsg(sock , msg , flags))
+#define __recvmsg(sock, msg, flags) __SOCKET_ERRNO(__CLIB4->__ISocket->recvmsg(sock , msg , flags))
+/* The stack's gethostname() waits for ever when two tasks are in it with the
+   same library base, which the threads share: one at a time, with the lock
+   that the database calls take. */
+#define __gethostname(name, namelen) __SOCKET_ERRNO(__SOCKET_DB_CALL(__CLIB4->__ISocket->gethostname(name , namelen)))
 #define __gethostid() __CLIB4->__ISocket->gethostid()
 #define __SocketBaseTagList(tags) __CLIB4->__ISocket->SocketBaseTagList(tags)
 #define __SocketBaseTags(tag1...) __CLIB4->__ISocket->SocketBaseTags(## tag1)

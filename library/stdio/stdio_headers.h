@@ -5,6 +5,22 @@
 #ifndef _STDIO_HEADERS_H
 #define _STDIO_HEADERS_H
 
+/*
+ * A va_list is tested against NULL only where it is a pointer (PowerPC). On
+ * AAPCS it is a structure, which cannot be compared with NULL, and a va_list
+ * handed to these routines is always present, so the test is dropped there.
+ * On PowerPC the macros expand to exactly the comparison they replace.
+ */
+#if defined(__arm__) || defined(__aarch64__)
+#define VA_LIST_IS_NULL(ap)     (0)
+#define VA_ASSERT_NOT_NULL(ap)  ((void)0)
+#else
+#define VA_LIST_IS_NULL(ap)     ((ap) == NULL)
+/* The argument is written without parentheses so assert() stringifies exactly
+ * "ap != NULL", as it always did: the PowerPC object is unchanged. */
+#define VA_ASSERT_NOT_NULL(ap)  assert(ap != NULL)
+#endif
+
 #ifndef EXEC_LIBRARIES_H
 #include <exec/libraries.h>
 #endif /* EXEC_LIBRARIES_H */
@@ -121,6 +137,17 @@ struct iob;
 
 /* And something for NIL: */
 #define ST_NIL (20060920)
+
+/* The protection bits that go with ST_CONSOLE and ST_NIL: read and write
+   for everyone, no execute. */
+#define DEVICE_PROTECTION (EXDF_NO_EXECUTE | EXDF_GRP_READ | EXDF_GRP_WRITE | EXDF_GRP_DELETE | \
+                           EXDF_OTR_READ | EXDF_OTR_WRITE | EXDF_OTR_DELETE)
+
+/* The protection bits stat() reports for a pipe (mode 0600) and for a
+   socket (mode 0777). */
+#define PIPE_PROTECTION (EXDF_NO_EXECUTE)
+#define SOCKET_PROTECTION (EXDF_GRP_READ | EXDF_GRP_WRITE | EXDF_GRP_DELETE | EXDF_GRP_EXECUTE | \
+                           EXDF_OTR_READ | EXDF_OTR_WRITE | EXDF_OTR_DELETE | EXDF_OTR_EXECUTE)
 
 /* File is an unix socket. */
 #define ST_USOCKET (140420236)
@@ -288,6 +315,14 @@ typedef void (*fd_cleanup_t)(struct _clib4 *__clib4, struct fd * fd);
 
 /****************************************************************************/
 
+/* How many child processes per pipe read end are remembered as writers */
+#define PIPE_WRITER_SLOTS 4
+
+/* What a pipe() holds: one PIPE: buffer of this size. A buffer count of 0 in
+ * the PIPE: name would mean "no limit": writes never block and never fail,
+ * and a writer that fills the pipe until it is full uses up all memory. */
+#define PIPE_CAPACITY 65536
+
 struct fd {
 	int							fd_Version;			/* Version number of this definition
 													   of the 'fd' data structure. */
@@ -317,6 +352,14 @@ struct fd {
 													   file descriptor; NULL for none */
 	void *						fd_Aux;				/* Auxilliary data for "special" files,
 													   e.g. termios support. */
+	struct FileLockNode *		fd_LockNode;		/* Record locking: this file's node in
+													   the global lock list, as found when
+													   the lock was set; only a hint */
+	uint32						fd_PipeId;			/* Both ends of a pipe() share this
+													   non-zero id; 0 for anything else */
+	uint32						fd_PipeWriterPids[PIPE_WRITER_SLOTS];	/* Pipe read end: children that were
+													   given the write end; lets select()
+													   and poll() see end-of-file */
 };
 
 /****************************************************************************/
@@ -385,6 +428,10 @@ extern int __vfprintf_r(struct _clib4 *__clib4, FILE *f, const char *format, va_
 extern int __fputs_r(struct _clib4 *__clib4, const char *s, FILE *stream);
 extern int __fputc_r(struct _clib4 *__clib4, int c, FILE *stream);
 extern size_t __fread_internal(void *ptr, size_t element_size, size_t count, FILE *stream);
+
+/* Wake the threads waiting in select()/poll() for input on this pipe()
+ * (fd_PipeId), after a write to it or the close of a write end. */
+extern void __pipe_ring(struct _clib4 *__clib4, uint32 pipe_id);
 
 #define __stdin_r(x)  (FILE *)((x)->__sf[0])
 #define __stdout_r(x) (FILE *)((x)->__sf[1])

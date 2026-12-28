@@ -6,6 +6,54 @@
 #include "unistd_headers.h"
 #endif /* _UNISTD_HEADERS_H */
 
+/*
+ * TRUE if 'name' (an AmigaDOS name) is an entry of the root directory of the
+ * RAM disk, or that directory itself. ram-handler (54.24 at least) crashes,
+ * and takes the RAM disk with it, when a hard link is made there, wherever
+ * the link points; in any other directory of the RAM disk it makes the link.
+ */
+static BOOL
+in_ram_disk_root(const char *name) {
+    char dir_name[PATH_MAX];
+    size_t len = strlen(name);
+    struct InfoData *info;
+    BPTR dir, parent;
+    BOOL result = FALSE;
+
+    if (len >= sizeof(dir_name))
+        return FALSE;
+
+    strcpy(dir_name, name);
+
+    /* "name/" is "name", but "name//" is the directory that holds it. */
+    if (len > 1 && dir_name[len - 1] == '/' && dir_name[len - 2] != '/' && dir_name[len - 2] != ':')
+        dir_name[len - 1] = '\0';
+
+    *(char *) FilePart((STRPTR) dir_name) = '\0';
+
+    /* An empty name locks the current directory. */
+    dir = Lock((STRPTR) dir_name, SHARED_LOCK);
+    if (dir == BZERO)
+        return FALSE;
+
+    parent = ParentDir(dir);
+    if (parent != BZERO) {
+        UnLock(parent);
+    } else {
+        info = AllocDosObject(DOS_INFODATA, NULL);
+        if (info != NULL) {
+            if (Info(dir, info))
+                result = (BOOL) (info->id_DiskType == ID_RAM_DISK);
+
+            FreeDosObject(DOS_INFODATA, info);
+        }
+    }
+
+    UnLock(dir);
+
+    return result;
+}
+
 int
 link(const char *existing_path, const char *new_path) {
     struct name_translation_info existing_path_name_nti;
@@ -58,6 +106,20 @@ link(const char *existing_path, const char *new_path) {
         SHOWMSG("that didn't work");
 
         __set_errno(__translate_access_io_error_to_errno(IoErr()));
+        goto out;
+    }
+
+    if (in_ram_disk_root(new_path)) {
+        BPTR new_path_lock = Lock((STRPTR) new_path, SHARED_LOCK);
+
+        SHOWMSG("no hard links in the root directory of the RAM disk");
+
+        if (new_path_lock != BZERO) {
+            UnLock(new_path_lock);
+            __set_errno(EEXIST);
+        } else {
+            __set_errno(EPERM);
+        }
         goto out;
     }
 

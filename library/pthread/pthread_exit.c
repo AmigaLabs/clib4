@@ -42,7 +42,7 @@ pthread_exit(void *value_ptr) {
     pthread_t thread = pthread_self();
 	CleanupHandler *handler;
     ThreadInfo *inf = GetThreadInfo(thread);
-	if (thread == 0) {
+	if (inf == &threads[0]) {
 		/* POSIX: pthread_exit from the main thread should terminate the calling
 		 * thread while allowing other threads to continue running, then perform
 		 * process cleanup equivalent to exit(). On AmigaOS we cannot detach the
@@ -65,9 +65,14 @@ pthread_exit(void *value_ptr) {
 	inf->status = THREAD_STATE_TERMINATING;
 	inf->ret = value_ptr;
 
+	if (inf->runs_nothing)
+		__pthread_release_stdio();
+
 	// execute the clean-up handlers
 	while ((handler = (CleanupHandler *)RemTail((struct List *)&inf->cleanup))) {
-		if (handler->routine)
+		/* Ended with all the others: a handler could wait for one of them
+		 * (POSIX: exit() runs none) */
+		if (handler->routine && !inf->runs_nothing)
 			handler->routine(handler->arg);
 		free(handler);
 	}

@@ -40,7 +40,9 @@ extern int toascii(int c);
 #define	_B	0200
 
 extern const char *__ctype_ptr;
-extern const char _ctype_[];  /* For backward compatibility.  */
+extern const char _ctype_[];  /* For backward compatibility: the C locale only.  */
+/* The calling program's class table in its LC_CTYPE (ctype_ptr.c) */
+extern const char *__get_ctype_table(void);
 
 #ifndef __cplusplus
 
@@ -57,10 +59,13 @@ extern const char _ctype_[];  /* For backward compatibility.  */
 #define iscntrl(c)	((__ctype_ptr)[(unsigned)(c)]&_C)
 
 #ifdef __GNUC__
+/* ASCII inline; other values by the function, which maps them in LC_CTYPE */
 # define toupper(c) \
-	__extension__ ({ int __x = (c); islower(__x) ? (__x - 'a' + 'A') : __x;})
+	__extension__ ({ int __x = (c); ((unsigned)__x <= 0x7f) ? \
+		(islower(__x) ? (__x - 'a' + 'A') : __x) : (toupper)(__x);})
 # define tolower(c) \
-	__extension__ ({ int __x = (c); isupper(__x) ? (__x - 'A' + 'a') : __x;})
+	__extension__ ({ int __x = (c); ((unsigned)__x <= 0x7f) ? \
+		(isupper(__x) ? (__x - 'A' + 'a') : __x) : (tolower)(__x);})
 #endif /* !__GNUC__ */
 
 #endif /* !__cplusplus */

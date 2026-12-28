@@ -29,28 +29,10 @@ __aio_create_helper_thread(pthread_t *threadp, void *(*tf)(void *), void *arg, s
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 
-    SHOWMSG("Obtaining aio lock");
-    ObtainSemaphore(__aio_lock);
+    /* The workers are detached pthreads, ended (cancelled and waited for) by
+       libpthread when the program exits like every other thread: nothing
+       needs to keep them. */
     int ret = pthread_create(threadp, &attr, tf, arg);
-    if (ret == 0) {
-        AioThread aioThread;
-        SHOWMSG("pthread created correctly");
-        ThreadInfo *inf = GetThreadInfo(*threadp);
-        if (inf == NULL) {
-            ReleaseSemaphore(__aio_lock);
-            pthread_attr_destroy(&attr);
-            return EINVAL;
-        }
-        aioThread.thread = inf->task;
-        aioThread.aiocbp = aiocbp;
-        aioThread.fileDes = aiocbp->aio_fildes;
-        D(("Adding AIO stream with filedes %ld", aiocbp->aio_fildes));
-
-        SHOWMSG("Adding pthread to list");
-        aio_threads->add(aio_threads, &aioThread);
-    }
-    SHOWMSG("Releasing aio lock");
-    ReleaseSemaphore(__aio_lock);
     pthread_attr_destroy(&attr);
     return ret;
 }
@@ -102,8 +84,11 @@ static struct aioinit optim = {
         0
 };
 
-/* Since the list is global we need a mutex protecting it.  */
-pthread_mutex_t __aio_requests_mutex; // = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
+/* Since the list is global we need a mutex protecting it. It is recursive,
+   as in glibc: lio_listio() holds it while __aio_enqueue_request() takes it
+   again, and a SIGEV_SIGNAL handler, which runs on the worker that holds it,
+   may call aio_error() and aio_return(). */
+pthread_mutex_t __aio_requests_mutex = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 
 /* When you add a request to the list and there are idle threads present,
    you signal this condition variable. When a thread finishes work, it waits
@@ -444,6 +429,14 @@ __aio_enqueue_request(aiocb_union *aiocbp, int operation) {
 }
 
 
+/* A worker cancelled in its idle wait (as every thread is at exit) has the
+   mutex back from the condition wait: it must not end holding it, or the
+   next worker to wake waits for it for ever. */
+static void
+release_requests_mutex(void *arg) {
+    pthread_mutex_unlock((pthread_mutex_t *) arg);
+}
+
 static void *
 handle_fildes_io(void *arg) {
     pthread_t self = pthread_self();
@@ -572,9 +565,11 @@ handle_fildes_io(void *arg) {
                 wakeup_time.tv_nsec -= 1000000000;
                 ++wakeup_time.tv_sec;
             }
+            pthread_cleanup_push(release_requests_mutex, &__aio_requests_mutex);
             pthread_cond_timedwait(&__aio_new_request_notification,
                                    &__aio_requests_mutex,
                                    &wakeup_time);
+            pthread_cleanup_pop(0);
             --idle_thread_count;
             runp = runlist;
         }

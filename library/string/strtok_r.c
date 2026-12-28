@@ -23,19 +23,15 @@ strtok_r(char *str, const char *separator_set, char **state_ptr) {
         goto out;
     }
 
-    last = (*state_ptr);
-
     /* Did we get called before? Restart at the last valid position. */
     if (str == NULL) {
-        str = last;
+        str = *state_ptr;
 
         /* However, we may have hit the end of the
            string already. */
         if (str == NULL)
             goto out;
     }
-
-    last = NULL;
 
     /* Skip the characters which count as
        separators. */

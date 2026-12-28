@@ -41,6 +41,9 @@ vsyslog(int priority, const char *message, va_list args) {
     pid = (__clib4->syslog_openlog_flags & LOG_PID) ? getpid() : 0;
     l = snprintf(buf, sizeof buf, "<%s>\t%s %n%s%s%.0d%s: ", prioritynames[priority].c_name, timebuf, &hlen, __clib4->syslog_ident, "[" + !pid, pid, "]" + !pid);
 
+#if defined(__aarch64__)
+    int l_head = l;
+#endif
     l2 = vsnprintf(buf + l, sizeof buf - l, message, args);
     if (l2 >= 0) {
         if ((size_t) l2 >= sizeof buf - l)
@@ -56,7 +59,23 @@ vsyslog(int priority, const char *message, va_list args) {
             /* The system log goes through bsdsocket.library: without a
              * TCP/IP stack there is nowhere to send it, so drop the line
              * instead of calling through a NULL interface. */
+#if defined(__aarch64__)
+            /* The socket interface carries the va_list as the APTR a PowerPC
+             * va_list is: the arguments one after another. An AAPCS64 va_list
+             * keeps them in register save areas instead, so the text already
+             * formatted goes across as one "%s" argument. */
+            {
+                ULONG text[1] = { (ULONG) (buf + l_head) };
+                __vsyslog(priority, (char *) "%s", (APTR) text);
+            }
+#elif defined(__arm__)
+            /* The socket interface carries the va_list as the APTR a PowerPC
+             * va_list is. On AAPCS the va_list is a structure whose one member is
+             * that pointer, so the member is what crosses the interface. */
+            __vsyslog(priority, (char *) message, *(APTR *) &args);
+#else
             __vsyslog(priority, (char *) message, args);
+#endif
         }
     }
     LEAVE();

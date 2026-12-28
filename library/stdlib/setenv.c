@@ -53,19 +53,24 @@ setenv(const char *original_name, const char *original_value, int overwrite) {
 	SHOWSTRING(original_value);
 	SHOWVALUE(overwrite);
 
-	assert(original_name != NULL || original_value != NULL);
+	/* POSIX: a name that is NULL, empty or has an '=' in it is EINVAL, and
+	   nothing changes (the name would be cut at the '=' and set another
+	   variable, or "" would add an entry "=value"). */
+	if (original_name == NULL || original_name[0] == '\0' || strchr(original_name, '=') != NULL) {
+		SHOWMSG("invalid name");
+		__set_errno_r(__clib4, EINVAL);
+		goto out;
+	}
 
-	if (original_name == NULL && original_value == NULL) {
-		SHOWMSG("invalid parameters");
+	if (original_value == NULL) {
+		SHOWMSG("invalid value");
 		__set_errno_r(__clib4, EFAULT);
 		goto out;
 	}
 
 	MutexObtain(__clib4->__environment_lock);
 
-	if (*value == '=') /* no `=' in value */
-		++value;
-
+	/* The value is stored as given: a leading '=' is part of it. */
 	l_value = strlen(value);
 	if ((C = getenv_r(__clib4, name, &offset))) {
 		/* find if already exists */

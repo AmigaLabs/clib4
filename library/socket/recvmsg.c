@@ -37,10 +37,12 @@ recvmsg(int sockfd, struct msghdr *msg, int flags) {
     if (fd == NULL)
         goto out;
 
+    __thread_wait_f(__clib4, THREAD_WAITS);
     result = __recvmsg(fd->fd_Socket, msg, flags);
 
 out:
 
+    __thread_waited_f(__clib4);
     __check_abort_f(__clib4);
 
     RETURN(result);

@@ -71,9 +71,11 @@ open_usergroup_library(struct _clib4 *__clib4) {
 		goto out;
 	}
 
-	/* Wire the library's errno variable to our local errno. */
+	/* The library writes its errno to one address for every task of the
+	   program. It is not any task's errno: the calls pass an error on to
+	   the calling task (usergroup_headers.h). */
 	tags[0].ti_Tag = UGT_ERRNOLPTR;
-	tags[0].ti_Data = (ULONG)&errno;
+	tags[0].ti_Data = (ULONG)&__clib4->__usergroup_errno;
 
 	tags[1].ti_Tag = TAG_END;
 
@@ -139,6 +141,52 @@ __ensure_usergroup_library(struct _clib4 *__clib4) {
 }
 
 /****************************************************************************/
+
+/* Before a usergroup.library call that may set errno: take usergroup_lock
+ * (a SignalSemaphore, so a task may nest calls) and clear the library's
+ * errno variable. */
+void
+__usergroup_call_begin(struct _clib4 *__clib4) {
+	if (__clib4->usergroup_lock != NULL)
+		ObtainSemaphore(__clib4->usergroup_lock);
+
+	__clib4->__usergroup_errno = 0;
+}
+
+/* After the call: read the library's errno variable, clear it again and
+ * release usergroup_lock. Returns the error, 0 if there is none. */
+LONG
+__usergroup_call_end(struct _clib4 *__clib4) {
+	LONG error = __clib4->__usergroup_errno;
+
+	__clib4->__usergroup_errno = 0;
+
+	if (__clib4->usergroup_lock != NULL)
+		ReleaseSemaphore(__clib4->usergroup_lock);
+
+	return error;
+}
+
+/* __usergroup_call_end(), then pass an error on to the calling task's
+ * errno, as the library did when it wrote errno itself. */
+void
+__usergroup_call_report(struct _clib4 *__clib4) {
+	LONG error = __usergroup_call_end(__clib4);
+
+	if (error != 0)
+		__set_errno(error);
+}
+
+/* After a call made without usergroup_lock (getpass()). */
+void
+__usergroup_call_report_unlocked(struct _clib4 *__clib4) {
+	LONG error = __clib4->__usergroup_errno;
+
+	if (error != 0) {
+		__clib4->__usergroup_errno = 0;
+		__set_errno(error);
+	}
+}
 
 void usergroup_init(void) {
     struct _clib4 *__clib4 = __CLIB4;

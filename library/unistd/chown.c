@@ -52,12 +52,12 @@ int chown(const char *path_name, uid_t owner, gid_t group) {
     /* A value of -1 for either the owner or the group ID means
        that what's currently being used should not be changed. */
     if (owner == (uid_t) - 1 || group == (gid_t) - 1) {
-        D_S(struct FileInfoBlock, fib);
-
         /* Try to find out which owner/group information
            is currently in use. */
         file_lock = Lock((STRPTR) path_name, SHARED_LOCK);
-        if (file_lock == BZERO || ExamineObjectTags(EX_LockInput, file_lock, TAG_DONE) == NULL) {
+        if (file_lock != BZERO)
+            status = ExamineObjectTags(EX_LockInput, file_lock, TAG_DONE);
+        if (file_lock == BZERO || status == NULL) {
             __set_errno(__translate_access_io_error_to_errno(IoErr()));
             goto out;
         }
@@ -67,13 +67,13 @@ int chown(const char *path_name, uid_t owner, gid_t group) {
 
         /* Replace the information that should not be changed. */
         if (owner == (uid_t) - 1)
-            owner = fib->fib_OwnerUID;
+            owner = status->OwnerUID;
 
         if (group == (gid_t) - 1)
-            group = fib->fib_OwnerGID;
+            group = status->OwnerGID;
 
         /* Is anything different at all? */
-        if (owner == fib->fib_OwnerUID && group == fib->fib_OwnerGID)
+        if (owner == status->OwnerUID && group == status->OwnerGID)
             owner_changed = FALSE;
     }
 
@@ -87,8 +87,11 @@ int chown(const char *path_name, uid_t owner, gid_t group) {
     if (owner_changed) {
         D(("changing owner of '%s'", path_name));
 
-        int32 ret = SetOwnerInfoTags(OI_StringNameInput, (STRPTR) path_name, OI_OwnerUID,
-                                     (LONG)((((ULONG) owner) << 16) | group), TAG_DONE);
+        /* The user and the group ID each have their own tag. */
+        int32 ret = SetOwnerInfoTags(OI_StringNameInput, (STRPTR) path_name,
+                                     OI_OwnerUID, (ULONG) owner,
+                                     OI_OwnerGID, (ULONG) group,
+                                     TAG_DONE);
         if (ret == DOSFALSE) {
             __set_errno(__translate_io_error_to_errno(IoErr()));
             goto out;

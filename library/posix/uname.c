@@ -9,7 +9,13 @@
 #endif /* _SOCKET_HEADERS_H */
 
 #define OSNAME "AmigaOS"
+#if defined(__aarch64__)
+#define ARCH "aarch64"
+#elif defined(__arm__)
+#define ARCH "arm"
+#else
 #define ARCH "ppc"
+#endif
 
 int
 uname(struct utsname *info) {

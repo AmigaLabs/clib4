@@ -75,7 +75,7 @@
 
 #define DS r10	//	duplicate of src register for speculative incementing
 
-#define PSZ r11	//	storage for page size constant
+#define PSZ r11	//	storage for page size constant (in QWs)
 
 #define RSV r12	//  	storage for VRSAVE register if used
 
@@ -145,10 +145,6 @@ vec_strcpy:
 	mr	DMS,SMD		// IU1 |dst - src| = src - dst
 Pos_value:
 	subf.	QBC,DST,ADD	// IU1 Bytes to even QW start of vect (min 32)
-	addi	ADD,SRC,PAGE_SIZE	// IU1 SRC addr in next 4K page (loads fault on
-					//     the SOURCE, so guard the source's page,
-					//     not the dest's -- else an unmapped page
-					//     just past src faults while dst is mid-page)
 	cmpi	cr7,0,DMS,MIN_VEC	// IU1 Check for min byte count separation
 
 	mtctr	QBC		// IU2 Init counter
@@ -163,7 +159,13 @@ Byte_loop:
 
 	beqlr	cr1		// return if found a null
 	
-	li	PSZ,PAGE_SIZE	// IU1 Constant for potential use in vector
+	li	PSZ,PAGE_SIZE/16	// IU1 QWs in a page, for potential use in vector
+	addi	ADD,SRC,PAGE_SIZE	// IU1 SRC addr in next 4K page (loads fault on
+					//     the SOURCE, so guard the source's page,
+					//     not the dest's -- else an unmapped page
+					//     just past src faults while dst is mid-page).
+					//     From the current SRC: the byte loop may have
+					//     left the page that the string began in
 	rlwinm	ADD,ADD,0,0,19	// IU1 First address in next 4K page
 	mr	DS,SRC		// IU1 Get current src addr
 	ble	cr7,Byte_loop	// do by bytes forever if < MIN_VEC separation
@@ -175,10 +177,9 @@ v_strcpy:
 	mfspr	RSV,VRSV	// IU2 Get current VRSAVE contents
 #endif
 	rlwinm	Rt,DS,0,0,27	// IU1 Align src down to QW first: lvx loads are
-				//     16-aligned (use DS&~15), so an unaligned
-				//     (rg-DS)/16 rounds to 0 and New_page_0 then
-				//     loads a whole page past the src page end
-	subf.	PBC,Rt,ADD	// IU1 QW-exact bytes from aligned src to its 4K
+				//     16-aligned (use DS&~15), so there is at
+				//     least one before the src page end
+	subf	PBC,Rt,ADD	// IU1 QW-exact bytes from aligned src to its 4K
 				//     page boundary (loads fault on SRC, not dest)
 
 #ifdef VRSAVE
@@ -196,7 +197,6 @@ v_strcpy:
 
 	lvsl	VP3,0,SRC		// LSU Create left permute vector
 	vxor	V0,V0,V0		// VIU Clear v0
-	ble	New_page_0	// b if next load will cross page boundary
 	mtctr	PBC		// IU2 Okay to load up to next page
 Page_0:
 
@@ -256,25 +256,27 @@ Final_0:	// Found a null in vector, load and store bytes to null instead
 #endif
 	blr
 
-New_page_0:	// Next load will be from new page; (ctr would have been <= zero)
-	mtctr	PSZ	// reinitialize counter
-	b	Page_0
-
+// The next load will be from a new page, which may only be read if the string
+// goes on there: not if a vector that is loaded, but not copied yet, has a null.
+// (One in front of the string, in the first vector, only ends in the byte loop.)
 New_page_1:	// Did VS0 contain any nulls?
 	vcmpequb.	VCN,V0,VS0		// VIU1 Check for null
-	bnl	cr6,Final_0	// b if found a null in this source vector
+	bne	cr6,Final_0	// b if found a null in this source vector
 	mtctr	PSZ	// reinitialize counter
 	b	Page_1
 
-New_page_2:	// Did VS1 contain any nulls?
-	vcmpequb.	VCN,V0,VS1		// VIU1 Check for null
-	bnl	cr6,Final_0	// b if found a null in this source vector
+New_page_2:	// Did VS0 or VS1 contain any nulls?
+	vminub	VCN,VS0,VS1		// VIU1 Null where one of them is
+	vcmpequb.	VCN,V0,VCN		// VIU1 Check for null
+	bne	cr6,Final_0	// b if found a null in these source vectors
 	mtctr	PSZ	// reinitialize counter
 	b	Page_2
 	
-New_page_3:	// Did VS2 contain any nulls?
-	vcmpequb.	VCN,V0,VS2		// VIU1 Check for null
-	bnl	cr6,Final_0	// b if found a null in this source vector
+New_page_3:	// Did VS0, VS1 or VS2 contain any nulls?
+	vminub	VCN,VS0,VS1		// VIU1 Null where one of them is
+	vminub	VCN,VCN,VS2		// VIU1
+	vcmpequb.	VCN,V0,VCN		// VIU1 Check for null
+	bne	cr6,Final_0	// b if found a null in these source vectors
 	mtctr	PSZ	// reinitialize counter
 	b	Page_3
 

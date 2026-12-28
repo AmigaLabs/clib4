@@ -46,12 +46,13 @@ pthread_rwlock_wrlock(pthread_rwlock_t *lock) {
 
     // initialize static rwlocks
     if (SemaphoreIsInvalid(lock->semaphore))
-        pthread_rwlock_init(lock, NULL);
+        _pthread_rwlock_lazy_init(lock);
 
     if (SemaphoreIsMine(lock->semaphore))
         return EDEADLK;
 
-    ObtainSemaphore(lock->semaphore);
+    if (!AttemptSemaphore(lock->semaphore))
+        _pthread_obtain_sema((struct SignalSemaphore *) lock->semaphore, SM_EXCLUSIVE);
 
     return 0;
 }
