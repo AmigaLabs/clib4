@@ -31,6 +31,7 @@
 #endif /* _STRING_HEADERS_H */
 
 #include "locale/dcngettext.h"
+#include <sys/stat.h>
 #include <syslog.h>
 
 #include "debug.h"
@@ -172,7 +173,11 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
         .__file_lock_semaphore_name = "Advisory File Locking",
         .__command_line_ptr = NULL,
         /* SHM per-process tracking */
-        .__shm_tracking_count = 0
+        .__shm_tracking_count = 0,
+        .__umask_value = S_IWGRP | S_IWOTH,
+        /* X = 0, A = 0x5deece66d, C = 0xb */
+        .__rand48_state = {0, 0, 0, 0xe66d, 0xdeec, 0x5, 0xb},
+        .__flush_mode = -1
     };
 
     /* Initialize SHM tracking slots to -1 (unused) */

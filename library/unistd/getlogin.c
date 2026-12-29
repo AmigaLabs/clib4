@@ -7,6 +7,6 @@
 #endif /* _UNISTD_HEADERS_H */
 
 char *getlogin(void) {
-    static char username[LOGIN_NAME_MAX];
-    return getlogin_r(username, sizeof(username)) == 0 ? username : NULL;
+    char *username = __CLIB4->__getlogin_buf;
+    return getlogin_r(username, LOGIN_NAME_MAX) == 0 ? username : NULL;
 }

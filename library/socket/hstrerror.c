@@ -11,7 +11,7 @@ hstrerror(int error_number) {
     const char *result;
 
     if (error_number < 1 || error_number > 4) {
-        static char error_buffer[80];
+        char *error_buffer = __CLIB4->__hstrerror_buf;
         char number[30];
         char *s = number;
         int is_negative = 0;

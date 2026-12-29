@@ -2,4 +2,5 @@
 #include <macros.h> // HIDDEN
 
 HIDDEN uint64_t __rand48_step(unsigned short *xi, unsigned short *lc);
-extern HIDDEN unsigned short __seed48[7];
+/* X, A and C of the generator, of the calling program (struct _clib4) */
+#define __seed48 (__CLIB4->__rand48_state)

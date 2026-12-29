@@ -10,7 +10,9 @@
 #include "stdlib_headers.h"
 #endif /* _STDLIB_HEADERS_H */
 
-static struct hsearch_data htab; // TODO - Move to dos.h!
+/* hcreate()'s table, of the calling program (struct _clib4) */
+_Static_assert(sizeof(struct hsearch_data) <= sizeof(((struct _clib4 *) 0)->__hsearch_table), "struct hsearch_data");
+#define program_table ((struct hsearch_data *) __CLIB4->__hsearch_table)
 
 /* Default hash function, from search_hash_func.c */
 extern uint32_t (*__default_hash)(const void *, size_t);
@@ -152,17 +154,17 @@ ENTRY *
 hsearch(ENTRY item, ACTION action) {
     ENTRY *retval;
 
-    hsearch_r(item, action, &retval, &htab);
+    hsearch_r(item, action, &retval, program_table);
 
     return retval;
 }
 
 void
 hdestroy() {
-    hdestroy_r(&htab);
+    hdestroy_r(program_table);
 }
 
 int
 hcreate(size_t nel) {
-    return hcreate_r(nel, &htab);
+    return hcreate_r(nel, program_table);
 }

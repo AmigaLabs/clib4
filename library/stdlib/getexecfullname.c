@@ -11,7 +11,7 @@ getexecfullname(void) {
     ENTER();
     struct _clib4 *__clib4 = __CLIB4;
 
-    static char current_full_name[MAXPATHLEN];
+    char *current_full_name = __clib4->__execfullname_buf;
     char dir_name[MAXPATHLEN] = {0};
     BPTR dir_lock = BZERO;
 
@@ -37,7 +37,7 @@ getexecfullname(void) {
     size_t dir_len = strlen(dir_name);
     BOOL needs_separator = dir_len > 0 && dir_name[dir_len - 1] != ':' && dir_name[dir_len - 1] != '/';
 
-    snprintf(current_full_name, sizeof(current_full_name), "%s%s%s", dir_name, needs_separator ? "/" : "", base_name);
+    snprintf(current_full_name, sizeof(__clib4->__execfullname_buf), "%s%s%s", dir_name, needs_separator ? "/" : "", base_name);
 
     RETURN((const char *) current_full_name);
     return current_full_name;

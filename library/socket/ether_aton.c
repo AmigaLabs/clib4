@@ -8,6 +8,7 @@
 
 struct ether_addr *
 ether_aton(const char *x) {
-    static struct ether_addr a;
-    return ether_aton_r(x, &a);
+    struct _clib4 *__clib4 = __CLIB4;
+    _Static_assert(sizeof(struct ether_addr) <= sizeof(__clib4->__ether_aton_buf), "struct ether_addr");
+    return ether_aton_r(x, (struct ether_addr *) __clib4->__ether_aton_buf);
 }

@@ -38,11 +38,6 @@ nl_langinfo(nl_item item) {
 
     const char *ret = NULL;
     char *cs;
-    static char *cset = NULL;
-    /* Static buffers for synthesized YESEXPR/NOEXPR/CRNCYSTR strings */
-    static char yesexpr_buf[8];
-    static char noexpr_buf[8];
-    static char crncystr_buf[16];
 
     switch (item) {
         /* CODESET: extract charset name from _current_locale string.
@@ -59,15 +54,16 @@ nl_langinfo(nl_item item) {
                     ret = cs + 1;
                     if (strncmp(ret, "ISO_", 4) == 0) {
                         int slen = strlen(ret);
-                        char *tmp = realloc(cset, slen);
+                        char *tmp = realloc(__clib4->__langinfo_codeset, slen);
 
                         if (tmp != NULL) {
-                            cset = tmp;
-                            strcpy(cset, "ISO");
-                            strcat(cset, ret + 4);
-                            ret = cset;
+                            __clib4->__langinfo_codeset = tmp;
+                            strcpy(__clib4->__langinfo_codeset, "ISO");
+                            strcat(__clib4->__langinfo_codeset, ret + 4);
+                            ret = __clib4->__langinfo_codeset;
                         } else {
-                            free(cset);
+                            free(__clib4->__langinfo_codeset);
+                            __clib4->__langinfo_codeset = NULL;
                             ret = "";
                         }
                     } else if (strcmp(ret, "EUC") == 0) {
@@ -181,32 +177,32 @@ nl_langinfo(nl_item item) {
                 const char *yes = (const char *) GetLocaleStr(
                     __clib4->__default_locale, YESSTR);
                 if (yes != NULL && yes[0] != '\0')
-                    snprintf(yesexpr_buf, sizeof(yesexpr_buf),
+                    snprintf(__clib4->__langinfo_yesexpr, sizeof(__clib4->__langinfo_yesexpr),
                              "^[%c%c]", yes[0],
                              (yes[0] >= 'a' && yes[0] <= 'z') ?
                                  yes[0] - 32 : yes[0] + 32);
                 else
-                    strcpy(yesexpr_buf, "^[yY]");
+                    strcpy(__clib4->__langinfo_yesexpr, "^[yY]");
             } else {
-                strcpy(yesexpr_buf, "^[yY]");
+                strcpy(__clib4->__langinfo_yesexpr, "^[yY]");
             }
-            ret = yesexpr_buf;
+            ret = __clib4->__langinfo_yesexpr;
             break;
         case NOEXPR:
             if (__clib4->__default_locale != NULL && ILocale != NULL) {
                 const char *no = (const char *) GetLocaleStr(
                     __clib4->__default_locale, NOSTR);
                 if (no != NULL && no[0] != '\0')
-                    snprintf(noexpr_buf, sizeof(noexpr_buf),
+                    snprintf(__clib4->__langinfo_noexpr, sizeof(__clib4->__langinfo_noexpr),
                              "^[%c%c]", no[0],
                              (no[0] >= 'a' && no[0] <= 'z') ?
                                  no[0] - 32 : no[0] + 32);
                 else
-                    strcpy(noexpr_buf, "^[nN]");
+                    strcpy(__clib4->__langinfo_noexpr, "^[nN]");
             } else {
-                strcpy(noexpr_buf, "^[nN]");
+                strcpy(__clib4->__langinfo_noexpr, "^[nN]");
             }
-            ret = noexpr_buf;
+            ret = __clib4->__langinfo_noexpr;
             break;
 
         /* CRNCYSTR: currency symbol prefixed with '-' if it precedes
@@ -219,9 +215,9 @@ nl_langinfo(nl_item item) {
                     __clib4->__default_locale->loc_MonCS;
                 uint8 pos = __clib4->__default_locale->loc_MonPositiveCSPos;
                 if (sym != NULL && sym[0] != '\0') {
-                    snprintf(crncystr_buf, sizeof(crncystr_buf),
+                    snprintf(__clib4->__langinfo_crncystr, sizeof(__clib4->__langinfo_crncystr),
                              "%c%s", (pos == CSP_PRECEDES) ? '-' : '+', sym);
-                    ret = crncystr_buf;
+                    ret = __clib4->__langinfo_crncystr;
                 } else {
                     ret = "";
                 }

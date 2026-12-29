@@ -20,6 +20,5 @@ crypt(const char *key, const char *salt) {
      * purely to meet the public API requirements of the crypt_r
      * function; the implementation of crypt_r uses the object
      * purely as a char buffer. */
-    static char buf[128] = {0};
-    return crypt_r(key, salt, (struct crypt_data *) buf);
+    return crypt_r(key, salt, (struct crypt_data *) __CLIB4->__crypt_buf);
 }

@@ -8,10 +8,11 @@
 
 struct servent *
 getservbyport(int port, const char *proto) {
-    static struct servent se;
-    static long buf[32 / sizeof(long)];
+    struct _clib4 *__clib4 = __CLIB4;
+    _Static_assert(sizeof(struct servent) <= sizeof(__clib4->__servbyport), "struct servent");
     struct servent *res;
-    if (getservbyport_r(port, proto, &se, (void *) buf, sizeof buf, &res)) {
+    if (getservbyport_r(port, proto, (struct servent *) __clib4->__servbyport, (void *) __clib4->__servbyport_aliases,
+                        sizeof(__clib4->__servbyport_aliases), &res)) {
         /* if getservbyport_r has no results try to fall back to Roadshow __getservbyport
          * because Roadshow doesn't create any file in DEVS:Internet that can be used
          * by clib4 if DHCP is enabled
@@ -20,7 +21,7 @@ getservbyport(int port, const char *proto) {
             __set_errno(EFAULT);
             return NULL;
         }
-        else if (__ensure_socket_library(__CLIB4))
+        else if (__ensure_socket_library(__clib4))
             return __getservbyport(port, (char *) proto);
         else
             return NULL;

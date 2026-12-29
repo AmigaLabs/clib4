@@ -8,6 +8,5 @@
 
 char *
 ether_ntoa(const struct ether_addr *p_a) {
-    static char x[18];
-    return ether_ntoa_r(p_a, x);
+    return ether_ntoa_r(p_a, __CLIB4->__ether_ntoa_buf);
 }

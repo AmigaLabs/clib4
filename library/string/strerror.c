@@ -50,13 +50,13 @@ number_to_string(int number, char *string, size_t string_size) {
 
 char *
 strerror(int error_number) {
-    static char error_message[80];
+    char *error_message = __CLIB4->__strerror_buf;
 
     /* NOTE: We are making the assumption that if strerror_r() fails, it
              will fail only because the error code is unknown, and not
              because the size of the supplied buffer is too small. */
 
-    if (strerror_r(error_number, error_message, sizeof(error_message)) != 0) {
+    if (strerror_r(error_number, error_message, sizeof(__CLIB4->__strerror_buf)) != 0) {
         char number[20];
 
         number_to_string(error_number, number, sizeof(number));

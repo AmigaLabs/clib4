@@ -20,36 +20,34 @@
 
 #define ap_Buf ap_Buffer
 
-static size_t quote_vector_size;
-static UBYTE *quote_vector;
-
 int __wildcard_quote_parameter(unsigned int parameter) {
+    struct _clib4 *__clib4 = __CLIB4;
     size_t num_bytes;
     int result = ERROR;
 
     /* Can we mark this parameter as quoted or do we need more
        room in the buffer? */
     num_bytes = (parameter + 7) / 8;
-    if (num_bytes >= quote_vector_size) {
-        size_t new_quote_vector_size = quote_vector_size + 8;
+    if (num_bytes >= __clib4->__quote_vector_size) {
+        size_t new_quote_vector_size = __clib4->__quote_vector_size + 8;
         UBYTE *new_quote_vector;
 
         /* Allocate a larger buffer. */
-        new_quote_vector = realloc(quote_vector, new_quote_vector_size);
+        new_quote_vector = realloc(__clib4->__quote_vector, new_quote_vector_size);
         if (new_quote_vector == NULL)
             goto out;
 
         /* Set the bits in the new buffer portion to 0. */
-        memset(&new_quote_vector[quote_vector_size], 0, new_quote_vector_size - quote_vector_size);
+        memset(&new_quote_vector[__clib4->__quote_vector_size], 0, new_quote_vector_size - __clib4->__quote_vector_size);
 
-        quote_vector_size = new_quote_vector_size;
-        quote_vector = new_quote_vector;
+        __clib4->__quote_vector_size = new_quote_vector_size;
+        __clib4->__quote_vector = new_quote_vector;
     }
 
-    assert(quote_vector != NULL);
-    assert(num_bytes < quote_vector_size);
+    assert(__clib4->__quote_vector != NULL);
+    assert(num_bytes < __clib4->__quote_vector_size);
 
-    quote_vector[parameter / 8] |= 1 << (7 - (parameter % 8));
+    __clib4->__quote_vector[parameter / 8] |= 1 << (7 - (parameter % 8));
 
     result = OK;
 
@@ -69,10 +67,10 @@ void __wildcard_expand_exit(void) {
     }
 
     /* Free the wildcard-quote bit-vector allocated by __wildcard_quote_parameter(). */
-    if (quote_vector != NULL) {
-        free(quote_vector);
-        quote_vector = NULL;
-        quote_vector_size = 0;
+    if (__clib4->__quote_vector != NULL) {
+        free(__clib4->__quote_vector);
+        __clib4->__quote_vector = NULL;
+        __clib4->__quote_vector_size = 0;
     }
 
     LEAVE();
@@ -139,7 +137,7 @@ int __wildcard_expand_init(void) {
         match_made = FALSE;
 
         /* Check if the string is quoted. Quoted strings are never expanded. */
-        if (i > 0 && (quote_vector == NULL || (quote_vector[i / 8] & (1 << (7 - (i % 8)))) == 0)) {
+        if (i > 0 && (__clib4->__quote_vector == NULL || (__clib4->__quote_vector[i / 8] & (1 << (7 - (i % 8)))) == 0)) {
             size_t arg_len, star_count, j;
             char last_c;
             char *arg;
@@ -374,12 +372,12 @@ out:
     if (replacement_arg != NULL)
         __free_r(__clib4, replacement_arg);
 
-    if (quote_vector != NULL) {
-        __free_r(__clib4, quote_vector);
-        quote_vector = NULL;
+    if (__clib4->__quote_vector != NULL) {
+        __free_r(__clib4, __clib4->__quote_vector);
+        __clib4->__quote_vector = NULL;
     }
 
-    quote_vector_size = 0;
+    __clib4->__quote_vector_size = 0;
 
     return (error);
 }

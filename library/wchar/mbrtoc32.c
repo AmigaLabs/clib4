@@ -10,8 +10,7 @@
 
 size_t
 mbrtoc32(char32_t *pc32, const char *s, size_t n, mbstate_t *ps) {
-    static mbstate_t internal_state;
-    if (!ps) ps = &internal_state;
+    if (!ps) ps = &__CLIB4->__mbrtoc32_state;
     if (!s) return mbrtoc32(0, "", 1, ps);
     wchar_t wc;
     size_t ret = mbrtowc(&wc, s, n, ps);

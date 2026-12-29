@@ -2,6 +2,10 @@
  * $Id: libgen_dirname.c,v 1.8 2006-10-02 07:15:37 clib4devs Exp $
 */
 
+#ifndef _STDLIB_HEADERS_H
+#include "stdlib_headers.h"
+#endif /* _STDLIB_HEADERS_H */
+
 #include <string.h>
 #include <libgen.h>
 #include <stdio.h>
@@ -10,7 +14,7 @@
 
 char *
 dirname(const char *path) {
-    static char new_path[MAXPATHLEN];
+    char *new_path = __CLIB4->__dirname_buf;
     const char *str;
     char *result;
     size_t len;
@@ -62,8 +66,8 @@ dirname(const char *path) {
     /* Truncate the path name we can return. This function always returns
        a valid pointer rather than NULL because some software expects it
        to do so (I blame the specifications). */
-    if (len >= sizeof(new_path))
-        len = sizeof(new_path) - 1;
+    if (len >= sizeof(__CLIB4->__dirname_buf))
+        len = sizeof(__CLIB4->__dirname_buf) - 1;
 
     memcpy(new_path, str, len);
     new_path[len] = '\0';

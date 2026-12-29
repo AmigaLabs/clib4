@@ -6,14 +6,13 @@
 #include "stat_headers.h"
 #endif /* _STAT_HEADERS_H */
 
-mode_t __current_umask = S_IWGRP | S_IWOTH;
-
 #ifndef _USERGROUP_HEADERS_H
 #include "usergroup_headers.h"
 #endif /* _USERGROUP_HEADERS_H */
 
 mode_t
 umask(mode_t new_mask) {
+    struct _clib4 *__clib4 = __CLIB4;
     mode_t result;
 
     ENTER();
@@ -21,17 +20,17 @@ umask(mode_t new_mask) {
     SHOWVALUE(new_mask);
 
     /* usergroup.library holds the real mask, but we mirror it in
-     * __current_umask, so umask() keeps working without the library. */
-    if (__ensure_usergroup_library(__CLIB4)) {
+     * __clib4->__umask_value, so umask() keeps working without the library. */
+    if (__ensure_usergroup_library(__clib4)) {
         result = __getumask();
 
-        __current_umask = new_mask & (S_IRWXU | S_IRWXG | S_IRWXO);
+        __clib4->__umask_value = new_mask & (S_IRWXU | S_IRWXG | S_IRWXO);
 
-        __umask(__current_umask);
+        __umask(__clib4->__umask_value);
     } else {
-        result = __current_umask;
+        result = __clib4->__umask_value;
 
-        __current_umask = new_mask & (S_IRWXU | S_IRWXG | S_IRWXO);
+        __clib4->__umask_value = new_mask & (S_IRWXU | S_IRWXG | S_IRWXO);
     }
 
     RETURN(result);

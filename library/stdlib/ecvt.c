@@ -12,7 +12,7 @@
 
 char *
 ecvt(double x, int n, int *dp, int *sign) {
-    static char buf[16] = {0};
+    char *buf = __CLIB4->__ecvt_buf;
     char tmp[32] = {0};
     int i, j;
 

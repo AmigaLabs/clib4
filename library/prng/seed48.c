@@ -9,8 +9,8 @@
 
 unsigned short *
 seed48(unsigned short s[3]) {
-    static unsigned short p[3];
-    memcpy(p, __seed48, sizeof p);
-    memcpy(__seed48, s, sizeof p);
+    unsigned short *p = __CLIB4->__rand48_old;
+    memcpy(p, __seed48, 3 * sizeof *p);
+    memcpy(__seed48, s, 3 * sizeof *p);
     return p;
 }

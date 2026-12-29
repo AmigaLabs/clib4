@@ -16,6 +16,7 @@
 #include "include/setjmp.h"
 #include "include/time.h"
 #include "include/resolv.h"
+#include "include/locale.h"
 
 #include "wmem_allocator.h"
 
@@ -827,9 +828,50 @@ struct _clib4 {
      * set, so it belongs to the program and not to the library. */
     int __assertion_active;
     /* The message that abort() and an unhandled SIGINT, SIGTERM or SIGKILL
-     * print is out: once for each program. Kept last so that no existing
-     * field changes offset. */
+     * print is out: once for each program. */
     BOOL __termination_message_printed;
+    /* What functions keep from one call to the next, or return a pointer to.
+     * The library has one copy of its static data for all the programs that
+     * run, so none of this may be static: two programs would overwrite each
+     * other's results, and a new one would find what the last one left.
+     * The threads of a program share it, as POSIX allows for these. */
+    mode_t __umask_value;                  /* umask() */
+    char *__strtok_last;                   /* strtok() */
+    void *__hsearch_table[2];              /* hcreate(), hsearch(), hdestroy(): struct hsearch_data */
+    unsigned short __rand48_state[7];      /* drand48() and its family */
+    unsigned short __rand48_old[3];        /* seed48() */
+    unsigned int __c16rtomb_state;
+    mbstate_t __mbrtoc16_state;
+    mbstate_t __mbrtoc32_state;
+    int __flush_mode;                      /* __flush_all_files(), under stdio_lock */
+    char **__setenv_table;                 /* The table setenv() allocated last */
+    unsigned char *__quote_vector;         /* The quoted words of the command line */
+    size_t __quote_vector_size;
+    uint32_t __encrypt_key[2][16];         /* setkey(), encrypt(): struct expanded_key */
+    char *__langinfo_codeset;              /* nl_langinfo() */
+    char __langinfo_yesexpr[8];
+    char __langinfo_noexpr[8];
+    char __langinfo_crncystr[16];
+    struct lconv __lconv;                  /* localeconv() */
+    void *__servbyname[4];                 /* struct servent and its aliases */
+    char *__servbyname_aliases[2];
+    void *__servbyport[4];
+    long __servbyport_aliases[32 / sizeof(long)];
+    char __inet_ntoa_buf[16];
+    char __ether_ntoa_buf[18];
+    unsigned char __ether_aton_buf[6];
+    char __hstrerror_buf[80];
+    char __strerror_buf[80];
+    char __asctime_buf[40];
+    char __l64a_buf[7];
+    char __ecvt_buf[16];
+    char __crypt_buf[128];
+    char __tmpnam_buf[L_tmpnam];
+    char __getlogin_buf[LOGIN_NAME_MAX];
+    char __basename_buf[PATH_MAX];
+    char __dirname_buf[PATH_MAX];
+    /* Kept last so that no existing field changes offset. */
+    char __execfullname_buf[PATH_MAX];
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again

@@ -10,8 +10,7 @@
 
 size_t
 mbrtoc16(char16_t *pc16, const char *s, size_t n, mbstate_t *ps) {
-    static mbstate_t internal_state;
-    if (!ps) ps = &internal_state;
+    if (!ps) ps = &__CLIB4->__mbrtoc16_state;
 
     if (!s) return mbrtoc16(0, "", 1, ps);
 

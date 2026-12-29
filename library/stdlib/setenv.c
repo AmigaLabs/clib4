@@ -43,7 +43,6 @@ setenv(const char *original_name, const char *original_value, int overwrite) {
 	/* Only deal with a pointer to environ, to work around subtle bugs with shared
 		libraries and/or small data systems where the user declares his own 'environ'.  */
 	char ***p_environ = &environ;
-	static int alloced; /* if allocated space before */
 	register char *C;
 	int l_value, offset;
 
@@ -94,8 +93,8 @@ setenv(const char *original_name, const char *original_value, int overwrite) {
 		register char **P;
 		for (P = *p_environ, cnt = 0; *P; ++P, ++cnt)
 			;
-		if (alloced) {
-			/* just increase size */
+		if (*p_environ == __clib4->__setenv_table) {
+			/* our own table, just increase size */
 			*p_environ = (char**) realloc((char*) environ, (sizeof(char*) * (cnt + 2)));
 			if (!*p_environ) {
 				MutexRelease(__clib4->__environment_lock);
@@ -104,7 +103,8 @@ setenv(const char *original_name, const char *original_value, int overwrite) {
 		}
 		else {
 			/* get new space */
-			alloced = 1; /* copy old entries into it */
+			/* copy old entries into it: the one there is may be the
+			   program's own, which is not ours to resize */
 			P = (char**) malloc((sizeof(char*) * (cnt + 2)));
 			if (!P) {
 				MutexRelease(__clib4->__environment_lock);
@@ -113,6 +113,7 @@ setenv(const char *original_name, const char *original_value, int overwrite) {
 			bcopy((char*) *p_environ, (char*) P, cnt * sizeof(char*));
 			*p_environ = P;
 		}
+		__clib4->__setenv_table = *p_environ;
 		(*p_environ)[cnt + 1] = NULL;
 		offset = cnt;
 	}

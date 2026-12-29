@@ -9,13 +9,12 @@
 char *
 strtok(char *str, const char *separator_set)
 {
-	static char * last;
 
 	char * result;
 
 	ENTER();
 
-	result = strtok_r(str,separator_set,&last);
+	result = strtok_r(str,separator_set,&__CLIB4->__strtok_last);
 	
 	RETURN(result);
 	return(result);

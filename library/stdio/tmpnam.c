@@ -12,7 +12,8 @@
 
 char *
 tmpnam(char *buf) {
-    static char local_buffer[L_tmpnam];
+    /* One counter for all programs, so that two of them do not get the same
+     * name before either has made the file. */
     static unsigned long counter;
 
     APTR old_window_pointer;
@@ -28,14 +29,12 @@ tmpnam(char *buf) {
 
     /* If no user-supplied buffer is available, use the local one. */
     if (buf == NULL)
-        buf = local_buffer;
+        buf = __clib4->__tmpnam_buf;
 
     while (TRUE) {
         __check_abort_f(__clib4);
 
-        c = counter;
-
-        counter = (counter + 1) % TMP_MAX;
+        c = __atomic_fetch_add(&counter, 1, __ATOMIC_SEQ_CST) % TMP_MAX;
 
         /* Build another temporary file name, which begins with the
            letters 'tmp' followed by an octal number. */

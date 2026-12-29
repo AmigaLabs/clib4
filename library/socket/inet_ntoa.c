@@ -14,9 +14,9 @@ inet_ntoa(struct in_addr in) {
 
     SHOWVALUE(in.s_addr);
 
-    static char buf[16] = {0};
+    char *buf = __CLIB4->__inet_ntoa_buf;
     unsigned char *a = (void *)&in;
-    snprintf(buf, sizeof buf, "%d.%d.%d.%d", a[0], a[1], a[2], a[3]);
+    snprintf(buf, sizeof(__CLIB4->__inet_ntoa_buf), "%d.%d.%d.%d", a[0], a[1], a[2], a[3]);
     result = buf;
 
     SHOWSTRING(result);

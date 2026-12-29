@@ -9,13 +9,13 @@
 char *
 asctime(const struct tm *tm)
 {
-	static char buffer[40] = {0};
+	struct _clib4 *__clib4 = __CLIB4;
 
 	char * result;
 
 	ENTER();
 
-	result = __asctime_r(tm,buffer,sizeof(buffer));
+	result = __asctime_r(tm,__clib4->__asctime_buf,sizeof(__clib4->__asctime_buf));
 
 	RETURN(result);
 	return(result);

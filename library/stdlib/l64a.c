@@ -10,7 +10,7 @@ static const char digits[] =
 
 char *
 l64a(long x0) {
-    static char s[7];
+    char *s = __CLIB4->__l64a_buf;
     char *p;
     uint32_t x = x0;
     for (p = s; x; p++, x >>= 6)

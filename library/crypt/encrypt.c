@@ -12,7 +12,9 @@
 
 #include "crypt_des.h"
 
-static struct expanded_key __encrypt_key;
+/* setkey()'s key, of the calling program (struct _clib4) */
+_Static_assert(sizeof(struct expanded_key) == sizeof(((struct _clib4 *) 0)->__encrypt_key), "struct expanded_key");
+#define program_key ((struct expanded_key *) __CLIB4->__encrypt_key)
 
 void setkey(const char *key) {
     unsigned char bkey[8];
@@ -24,11 +26,11 @@ void setkey(const char *key) {
             bkey[i] |= (uint32_t)(*key & 1) << j;
     }
 
-    __des_setkey(bkey, &__encrypt_key);
+    __des_setkey(bkey, program_key);
 }
 
 void encrypt(char *block, int edflag) {
-    struct expanded_key decrypt_key, *key;
+    struct expanded_key decrypt_key, *key, *encrypt_key = program_key;
     uint32_t b[2];
     int i, j;
     char *p;
@@ -40,12 +42,12 @@ void encrypt(char *block, int edflag) {
             b[i] |= (uint32_t)(*p & 1) << j;
     }
 
-    key = &__encrypt_key;
+    key = encrypt_key;
     if (edflag) {
         key = &decrypt_key;
         for (i = 0; i < 16; i++) {
-            decrypt_key.l[i] = __encrypt_key.l[15 - i];
-            decrypt_key.r[i] = __encrypt_key.r[15 - i];
+            decrypt_key.l[i] = encrypt_key->l[15 - i];
+            decrypt_key.r[i] = encrypt_key->r[15 - i];
         }
     }
 

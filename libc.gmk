@@ -374,7 +374,6 @@ C_STAT := \
 
 C_STDIO := \
     prng/__rand48_step.o \
-    prng/__seed48.o \
     prng/drand48.o \
     prng/erand48.o \
     prng/getrandom.o \
