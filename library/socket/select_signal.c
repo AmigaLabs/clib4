@@ -811,6 +811,39 @@ select_check_abort(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *fil
     return handled;
 }
 
+/* Check select()'s arguments as POSIX requires: EINVAL for a negative nfds
+   or timeout, EBADF for a descriptor in any of the sets that is not open.
+   Returns 0, or -1 with errno set. An nfds above FD_SETSIZE is not refused: a
+   program may define its own FD_SETSIZE (<sys/select.h>), which is not known
+   here. */
+static int
+check_select_arguments(struct _clib4 *__clib4, int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, const struct timeval *timeout) {
+    int which_fd;
+
+    if (num_fds < 0) {
+        __set_errno_r(__clib4, EINVAL);
+        return -1;
+    }
+
+    if (timeout != NULL && (timeout->tv_sec < 0 || timeout->tv_usec < 0)) {
+        __set_errno_r(__clib4, EINVAL);
+        return -1;
+    }
+
+    for (which_fd = 0; which_fd < num_fds; which_fd++) {
+        if ((read_fds != NULL && FD_ISSET(which_fd, read_fds)) ||
+            (write_fds != NULL && FD_ISSET(which_fd, write_fds)) ||
+            (except_fds != NULL && FD_ISSET(which_fd, except_fds))) {
+            if (__get_file_descriptor(__clib4, which_fd) == NULL) {
+                __set_errno_r(__clib4, EBADF);
+                return -1;
+            }
+        }
+    }
+
+    return 0;
+}
+
 int
 __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, struct timeval *timeout, ULONG *signal_mask_ptr) {
     BOOL cancel_pending = FALSE;
@@ -868,6 +901,9 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
     } else {
         signal_mask = 0;
     }
+
+    if (check_select_arguments(__clib4, num_fds, read_fds, write_fds, except_fds, timeout) < 0)
+        goto out;
 
     /* Figure out the number of file and socket descriptors in use. */
     get_num_descriptors_used(__clib4, num_fds, &num_socket_used, &num_file_used);
@@ -1074,15 +1110,6 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                     break;
                 }
 
-                if (signal_mask_ptr) {
-                    ULONG signals = CheckSignal(*signal_mask_ptr);
-                    if (signals) {
-                        *signal_mask_ptr &= signals;
-                        result = 0;
-                        break;
-                    }
-                }
-
                 /* This tells WaitSelect() to poll the sockets for input. */
                 zero.tv_sec = 0;
                 zero.tv_usec = 0;
@@ -1104,11 +1131,6 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                         result = -1;
                         break;
                     }
-                }
-
-                if (0 == result && signal_mask_ptr) {
-                    *signal_mask_ptr = break_mask & ~__clib4->__break_signal_mask;
-                    break;
                 }
 
                 /* Stop if the return value from WaitSelect() is negative (timeout, abort or serious error). */
@@ -1253,7 +1275,12 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                     }
                 }
 
-                /* Did we receive a stop signal? */
+                /* Did we receive a stop signal? WaitSelect() may miss one
+                   when its timeout is zero, so look here, too. As below, the
+                   break signal must stay set. */
+                if (signal_mask != 0)
+                    break_mask |= signal_mask & SetSignal(0, signal_mask & ~__clib4->__break_signal_mask);
+
                 if (signal_mask_ptr != NULL && (break_mask & signal_mask) != 0) {
                     /* Leave the interesting signal mask bits set. */
                     (*signal_mask_ptr) = signal_mask & break_mask;
