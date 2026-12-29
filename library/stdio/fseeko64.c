@@ -12,6 +12,7 @@ _off64_t
 fseeko64(FILE *stream, _off64_t offset, int wherefrom) {
     struct iob *fp = (struct iob *) stream;
     struct _clib4 *__clib4 = __CLIB4;
+    int pushed_back;
 
     if (stream == NULL) {
         __set_errno_r(__clib4, EFAULT);
@@ -34,17 +35,15 @@ fseeko64(FILE *stream, _off64_t offset, int wherefrom) {
         return (_off64_t) -1;
     }
 
-    /* Discard ungetc pushback buffer. */
-    if (HASUB(fp)) {
-        FREEUB(__clib4, fp);
-        CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
-    }
+    /* After ungetc() the buffer no longer shows the file: the characters
+       pushed back are dropped with it, and the file is read again. */
+    pushed_back = FLAG_IS_SET(fp->iob_Flags, IOBF_UNGETC) || HASUB(fp);
 
     /* Clear EOF condition. */
     CLEAR_FLAG(fp->iob_Flags, IOBF_EOF_REACHED);
 
     /* Try to convert SEEK_SET into a buffer-relative SEEK_CUR. */
-    if (wherefrom == SEEK_SET && READABLE_BYTES(fp) > 0) {
+    if (!pushed_back && wherefrom == SEEK_SET && READABLE_BYTES(fp) > 0) {
         _off64_t curpos = ftello64(stream);
         if (curpos >= 0) {
             offset -= curpos;
@@ -53,17 +52,23 @@ fseeko64(FILE *stream, _off64_t offset, int wherefrom) {
     }
 
     /* Try buffer-relative adjustment for SEEK_CUR. */
-    if (wherefrom == SEEK_CUR && READABLE_BYTES(fp) > 0) {
+    if (wherefrom == SEEK_CUR && (READABLE_BYTES(fp) > 0 || HASUB(fp))) {
         int64_t unread = (int64_t) READABLE_BYTES(fp);
-        if ((offset >= 0 && offset <= unread) ||
-            (offset < 0 && (-offset) <= (int64_t) fp->iob_BufferPosition)) {
+        if (!pushed_back && ((offset >= 0 && offset <= unread) ||
+            (offset < 0 && (-offset) <= (int64_t) fp->iob_BufferPosition))) {
             fp->iob_BufferPosition += (int) offset;
             __funlockfile_r(__clib4, stream);
             return 0;
         }
         /* Adjust offset to account for unread buffered data. */
+        if (HASUB(fp))
+            unread += fp->_ub._size;
         offset -= unread;
     }
+
+    if (HASUB(fp))
+        FREEUB(__clib4, fp);
+    CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
 
     /* Flush write buffer if dirty. */
     if (fp->iob_BufferWriteBytes > 0) {

@@ -15,6 +15,7 @@ fseek(FILE *stream, long int offset, int wherefrom) {
     struct iob *fp = (struct iob *) stream;
     struct _clib4 *__clib4 = __CLIB4;
     int result = EOF;
+    int pushed_back;
     fpos_t pos;
 
     ENTER();
@@ -45,11 +46,9 @@ fseek(FILE *stream, long int offset, int wherefrom) {
             goto out;
     }
 
-    /* Discard any ungetc pushback buffer. */
-    if (HASUB(fp)) {
-        FREEUB(__clib4, fp);
-        CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
-    }
+    /* After ungetc() the buffer no longer shows the file: the characters
+       pushed back are dropped with it, and the file is read again. */
+    pushed_back = FLAG_IS_SET(fp->iob_Flags, IOBF_UNGETC) || HASUB(fp);
 
     /* Clear EOF condition. */
     CLEAR_FLAG(fp->iob_Flags, IOBF_EOF_REACHED);
@@ -60,7 +59,7 @@ fseek(FILE *stream, long int offset, int wherefrom) {
      *
      * For SEEK_SET, convert to SEEK_CUR relative to current position.
      */
-    if (wherefrom == SEEK_SET && READABLE_BYTES(fp) > 0) {
+    if (!pushed_back && wherefrom == SEEK_SET && READABLE_BYTES(fp) > 0) {
         long int current = ftell(stream);
         if (current >= 0) {
             offset -= current;
@@ -68,16 +67,22 @@ fseek(FILE *stream, long int offset, int wherefrom) {
         }
     }
 
-    if (wherefrom == SEEK_CUR && READABLE_BYTES(fp) > 0) {
+    if (wherefrom == SEEK_CUR && (READABLE_BYTES(fp) > 0 || HASUB(fp))) {
         long int unread = READABLE_BYTES(fp);
-        if (offset >= -((long int) fp->iob_BufferPosition) && offset < unread) {
+        if (!pushed_back && offset >= -((long int) fp->iob_BufferPosition) && offset < unread) {
             fp->iob_BufferPosition += offset;
             RETURN(OK);
             return OK;
         }
         /* Adjust offset to account for unread buffered data. */
+        if (HASUB(fp))
+            unread += fp->_ub._size;
         offset -= unread;
     }
+
+    if (HASUB(fp))
+        FREEUB(__clib4, fp);
+    CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
 
     /* Discard the read buffer. */
     fp->iob_BufferReadBytes = 0;

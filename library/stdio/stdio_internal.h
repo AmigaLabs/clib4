@@ -62,7 +62,7 @@ struct _glue {
 #define IOBF_OPT            (1<<16)    /* fseek optimization allowed (can seek within buffer) */
 #define IOBF_NOPT           (1<<17)    /* fseek optimization NOT allowed */
 #define IOBF_OFF            (1<<18)    /* _offset field is valid */
-#define IOBF_UNGETC         (1<<19)    /* Ungetc buffer is active */
+#define IOBF_UNGETC         (1<<19)    /* ungetc() changed the buffer: it no longer shows the file */
 
 /****************************************************************************/
 /*
@@ -163,6 +163,7 @@ extern int __swbuf(struct _clib4 *__clib4, int c, struct iob *fp);
 
 /* swsetup.c — prepare stream for writing */
 extern int __swsetup(struct _clib4 *__clib4, struct iob *fp);
+extern void __sreadsync(struct _clib4 *__clib4, struct iob *fp);
 
 /* fwalk.c — iterate all open streams */
 extern int _fwalk(struct _clib4 *__clib4, int (*func)(struct _clib4 *, struct iob *));

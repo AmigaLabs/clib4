@@ -32,6 +32,8 @@ __fflush_r(struct _clib4 *__clib4, FILE *stream) {
             return result;
         }
 
+        __sreadsync(__clib4, file);
+
         __funlockfile_r(__clib4, stream);
 
     } else {

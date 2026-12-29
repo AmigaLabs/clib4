@@ -40,6 +40,9 @@ fclose(FILE *stream) {
     if (__sflush(__clib4, file) != 0)
         result = EOF;
 
+    /* Leave the descriptor where the reading got to */
+    __sreadsync(__clib4, file);
+
     /* Close the underlying fd.
      * Prefer the new function pointer path; fall back to legacy iob_Action. */
     if (file->_close != NULL) {

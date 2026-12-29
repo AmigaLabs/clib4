@@ -105,6 +105,13 @@ __fread_internal(void *ptr, size_t element_size, size_t count, FILE *stream) {
         if (r == 0 && total_size >= (size_t)fp->iob_BufferSize
                     && fp->_read != NULL) {
             size_t remaining = total_size;
+
+            /* The buffer is behind the file from here on: forget it, so that
+               ungetc() and fseek() do not take it for the bytes just read. */
+            fp->iob_BufferPosition = 0;
+            fp->iob_BufferReadBytes = 0;
+            CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
+
             while (remaining > 0) {
                 ssize_t nr = fp->_read(fp->_cookie, (char *)data,
                                        (int)remaining);
@@ -136,32 +143,11 @@ __fread_internal(void *ptr, size_t element_size, size_t count, FILE *stream) {
 
     /*
      * Main read loop — newlib-inspired:
-     * 0. Drain ungetc pushback buffer first.
      * 1. Drain any buffered data.
      * 2. If remaining request is large (>= buffer size), bypass buffer
      *    and read directly into the user buffer via fp->_read().
      * 3. Otherwise, refill the buffer via __srefill() and copy.
      */
-
-    /* Drain ungetc buffer first. */
-    if (HASUB(fp) && fp->_ub._size > 0) {
-        size_t ub_avail = fp->_ub._size;
-        if (ub_avail > total_size)
-            ub_avail = total_size;
-        memcpy(data, fp->_ub._base, ub_avail);
-        data += ub_avail;
-        total_bytes_read += ub_avail;
-        total_size -= ub_avail;
-        fp->_ub._size -= ub_avail;
-        if (fp->_ub._size > 0) {
-            memmove(fp->_ub._base, fp->_ub._base + ub_avail, fp->_ub._size);
-        } else {
-            FREEUB(__clib4, fp);
-            CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
-        }
-        if (total_size == 0)
-            goto done;
-    }
 
     while (total_size > 0) {
         /* Copy from buffer if data is available */
@@ -178,9 +164,16 @@ __fread_internal(void *ptr, size_t element_size, size_t count, FILE *stream) {
                 break;
         }
 
-        /* Buffer is empty now. For large remaining reads, bypass the buffer. */
-        if (total_size >= (size_t) fp->iob_BufferSize && fp->_read != NULL) {
+        /* Buffer is empty now. For large remaining reads, bypass the buffer,
+           unless ungetc() left bytes behind it: __srefill() brings those. */
+        if (total_size >= (size_t) fp->iob_BufferSize && fp->_read != NULL && !HASUB(fp)) {
             ssize_t nr;
+
+            /* As in the fast path: the buffer no longer shows the file. */
+            fp->iob_BufferPosition = 0;
+            fp->iob_BufferReadBytes = 0;
+            CLEAR_FLAG(fp->iob_Flags, IOBF_UNGETC);
+
             while (total_size > 0) {
                 nr = fp->_read(fp->_cookie, (char *) data, (int) total_size);
                 if (nr <= 0) {
