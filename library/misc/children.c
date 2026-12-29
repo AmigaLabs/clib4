@@ -216,50 +216,61 @@ findSpawnedChildrenByGid(uint32 pid, uint32 gid) {
     return NULL;
 }
 
+/* This program's children, with the maps locked by the caller. The program is
+ * found by its uuid: on a pthread, GetPID() gives the pid of the thread. */
+static struct hashmap *
+ownSpawnedProcesses(struct Clib4Resource *res) {
+    const struct Clib4Node *node;
+    struct Clib4Node nodeKey;
+
+    if (__CLIB4->uuid == NULL)
+        return NULL;
+
+    memset(&nodeKey, 0, sizeof(nodeKey));
+    strncpy(nodeKey.uuid, __CLIB4->uuid, UUID4_LEN);
+    node = hashmap_get(res->children, &nodeKey);
+    return node != NULL ? node->spawnedProcesses : NULL;
+}
+
 pid_t
 findSpawnedChildrenPidByPipe(FILE *pipe) {
     struct Clib4Resource *res = (APTR) OpenResource(RESOURCE_NAME);
+    pid_t found = -1;
+
     if (res) {
-        uint32 me = GetPID(0, GPID_PROCESS);
-        size_t iter = 0;
-        void *item;
-        pid_t found = -1;
+        const struct Clib4Children *child;
+        struct hashmap *processes;
 
         ObtainSemaphore(&res->mapLock);
-        while (hashmap_iter(res->children, &iter, &item)) {
-            const struct Clib4Node *node = item;
-            struct Clib4Children *children;
-            if (node->pid == me) {
-                children = hashmap_scan_item(node->spawnedProcesses, pipeChildrenScan, &pipe);
-                if (children) {
-                    found = children->pid;
-                    break;
-                }
-            }
+        processes = ownSpawnedProcesses(res);
+        if (processes != NULL) {
+            child = hashmap_scan_item(processes, pipeChildrenScan, &pipe);
+            if (child != NULL)
+                found = child->pid;
         }
         ReleaseSemaphore(&res->mapLock);
-        return found;
     }
-    return -1;
+    return found;
 }
 
 void
 addSpawnedChildrenPipeHandle(uint32 pid, FILE *pipe) {
     struct Clib4Resource *res = (APTR) OpenResource(RESOURCE_NAME);
     if (res) {
-        uint32 me = GetPID(0, GPID_PROCESS);
-        size_t iter = 0;
-        void *item;
+        struct Clib4Children *child;
+        struct hashmap *processes;
 
         ObtainSemaphore(&res->mapLock);
-        while (hashmap_iter(res->children, &iter, &item)) {
-            const struct Clib4Node *node = item;
-            struct Clib4Children *children;
-            if (node->pid == me) {
-                children = hashmap_scan_item(node->spawnedProcesses, pidChildrenScan, &pid);
-                if (children) children->pipe = pipe;
-                break;
-            }
+        processes = ownSpawnedProcesses(res);
+        if (processes != NULL) {
+            /* A popen() stream that was closed with fclose() leaves its child
+               here, and the same FILE may be in use again now. */
+            while ((child = hashmap_scan_item(processes, pipeChildrenScan, &pipe)) != NULL)
+                child->pipe = NULL;
+
+            child = hashmap_scan_item(processes, pidChildrenScan, &pid);
+            if (child != NULL)
+                child->pipe = pipe;
         }
         ReleaseSemaphore(&res->mapLock);
     }

@@ -12,6 +12,7 @@
 
 #include "children.h"
 #include "spawn_utils.h"
+#include <fcntl.h>
 #include <sys/wait.h>
 
 int
@@ -44,13 +45,15 @@ pclose(FILE *stream) {
     SHOWMSG("Closing stream.");
     fclose(stream);
 
-    waitpid(pid, &status, 0);
+    /* Not a stream of popen(), or its child has been waited for already.
+       waitpid(-1) would take the status of any other child. */
+    if (pid == -1) {
+        __set_errno(ECHILD);
+        goto out;
+    }
 
-    /* ZZZ we actually could catch the program's termination code
-     * by passing an exit function address to SystemTags() below.
-     */
-    if(status != -1)
-        result = WEXITSTATUS(status);
+    if (waitpid(pid, &status, 0) == pid)
+        result = status;
 
 out:
 
@@ -71,7 +74,8 @@ popen(const char *command, const char *type) {
     int i;
 	uint32 ret;
     char *fd_inherit = NULL;
-    struct spawnData *data = NULL;
+    int pipe_fd;
+    struct spawnData data;
 
     struct _clib4 *__clib4 = __CLIB4;
 
@@ -239,8 +243,16 @@ popen(const char *command, const char *type) {
        loses its last handle before a reader opens it is gone: a reader
        opened after a program that ended without writing anything would
        wait for ever instead of seeing end-of-file. This is done after
-       build_fd_inherit_spec(), so the program does not inherit our end. */
-    result = fopen(pipe_file_name, type);
+       build_fd_inherit_spec(), so the program does not inherit our end.
+       O_CLOEXEC keeps it from the programs started later, also by other
+       threads: a duplicate of it is a new reader or writer of the PIPE:,
+       and opening one waits for ever once the program has ended. */
+    pipe_fd = open(pipe_file_name, (type[0] == 'r' ? O_RDONLY : O_WRONLY | O_CREAT) | O_CLOEXEC, 0666);
+    if (pipe_fd != -1) {
+        result = fdopen(pipe_fd, type);
+        if (result == NULL)
+            close(pipe_fd);
+    }
     if (result == NULL) {
         SHOWMSG("couldn't open our end of the pipe");
 
@@ -257,22 +269,12 @@ popen(const char *command, const char *type) {
     }
 
     /* Now try to launch the program. */
-    data = AllocVecTags(sizeof(*data), AVT_Type, MEMF_SHARED, TAG_DONE);
-    if (data == NULL) {
-        if (fd_inherit != NULL)
-            FreeVec(fd_inherit);
-        fclose(result);
-        result = NULL;
-        __set_errno_r(__clib4, ENOMEM);
-        goto out;
-    }
-    data->groupId = getgid();
-    data->parentTask = FindTask(NULL);
-    data->parentUuid[0] = '\0';
-    data->fdInherit = fd_inherit;
-    data->freeData = TRUE;
+    memset(&data, 0, sizeof(data));
+    data.groupId = getgid();
+    data.parentTask = FindTask(NULL);
+    data.fdInherit = fd_inherit;
     if (__CLIB4->uuid)
-        strncpy(data->parentUuid, __CLIB4->uuid, UUID4_LEN);
+        strncpy(data.parentUuid, __CLIB4->uuid, UUID4_LEN);
 
     status = SystemTags((STRPTR) command,
                         SYS_Input,          input,
@@ -284,7 +286,7 @@ popen(const char *command, const char *type) {
                         NP_StackSize,       2024*1024,
                         NP_Name,            command,
                         NP_EntryCode,       spawnedProcessEnter,
-                        NP_EntryData,       data,
+                        NP_EntryData,       &data,
                         NP_ExitCode,        spawnedProcessExit,
                         NP_CopyVars,        TRUE,
                         NP_Child,           TRUE,
@@ -294,13 +296,9 @@ popen(const char *command, const char *type) {
        We'll need to close the I/O streams we opened above. */
 
     if (status == -1) {
-        if (data != NULL) {
-            if (data->fdInherit != NULL)
-                close_fd_inherit_spec_handles(data->fdInherit);
-            if (data->fdInherit != NULL)
-                FreeVec(data->fdInherit);
-            FreeVec(data);
-            data = NULL;
+        if (data.fdInherit != NULL) {
+            close_fd_inherit_spec_handles(data.fdInherit);
+            FreeVec(data.fdInherit);
         }
         SHOWMSG("SystemTagList() failed");
 
@@ -315,6 +313,13 @@ popen(const char *command, const char *type) {
          * just after SystemTags. In this case spawnv will return pid
          */
         ret = IoErr(); // This is our ProcessID;
+
+        /* The child is in the list of children, where the stream is noted
+           below, only once it has started; data has to stay until then too.
+           Other children set SIGF_CHILD as well, childReady is this one's. */
+        while (!data.childReady)
+            Wait(SIGF_CHILD);
+
         /* Pipe write ends the child inherited: lets select()/poll() see end-of-file */
         __note_pipe_writer_child(__clib4, (uint32) ret, -1, -1, -1, TRUE);
     }
