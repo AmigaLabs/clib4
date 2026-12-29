@@ -409,15 +409,9 @@ spawnvpe_fork(
      * here): lets select()/poll() see end-of-file */
     __note_pipe_writer_child(__clib4, (uint32) ret, fhin, fhout, fherr, FALSE);
 
-    /* Register child process in our tracking system (no fd inheritance for fork-style spawn) */
-    if (insertSpawnedChildren(ret, getgid(), __clib4->uuid ? __clib4->uuid : "", NULL)) {
-        __clib4->__children++;
-        D(("Child process registered: PID=%ld\n", ret));
-    } else {
-        D(("WARNING: Failed to register child process in tracking system\n"));
-        /* Continue anyway - the process was created successfully */
-        __clib4->__children++;
-    }
+    /* The child has put itself on the list of children (spawnedProcessEnter).
+     * Not again here: its exit code may be there already. */
+    __clib4->__children++;
 
     D(("Fork-like process created successfully, PID=%ld\n", ret));
 
