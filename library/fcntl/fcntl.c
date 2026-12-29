@@ -236,7 +236,7 @@ fcntl(int file_descriptor, int cmd, ... /* int arg */) {
             fdbase = va_arg(arg, int);
             va_end(arg);
 
-            if (fdbase < 0) {
+            if (fdbase < 0 || fdbase >= MAX_OPEN_FILES) {
                 __set_errno(EINVAL);
                 goto out;
             }

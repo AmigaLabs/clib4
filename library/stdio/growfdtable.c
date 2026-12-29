@@ -16,10 +16,22 @@ __grow_fd_table(struct _clib4 *__clib4, int max_fd) {
     int new_num_fd;
     int result = ERROR;
 
-    if (max_fd == 0)
+    if (max_fd == 0) {
         new_num_fd = __clib4->__num_fd + granularity;
-    else
+
+        /* The last step may be a smaller one */
+        if (new_num_fd > MAX_OPEN_FILES && __clib4->__num_fd < MAX_OPEN_FILES)
+            new_num_fd = MAX_OPEN_FILES;
+    } else {
         new_num_fd = max_fd;
+    }
+
+    if (new_num_fd > MAX_OPEN_FILES) {
+        SHOWMSG("too many open files");
+
+        __set_errno_r(__clib4, EMFILE);
+        goto out;
+    }
 
     if (new_num_fd > __clib4->__num_fd) {
         struct fd **new_fd;

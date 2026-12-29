@@ -33,16 +33,17 @@ int pipe(int fd[2]) {
 #endif // USE_TEMPFILES
     ReleaseSemaphore(__clib4->__pipe_semaphore);
 
-    fd[1] = open(pipe_name, O_WRONLY | O_CREAT);
-    fd[0] = open(pipe_name, O_RDONLY);
+    fd[1] = open(pipe_name, O_WRONLY | O_CREAT, S_IRUSR | S_IWUSR);
+    fd[0] = (fd[1] == -1) ? -1 : open(pipe_name, O_RDONLY);
 
-    if (fd[0] == -1 || fd[1] == -1) {
-        if (fd[0] != -1)
-            close(fd[0]);
+    if (fd[0] == -1) {
+        /* The error of the open() that failed, such as EMFILE */
+        int error = __get_errno();
+
         if (fd[1] != -1)
             close(fd[1]);
 
-        __set_errno(EINVAL);
+        __set_errno(error);
         RETURN(-1);
         return -1;
     }
