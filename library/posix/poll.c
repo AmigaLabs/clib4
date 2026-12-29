@@ -53,7 +53,9 @@ map_poll_spec(struct pollfd *pArray, nfds_t n_fds, int num_fds, fd_set *pReadSet
             continue;
 
         /* One at or above num_fds was not open when the sets were made. */
-        struct fd *fd = (pCur->fd < num_fds) ? __get_file_descriptor(__clib4, pCur->fd) : NULL;
+        /* The descriptor itself, not the one it is a dup() of: its own flags
+           are those that select() looks at. */
+        struct fd *fd = (pCur->fd < num_fds) ? __get_file_descriptor_dont_resolve(__clib4, pCur->fd) : NULL;
         if (fd == NULL) {
             pCur->revents = POLLNVAL;
             continue;
@@ -182,7 +184,7 @@ poll_cleanup(struct pollfd *pArray, nfds_t n_fds) {
         if (pCur->fd < 0)
             continue;
 
-        struct fd *fd = __get_file_descriptor(__clib4, pCur->fd);
+        struct fd *fd = __get_file_descriptor_dont_resolve(__clib4, pCur->fd);
         if (fd == NULL)
             continue;
 
