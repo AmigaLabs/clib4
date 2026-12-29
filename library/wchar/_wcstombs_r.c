@@ -19,8 +19,10 @@ _wcstombs_r(char *s, const wchar_t *pwcs, size_t n, mbstate_t *state) {
 
         while (*pwcs != 0) {
             int bytes = _wctomb_r(buff, *pwcs++, state);
-            if (bytes == -1)
+            if (bytes == -1) {
+                __set_errno(EILSEQ);
                 return -1;
+            }
             num_bytes += bytes;
         }
         return num_bytes;
@@ -28,9 +30,16 @@ _wcstombs_r(char *s, const wchar_t *pwcs, size_t n, mbstate_t *state) {
 
     while (n > 0) {
         int bytes = _wctomb_r(buff, *pwcs, state);
-        if (bytes == -1)
+        if (bytes == -1) {
+            __set_errno(EILSEQ);
             return -1;
-        num_to_copy = (n > (size_t) bytes ? (size_t) bytes : n);
+        }
+        /* A character that does not fit as a whole is not stored: the
+           result holds complete characters only. */
+        if ((size_t) bytes > n)
+            return ptr - s;
+
+        num_to_copy = (size_t) bytes;
         for (i = 0; (size_t) i < num_to_copy; ++i)
             *ptr++ = buff[i];
 

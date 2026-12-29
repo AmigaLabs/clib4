@@ -187,7 +187,7 @@ reent_init(struct _clib4 *__clib4, const BOOL fallback) {
 
     SHOWMSG("Allocating wide_status");
     /* Initialize wchar stuff */
-    __clib4->wide_status = AllocVecTags(sizeof(struct _wchar), AVT_Type, MEMF_SHARED, TAG_DONE);
+    __clib4->wide_status = AllocVecTags(sizeof(struct _wchar), AVT_Type, MEMF_SHARED, AVT_ClearWithValue, 0, TAG_DONE);
     if (!__clib4->wide_status) {
         goto out;
     }

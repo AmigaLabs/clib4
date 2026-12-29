@@ -19,6 +19,7 @@ mbtowc(wchar_t *wc, const char *src, size_t n) {
 
     if (retval < 0) {
         ps->__count = 0;
+        __set_errno(EILSEQ);
         return -1;
     }
     return retval;

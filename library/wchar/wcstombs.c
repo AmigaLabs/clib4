@@ -8,8 +8,7 @@
 
 size_t
 wcstombs(char *s, const wchar_t *pwcs, size_t n) {
-    mbstate_t state;
-    state.__count = 0;
+    mbstate_t state = {0};
 
     return _wcstombs_r(s, pwcs, n, &state);
 }

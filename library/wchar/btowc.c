@@ -10,21 +10,28 @@
 
 wint_t
 btowc(int c) {
-    struct _clib4 *__clib4 = __CLIB4;
-
-    mbstate_t *mbs = &__clib4->wide_status->_mbtowc_state;
+    mbstate_t mbs;
     int retval = 0;
     wchar_t pwc;
     char b;
 
+    if (c == EOF)
+        return WEOF;
+
     b = (char) c;
 
-    /* Put mbs in initial state. */
-    memset(mbs, '\0', sizeof(mbstate_t));
+    /* The NUL byte is a valid character, the null wide character, in every
+     * encoding; the conversion below answers 0 for it and not 1. */
+    if (b == '\0')
+        return L'\0';
 
-    retval = _mbtowc_r(&pwc, &b, 1, mbs);
+    /* A state of its own, in the initial state: the state that mbtowc()
+     * keeps between its calls is not this function's to reset. */
+    memset(&mbs, '\0', sizeof(mbstate_t));
 
-    if (c == EOF || retval != 1) {
+    retval = _mbtowc_r(&pwc, &b, 1, &mbs);
+
+    if (retval != 1) {
         return WEOF;
     } else {
         return (wint_t) pwc;
