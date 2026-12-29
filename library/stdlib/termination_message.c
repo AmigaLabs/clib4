@@ -16,11 +16,10 @@
 
 void
 __print_termination_message(const char *termination_message) {
-    static BOOL termination_message_printed = FALSE;
     struct _clib4 *__clib4 = __CLIB4;
 
-    if (NOT termination_message_printed) {
-        termination_message_printed = TRUE;
+    if (NOT __clib4->__termination_message_printed) {
+        __clib4->__termination_message_printed = TRUE;
 
         if (NOT __clib4->__no_standard_io && __clib4->__stdio_initialized) {
             fputs((termination_message != NULL) ? termination_message : "Abnormal program termination", stderr);

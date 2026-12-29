@@ -27,11 +27,10 @@
 
 void
 __assertion_failure(const char *file_name, int line_number, const char *expression) {
-    static int been_here_before;
     struct _clib4 *__clib4 = __CLIB4;
 
     /* Don't drop into a recursion. */
-    if (been_here_before++ == 0) {
+    if (__atomic_fetch_add(&__clib4->__assertion_active, 1, __ATOMIC_SEQ_CST) == 0) {
         if (__clib4->__no_standard_io || __clib4->__WBenchMsg != NULL) {
             struct IntuitionIFace *IIntuition = NULL;
             struct Library *IntuitionBase;
@@ -117,5 +116,5 @@ __assertion_failure(const char *file_name, int line_number, const char *expressi
         }
     }
 
-    been_here_before--;
+    __atomic_fetch_sub(&__clib4->__assertion_active, 1, __ATOMIC_SEQ_CST);
 }

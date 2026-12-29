@@ -819,9 +819,17 @@ struct _clib4 {
      * libpthread, which sets this at its start, when such a wait begins and
      * when it is over (THREAD_*, stdlib_protos.h). That way the exit knows when
      * all the threads that are left wait, and can end them there. Without
-     * libpthread it stays NULL. Kept last so that no existing field changes
-     * offset. */
+     * libpthread it stays NULL. */
     int (*__thread_wait_hook)(int op);
+    /* Not 0 while this program reports a failed assert(): one that fails in
+     * the meantime (in a SIGABRT handler, or while the message is printed)
+     * is not reported again. The report ends the program and leaves this
+     * set, so it belongs to the program and not to the library. */
+    int __assertion_active;
+    /* The message that abort() and an unhandled SIGINT, SIGTERM or SIGKILL
+     * print is out: once for each program. Kept last so that no existing
+     * field changes offset. */
+    BOOL __termination_message_printed;
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again
