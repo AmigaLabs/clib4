@@ -19,9 +19,13 @@ wcstoull(const wchar_t *nptr, wchar_t **endptr, int base) {
     ENTER();
 
     if (base < 0 || base == 1 || base > 36) {
+        if (endptr != NULL)
+            *endptr = (wchar_t *) nptr;
+
         __set_errno(EINVAL);
-        return (0ULL);
+        return 0;
     }
+
     /*
      * See strtol for comments as to the logic used.
      */
@@ -34,7 +38,7 @@ wcstoull(const wchar_t *nptr, wchar_t **endptr, int base) {
     } else if (c == L'+')
         c = *s++;
     if ((base == 0 || base == 16) &&
-        c == L'0' && (*s == L'x' || *s == L'X')) {
+        c == L'0' && (*s == L'x' || *s == L'X') && iswxdigit(s[1])) {
         c = s[1];
         s += 2;
         base = 16;

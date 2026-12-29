@@ -20,6 +20,14 @@ wcstoll(const wchar_t *nptr, wchar_t **endptr, int base) {
 
     ENTER();
 
+    if (base < 0 || base == 1 || base > 36) {
+        if (endptr != NULL)
+            *endptr = (wchar_t *) nptr;
+
+        __set_errno(EINVAL);
+        return 0;
+    }
+
     /*
      * Skip white space and pick up leading +/- sign if any.
      * If base is 0, allow 0x for hex and 0 for octal, else
@@ -34,7 +42,7 @@ wcstoll(const wchar_t *nptr, wchar_t **endptr, int base) {
     } else if (c == L'+')
         c = *s++;
     if ((base == 0 || base == 16) &&
-        c == L'0' && (*s == L'x' || *s == L'X')) {
+        c == L'0' && (*s == L'x' || *s == L'X') && iswxdigit(s[1])) {
         c = s[1];
         s += 2;
         base = 16;
