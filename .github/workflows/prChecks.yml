@@ -9,8 +9,27 @@ on:
       - reopened
 
 jobs:
-  compile-ppc:
-    name: Build for PowerPC cpus
+  compile-ppc-gcc8:
+    name: Build with gcc8
+    runs-on: ubuntu-latest
+    container:
+      image: walkero/amigagccondocker:os4-gcc8
+      volumes:
+        - '${{ github.workspace }}:/opt/code'
+    steps:
+      - name: Pull code
+        uses: actions/checkout@v6
+
+      - name: Compile clib4
+        uses: ./.github/actions/compile
+        with:
+          spe: "no"
+
+      - name: Create the release archive
+        run: make -f GNUmakefile.os4 release
+
+  compile-ppc-gcc11:
+    name: Build with gcc11
     runs-on: ubuntu-latest
     container:
       image: walkero/amigagccondocker:os4-gcc11
@@ -28,8 +47,46 @@ jobs:
       - name: Create the release archive
         run: make -f GNUmakefile.os4 release
 
+  compile-ppc-gcc13:
+    name: Build with gcc13
+    runs-on: ubuntu-latest
+    container:
+      image: walkero/amigagccondocker:os4-gcc13
+      volumes:
+        - '${{ github.workspace }}:/opt/code'
+    steps:
+      - name: Pull code
+        uses: actions/checkout@v6
+
+      - name: Compile clib4
+        uses: ./.github/actions/compile
+        with:
+          spe: "no"
+
+      - name: Create the release archive
+        run: make -f GNUmakefile.os4 release
+
+  compile-ppc-gcc15:
+    name: Build with gcc15
+    runs-on: ubuntu-latest
+    container:
+      image: walkero/amigagccondocker:os4-gcc15
+      volumes:
+        - '${{ github.workspace }}:/opt/code'
+    steps:
+      - name: Pull code
+        uses: actions/checkout@v6
+
+      - name: Compile clib4
+        uses: ./.github/actions/compile
+        with:
+          spe: "no"
+
+      - name: Create the release archive
+        run: make -f GNUmakefile.os4 release
+
   compile-spe:
-    name: Build for PowerPC SPE cpus
+    name: Build with gcc6for PowerPC SPE
     runs-on: ubuntu-latest
     container:
       image: walkero/amigagccondocker:os4-gcc6
