@@ -18,6 +18,10 @@
 #include "time_headers.h"
 #endif /* _TIME_HEADERS_H */
 
+#ifndef PROTO_TIMER_H
+#include <proto/timer.h>
+#endif /* PROTO_TIMER_H */
+
 // #define SOCKET_DEBUG if you want to track socket descriptor mapping and other select-related operations
 
 // #define SOCKET_DEBUG
@@ -729,12 +733,75 @@ select_waiter_start(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *fi
     ReleaseSemaphore(__clib4->__pipe_semaphore);
 }
 
-/* One tick, or less when one of our pipes rings. The waiter registers only
+/* The end of a timeout is kept on the clock that only goes forward. By the
+ * system time, a program waiting while that time was set back (as when it is
+ * first read from the network) waited for as long as it had gone back, and
+ * one waiting while it was set forward stopped at once. */
+static uint64
+uptime_micros(struct _clib4 *__clib4) {
+    struct TimeVal tv = {0, 0};
+    DECLARE_TIMERBASE_R(__clib4);
+
+    if (ITimer != NULL)
+        GetUpTime(&tv);
+
+    return (uint64) tv.Seconds * 1000000 + tv.Microseconds;
+}
+
+static uint64
+timeout_end(struct _clib4 *__clib4, const struct timeval *timeout) {
+    return uptime_micros(__clib4) + (uint64) timeout->tv_sec * 1000000 + (uint64) timeout->tv_usec;
+}
+
+#define TICK_MICROS (1000000 / TICKS_PER_SECOND)
+
+/* The longest the next wait may take: a tick, or what is left of the
+ * timeout if that is less; 0 when the timeout is over. */
+static ULONG
+next_wait(struct _clib4 *__clib4, const struct timeval *timeout, uint64 stop_when) {
+    uint64 now;
+
+    if (timeout == NULL)
+        return TICK_MICROS;
+
+    now = uptime_micros(__clib4);
+    if (now >= stop_when)
+        return 0;
+
+    return (stop_when - now < TICK_MICROS) ? (ULONG) (stop_when - now) : TICK_MICROS;
+}
+
+/* Less than a tick, which Delay() cannot do. */
+static void
+wait_micros(ULONG micros) {
+    struct MsgPort *port = AllocSysObjectTags(ASOT_PORT, TAG_DONE);
+    struct TimeRequest *tr = NULL;
+
+    if (port != NULL)
+        tr = AllocSysObjectTags(ASOT_IOREQUEST,
+                                ASOIOR_Duplicate, TimeReq,
+                                ASOIOR_Size, sizeof(struct TimeRequest),
+                                ASOIOR_ReplyPort, port,
+                                TAG_END);
+    if (tr != NULL) {
+        tr->Request.io_Command = TR_ADDREQUEST;
+        tr->Time.Seconds = 0;
+        tr->Time.Microseconds = micros;
+        DoIO((struct IORequest *) tr);
+        FreeSysObject(ASOT_IOREQUEST, tr);
+    } else {
+        Delay(1);
+    }
+    if (port != NULL)
+        FreeSysObject(ASOT_PORT, port);
+}
+
+/* As long as next_wait() says, or less when one of our pipes rings. The waiter registers only
  * when a select()/poll() is about to wait for the first time, and then
  * returns at once for one more look at the pipes, so no write is missed;
  * calls that never wait (a zero timeout, data at once) cost nothing. */
 static void
-select_waiter_wait(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *file_read_fds, int total_file_fd) {
+select_waiter_wait(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *file_read_fds, int total_file_fd, ULONG micros) {
     ULONG timer_mask;
 
     if (!sw->tried) {
@@ -745,14 +812,17 @@ select_waiter_wait(struct _clib4 *__clib4, struct select_waiter *sw, fd_set *fil
     }
 
     if (sw->signal == -1) {
-        Delay(1);
+        if (micros < TICK_MICROS)
+            wait_micros(micros);
+        else
+            Delay(1);
         return;
     }
 
     timer_mask = 1UL << sw->port->mp_SigBit;
     sw->tr->Request.io_Command = TR_ADDREQUEST;
     sw->tr->Time.Seconds = 0;
-    sw->tr->Time.Microseconds = 1000000 / TICKS_PER_SECOND;
+    sw->tr->Time.Microseconds = micros;
     SendIO((struct IORequest *) sw->tr);
 
     /* kill() from another program rings __kill_wake_signal: no need to wait
@@ -995,7 +1065,8 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
            which also tells which files are ready; the sockets-only wait
            further down would leave the file sets as they came in. */
         if (total_file_fd > 0) {
-            struct DateStamp stop_when;
+            uint64 stop_when = 0;
+            ULONG micros;
             struct timeval zero;
             ULONG break_mask;
             BOOL got_input;
@@ -1078,20 +1149,8 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
              * can be used to fake input to a console stream,
              * but I'd rather not rely upon it.
              */
-            if (timeout != NULL) {
-                struct DateStamp datestamp_timeout;
-
-                DateStamp(&stop_when);
-
-                add_dates(&stop_when, timeval_to_datestamp(&datestamp_timeout, timeout));
-            } else {
-                /* No timeout, poll until we are interrupted
-                 * or get input from any of the files. It's
-                 * not really necessary to initialize this
-                 * timeval, but it keeps the compiler happy.
-                 */
-                memset(&stop_when, 0, sizeof(stop_when));
-            }
+            if (timeout != NULL)
+                stop_when = timeout_end(__clib4, timeout);
 
 
             while (TRUE) {
@@ -1292,13 +1351,9 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                     break;
 
                 /* If a timeout was set, check if we are already beyond the point of time when we should have stopped polling. */
-                if (timeout != NULL) {
-                    struct DateStamp now;
-                    DateStamp(&now);
-
-                    if (CompareDates(&now, &stop_when) <= 0)
-                        break;
-                }
+                micros = next_wait(__clib4, timeout, stop_when);
+                if (micros == 0)
+                    break;
 
                 /* No I/O ready yet. Delay a tick to avoid busy-waiting, restore
                  * the sets and retry. Delay is placed here rather than at the top
@@ -1306,7 +1361,7 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                  * is returned without an unnecessary 1-tick wait. A pipe of
                  * ours that gets data or loses its writer ends the wait early. */
                 __thread_wait_f(__clib4, THREAD_WAITS);
-                select_waiter_wait(__clib4, &sw, backup_file_read_fds, total_file_fd);
+                select_waiter_wait(__clib4, &sw, backup_file_read_fds, total_file_fd, micros);
                 ends = (BOOL) __thread_wait_f(__clib4, THREAD_WAITED);
                 if (ends) {
                     result = -1;
@@ -1382,7 +1437,8 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
                 (*signal_mask_ptr) = signal_mask & break_mask;
         }
     } else {
-        struct DateStamp stop_when;
+        uint64 stop_when = 0;
+        ULONG micros;
         BOOL got_input;
         BOOL got_output;
 
@@ -1409,15 +1465,8 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
             }
         }
 
-        if (timeout != NULL && (timeout->tv_sec > 0 || timeout->tv_usec > 0)) {
-            struct DateStamp datestamp_timeout;
-            DateStamp(&stop_when);
-
-            add_dates(&stop_when, timeval_to_datestamp(&datestamp_timeout, timeout));
-        }
-        else {
-            memset(&stop_when, 0, sizeof(stop_when));
-        }
+        if (timeout != NULL)
+            stop_when = timeout_end(__clib4, timeout);
 
 
         while (TRUE) {
@@ -1544,21 +1593,17 @@ __select(int num_fds, fd_set *read_fds, fd_set *write_fds, fd_set *except_fds, s
             if (result > 0)
                 break;
 
-            /* A zero timeout leaves stop_when cleared, so this also ends a
-             * poll after a single pass. */
-            if (timeout != NULL) {
-                struct DateStamp now;
-                DateStamp(&now);
-
-                if (CompareDates(&now, &stop_when) <= 0)
-                    break;
-            }
+            /* A zero timeout is over by now, so this also ends a poll after
+             * a single pass. */
+            micros = next_wait(__clib4, timeout, stop_when);
+            if (micros == 0)
+                break;
 
             /* Delay a tick to avoid busy-waiting. Placed at the end so that
              * data available on the first iteration is returned immediately.
              * A pipe of ours that gets data or loses its writer ends it early. */
             __thread_wait_f(__clib4, THREAD_WAITS);
-            select_waiter_wait(__clib4, &sw, backup_file_read_fds, total_file_fd);
+            select_waiter_wait(__clib4, &sw, backup_file_read_fds, total_file_fd, micros);
             ends = (BOOL) __thread_wait_f(__clib4, THREAD_WAITED);
             if (ends) {
                 result = -1;
