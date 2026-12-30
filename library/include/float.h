@@ -41,6 +41,17 @@
 #define LDBL_MIN_10_EXP	    DBL_MIN_10_EXP
 #define LDBL_INF_NAN_EXP    2047
 
+#define FLT_DECIMAL_DIG     __FLT_DECIMAL_DIG__
+#define DBL_DECIMAL_DIG     __DBL_DECIMAL_DIG__
+#define LDBL_DECIMAL_DIG    __LDBL_DECIMAL_DIG__
+
+#define FLT_HAS_SUBNORM     __FLT_HAS_DENORM__
+#define DBL_HAS_SUBNORM     __DBL_HAS_DENORM__
+#define LDBL_HAS_SUBNORM    __LDBL_HAS_DENORM__
+
+#define FLT_TRUE_MIN        __FLT_DENORM_MIN__
+#define DBL_TRUE_MIN        __DBL_DENORM_MIN__
+
 /****************************************************************************/
 
 #if LDBL_MANT_DIG == DBL_MANT_DIG && LDBL_MAX_EXP == DBL_MAX_EXP
