@@ -3,6 +3,7 @@
  */
 
 #include "test_framework.h"
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -206,6 +207,90 @@ static const char *test_fseek_ftell(void) {
     return NULL;
 }
 
+static const char *check_fpos_round_trip(FILE *fp) {
+    fpos_t position;
+
+    TEST_ASSERT_EQUAL("write marker", 'A', fputc('A', fp));
+    TEST_ASSERT_EQUAL("seek to start", 0, fseek(fp, 0, SEEK_SET));
+
+    errno = EIO;
+    TEST_ASSERT_EQUAL("save position zero with errno set", 0, fgetpos(fp, &position));
+    TEST_ASSERT_EQUAL("read marker", 'A', fgetc(fp));
+    TEST_ASSERT_EQUAL("read to EOF", EOF, fgetc(fp));
+    TEST_ASSERT("EOF indicator set", feof(fp));
+
+    errno = EIO;
+    TEST_ASSERT_EQUAL("restore with errno set", 0, fsetpos(fp, &position));
+    TEST_ASSERT("restore clears EOF", !feof(fp));
+    TEST_ASSERT_EQUAL("read restored marker", 'A', fgetc(fp));
+    TEST_ASSERT_EQUAL("push back a different character", 'X', ungetc('X', fp));
+    TEST_ASSERT_EQUAL("restore after pushback", 0, fsetpos(fp, &position));
+    TEST_ASSERT_EQUAL("restore discards pushback", 'A', fgetc(fp));
+    return NULL;
+}
+
+static const char *test_fpos_round_trip(void) {
+    FILE *fp = tmpfile();
+    TEST_ASSERT_NOT_NULL("open temporary file for fgetpos/fsetpos", fp);
+
+    const char *failure = check_fpos_round_trip(fp);
+    fclose(fp);
+    return failure;
+}
+
+#ifdef CLIB4_SHAREDLIB
+static fpos_t mock_position;
+static int mock_seek_fails;
+
+/* Use a real clib4 stream with a simulated seek backend. */
+static fpos_t mock_fpos_seek(void *cookie, fpos_t offset, int mode) {
+    (void) cookie;
+    if (mock_seek_fails || (mode != SEEK_SET && (mode != SEEK_CUR || offset != 0))) {
+        errno = EIO;
+        return -1;
+    }
+
+    if (mode == SEEK_SET)
+        mock_position = offset;
+    return mock_position;
+}
+
+static const char *check_large_fpos(FILE *fp) {
+    const fpos_t large_position = 0x100000011LL;
+    fpos_t position = 0;
+    mock_position = large_position;
+    mock_seek_fails = 0;
+
+    TEST_ASSERT_EQUAL("save large position", 0, fgetpos(fp, &position));
+    TEST_ASSERT("saved all position bits", position == large_position);
+
+    mock_position = 17;
+    TEST_ASSERT_EQUAL("restore large position", 0, fsetpos(fp, &position));
+    TEST_ASSERT("restored all position bits", mock_position == large_position);
+
+    mock_seek_fails = 1;
+    position = 17;
+    errno = 0;
+    TEST_ASSERT("failed save reports seek error", fgetpos(fp, &position) != 0 && errno == EIO);
+    TEST_ASSERT("failed save leaves output untouched", position == 17);
+    errno = 0;
+    TEST_ASSERT("failed restore reports seek error", fsetpos(fp, &position) != 0 && errno == EIO);
+    return NULL;
+}
+
+static const char *test_large_fpos(void) {
+    FILE *fp = tmpfile();
+    TEST_ASSERT_NOT_NULL("open temporary file for simulated seek", fp);
+
+    fpos_t (*original_seek)(void *, fpos_t, int) = fp->_seek;
+    fp->_seek = mock_fpos_seek;
+    const char *failure = check_large_fpos(fp);
+    fp->_seek = original_seek;
+    fclose(fp);
+    return failure;
+}
+#endif
+
 /* Test putc/getc */
 static const char *test_putc_getc(void) {
     FILE *fp;
@@ -376,6 +461,10 @@ int main(void) {
     RUN_TEST(test_file_operations);
     RUN_TEST(test_fread_fwrite);
     RUN_TEST(test_fseek_ftell);
+    RUN_TEST(test_fpos_round_trip);
+#ifdef CLIB4_SHAREDLIB
+    RUN_TEST(test_large_fpos);
+#endif
     RUN_TEST(test_putc_getc);
     RUN_TEST(test_ungetc);
     RUN_TEST(test_fflush);
