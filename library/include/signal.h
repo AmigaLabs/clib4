@@ -60,7 +60,7 @@ typedef _sig_func_ptr sighandler_t; /* glibc naming */
 
 /****************************************************************************/
 
-extern _sig_func_ptr signal (int, _sig_func_ptr);;
+extern _sig_func_ptr signal (int, _sig_func_ptr);
 extern int raise(int sig);
 
 typedef int sig_atomic_t;
