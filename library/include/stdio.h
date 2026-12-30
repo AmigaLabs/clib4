@@ -169,7 +169,9 @@ extern int putchar(int c);
 /****************************************************************************/
 
 extern char *fgets(char *s, int n, FILE *stream);
+#if !defined(__STRICT_ANSI__) || !defined(__USE_ISOC11)
 extern char *gets(char *s);
+#endif
 
 /****************************************************************************/
 
