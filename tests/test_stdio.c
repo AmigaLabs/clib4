@@ -2,6 +2,8 @@
  * Test suite for stdio.h functions
  */
 
+#define _LARGEFILE64_SOURCE 1 /* fgetpos64(), fsetpos64() */
+
 #include "test_framework.h"
 #include <errno.h>
 #include <stdio.h>
@@ -278,6 +280,36 @@ static const char *check_large_fpos(FILE *fp) {
     return NULL;
 }
 
+/* The same through fgetpos64() and fsetpos64(). */
+static const char *check_large_fpos64(FILE *fp) {
+    const _fpos64_t large_position = 0x100000011LL;
+    _fpos64_t position = 0;
+    mock_position = large_position;
+    mock_seek_fails = 0;
+
+    TEST_ASSERT_EQUAL("save large position (64)", 0, fgetpos64(fp, &position));
+    TEST_ASSERT("saved all position bits (64)", position == large_position);
+
+    mock_position = 17;
+    TEST_ASSERT_EQUAL("restore large position (64)", 0, fsetpos64(fp, &position));
+    TEST_ASSERT("restored all position bits (64)", mock_position == large_position);
+
+    mock_position = 0;
+    errno = EIO;
+    TEST_ASSERT_EQUAL("save position zero with errno set (64)", 0, fgetpos64(fp, &position));
+    errno = EIO;
+    TEST_ASSERT_EQUAL("restore position zero with errno set (64)", 0, fsetpos64(fp, &position));
+
+    mock_seek_fails = 1;
+    position = 17;
+    errno = 0;
+    TEST_ASSERT("failed save reports seek error (64)", fgetpos64(fp, &position) != 0 && errno == EIO);
+    TEST_ASSERT("failed save leaves output untouched (64)", position == 17);
+    errno = 0;
+    TEST_ASSERT("failed restore reports seek error (64)", fsetpos64(fp, &position) != 0 && errno == EIO);
+    return NULL;
+}
+
 static const char *test_large_fpos(void) {
     FILE *fp = tmpfile();
     TEST_ASSERT_NOT_NULL("open temporary file for simulated seek", fp);
@@ -285,6 +317,8 @@ static const char *test_large_fpos(void) {
     fpos_t (*original_seek)(void *, fpos_t, int) = fp->_seek;
     fp->_seek = mock_fpos_seek;
     const char *failure = check_large_fpos(fp);
+    if (failure == NULL)
+        failure = check_large_fpos64(fp);
     fp->_seek = original_seek;
     fclose(fp);
     return failure;

@@ -28,7 +28,7 @@ fgetpos64(FILE *stream, _fpos64_t *pos) {
     }
 
     position = ftello64(stream);
-    if (position == CHANGE_FILE_ERROR && __get_errno() != OK) {
+    if (position == GETPOSITION_ERROR) {
         SHOWMSG("ftello64() didn't work.");
 
         goto out;
