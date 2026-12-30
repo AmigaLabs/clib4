@@ -26,8 +26,8 @@ fsetpos(FILE *stream, fpos_t *pos) {
         return result;
     }
 
-    if (fseek(stream, (long int) (*pos), SEEK_SET) == CHANGE_FILE_ERROR && __get_errno() != OK) {
-        SHOWMSG("fseek failed");
+    if (fseeko64(stream, *pos, SEEK_SET) == CHANGE_FILE_ERROR && __get_errno() != OK) {
+        SHOWMSG("fseeko64 failed");
         goto out;
     }
 
