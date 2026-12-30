@@ -31,9 +31,11 @@
 #ifndef _POWERPC_SPR_H_
 #define _POWERPC_SPR_H_
 
+#ifndef _LOCORE
+#include <stdint.h>
+
 typedef int32_t register_t;
 
-#ifndef _LOCORE
 #define  mtspr(reg, val)                            \
     __asm __volatile("mtspr %0,%1" : : "K"(reg), "r"(val))
 #define  mfspr(reg)                            \
