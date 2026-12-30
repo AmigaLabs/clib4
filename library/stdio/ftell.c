@@ -71,5 +71,10 @@ ftell(FILE *stream) {
     }
 
     __funlockfile_r(__clib4, stream);
+    if (position < LONG_MIN || position > LONG_MAX) {
+        __set_errno_r(__clib4, EOVERFLOW);
+        return -1L;
+    }
+
     return (long int) position;
 }
