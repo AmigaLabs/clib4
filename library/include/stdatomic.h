@@ -140,7 +140,7 @@ __attribute__((always_inline));
 #define	atomic_fetch_add_explicit(O, P, S) __atomic_fetch_add(O, P, S)
 #define atomic_fetch_add(O, P) atomic_fetch_add_explicit((O), (P), memory_order_seq_cst)
 #define	atomic_fetch_sub_explicit(O, P, S) __atomic_fetch_sub(O, P, S)
-#define atomic_fetch_sub(P, V) atomic_fetch_sub ((P), (V), memory_order_seq_cst)
+#define atomic_fetch_sub(O, P) atomic_fetch_sub_explicit((O), (P), memory_order_seq_cst)
 #define	atomic_fetch_or_explicit(O, P, S) __atomic_fetch_or(O, P, S)
 #define	atomic_fetch_or(O, P) atomic_fetch_or_explicit(O, P, memory_order_seq_cst)
 #define	atomic_fetch_xor_explicit(O, P, S) __atomic_fetch_xor(O, P, S)
