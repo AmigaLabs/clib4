@@ -27,9 +27,10 @@ fgetpos(FILE *stream, fpos_t *pos) {
         return result;
     }
 
-    position = ftell(stream);
-    if (position == CHANGE_FILE_ERROR && __get_errno() != OK) {
-        SHOWMSG("ftell() didn't work.");
+    __check_abort_f(__clib4);
+    position = ftello64(stream);
+    if (position == GETPOSITION_ERROR) {
+        SHOWMSG("ftello64 failed");
 
         goto out;
     }
