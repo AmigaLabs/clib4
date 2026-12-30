@@ -199,8 +199,12 @@ FUNCTION:
 	 * load, subtract
 	 */
 Aligned_Double:
-        /* Start figuring out how far to the next page */
-        not r8,r10
+        /* Start figuring out how far to the next page, from the
+	 * doubleword that is loaded here: it is the second one if r10
+	 * was not aligned
+	 */
+        add r8,r3,r10
+        not r8,r8
         evlddx r4,r3,r10
 
         /* Find the distance (in doublewords) from r10 to the end
@@ -216,7 +220,7 @@ Aligned_Double:
 	 * the beginning.
 	 */
         evsubfw r7, r12, r4
-        beq last_double_was_first
+        blt last_double_was_first
 
         /* decrement the counter to account for the first
 	 * iteration of the loop, and skip to the end if it turns

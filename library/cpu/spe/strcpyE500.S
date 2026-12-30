@@ -645,30 +645,32 @@ unaligned_find_next_page:
         b unaligned_find_next_page
 
 unaligned_first_was_last:
+        /* unaligned_find_next_page expects the word to store in r5 (the
+	 * good half of the first doubleword, already in r6), and r4 on
+	 * the word after it
+	 */
+        mr r5,r6
+        addi r4,r4,8
         addi r10,r10,16
         b unaligned_find_next_page
 
+/* The null byte is the last one stored, and the last one loaded: what
+ * follows it belongs to somebody else, and may be on a page that does not
+ * exist
+ */
 unaligned_copy:
         lbz r5, 0(r4)
         addi r10, r10, -1
-        cmpwi cr1, r5,0
-        beq cr1, Null_Byte1
 unaligned_byte_loop:
-        lbzu r6,1(r4)
-        stbu r5,1(r10)
         cmpwi cr1, r5,0
-        beq cr1,Null_Byte2
-        lbzu r5,1(r4)
-        stbu r6,1(r10)
+        stbu r5,1(r10)
+        beq cr1,Byte_End
+        lbzu r6,1(r4)
         cmpwi cr1, r6,0
-        bne cr1, unaligned_byte_loop
-
-Null_Byte1:
-        stb r5,1(r10)
-        b Byte_End
-
-Null_Byte2:
-        stb r6,1(r10)
+        stbu r6,1(r10)
+        beq cr1,Byte_End
+        lbzu r5,1(r4)
+        b unaligned_byte_loop
 
 Byte_End:
         /* r3 still has original r10 value */
