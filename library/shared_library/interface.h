@@ -639,7 +639,7 @@ struct Clib4IFace {
     long int (* ftell) (FILE *stream);                                                                                                               /* 1932 */
     void (* rewind) (FILE *stream);                                                                                                                  /* 1936 */
     int (* fgetpos) (FILE *stream, fpos_t *pos);                                                                                                     /* 1940 */
-    int (* fsetpos) (FILE *stream, fpos_t *pos);                                                                                                     /* 1944 */
+    int (* fsetpos) (FILE *stream, const fpos_t *pos);                                                                                               /* 1944 */
     int (* fgetc) (FILE *stream);                                                                                                                    /* 1948 */
     int (* getc) (FILE *stream);                                                                                                                     /* 1952 */
     int (* getchar) (void);                                                                                                                          /* 1956 */
