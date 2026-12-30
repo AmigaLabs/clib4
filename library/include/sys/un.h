@@ -2,6 +2,8 @@
 #define _UN_H
 
 #include <features.h>
+#include <string.h>
+#include <sys/socket.h>
 
 #define UNIX_PATH_MAX 108
 
