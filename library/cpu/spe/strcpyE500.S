@@ -94,20 +94,21 @@ FUNCTION:
 	 */
         evmergelo r10,r3,r3
 
-        /* Put the address of the constants in
-	 * r11 (we'll overwrite it when we load 0x8080...)
+        /* Build the 0x01010101 constant in both halves of r12.  It is
+	 * not loaded from memory: evldd needs an address that is a
+	 * multiple of 8, and data is not sure to be loaded at one
 	 */
-        lis r11,fun_constants@ha
-        addi r11,r11, fun_constants@l
-
-        /* Load the 0x01010101 constant */
-        evldd r12,0(r11)
+        lis r12,0x0101
+        ori r12,r12,0x0101
+        evmergelo r12,r12,r12
 
         /* Determine whether r4 and r10 are doubleword-aligned */
         or r0,r10,r4
 
-        /* Load the 0x80808080 constant */
-        evldd r11,8(r11)
+        /* Build the 0x80808080 constant in both halves of r11 */
+        lis r11,0x8080
+        ori r11,r11,0x8080
+        evmergelo r11,r11,r11
 
         /* Save the stack, cuz we need to save a reg */
         stwu r1, -16(r1)
@@ -676,14 +677,3 @@ Byte_End:
         blr
 
         .size FUNCTION, .-FUNCTION
-
-/* Data section */
-        .sect ".data", "aw"
-        .align 4
-        .type fun_constants, @object
-        .size fun_constants, 16
-fun_constants:
-        .long 0x01010101
-        .long 0x01010101
-        .long 0x80808080
-        .long 0x80808080

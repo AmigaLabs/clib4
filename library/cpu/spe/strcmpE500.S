@@ -64,25 +64,28 @@
  */
 FUNCTION:
 
-	/* Put the address of the constants in r11 */
-        addis r11,0,strange_constants@ha
-        addi r11,r11, strange_constants@l
-
         /* r3 will be used for returning stuff, so lets move
 	 * sourceA out of there
 	 */
         mr r10,r3
 
-        /* Load the 0x01010101 constant */
-        evldd r12,0(r11)
+        /* Build the 0x01010101 constant in both halves of r12.  It is
+	 * not loaded from memory: evldd needs an address that is a
+	 * multiple of 8, and data is not sure to be loaded at one
+	 */
+        lis r12,0x0101
+        ori r12,r12,0x0101
+        evmergelo r12,r12,r12
 
         /* generate a mask to set the unwanted bits to 1
 	 * take the alignment of r10 * 8
 	 */
         rlwinm r6, r10, 3, 27,28
 
-        /* Load the 0x80808080 constant */
-        evldd r11,8(r11)
+        /* Build the 0x80808080 constant in both halves of r11 */
+        lis r11,0x8080
+        ori r11,r11,0x8080
+        evmergelo r11,r11,r11
 
         /* start the mask with all Fs */
         li r8, -1
@@ -696,14 +699,3 @@ found_diff_early:
         blr
 
         .size FUNCTION, .-FUNCTION
-
-/* Data section */
-        .sect ".data", "aw"
-        .align 4
-        .type strange_constants, @object
-        .size strange_constants, 16
-strange_constants:
-        .long 0x01010101
-        .long 0x01010101
-        .long 0x80808080
-        .long 0x80808080

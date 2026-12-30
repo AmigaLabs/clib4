@@ -116,6 +116,15 @@ struct UnixSocket {
 
 extern int __set_current_path(const char * path_name);
 
+#if !defined(__arm__) && !defined(__aarch64__)
+/* The loader puts the writable segment at the start of a page, whatever the
+   low bits of its address in the file are. With .ctors first and aligned to
+   4 only, all data would be up to 12 bytes off its alignment: a fault for
+   the SPE's evldd, the wrong 16 bytes for AltiVec's lvx. So the segment has
+   to start at a multiple of 16; this adds no data to it. */
+__asm__(".section .ctors,\"aw\",@progbits\n\t.balign 16\n\t.previous");
+#endif
+
 struct ExecBase *SysBase = 0;
 struct ExecIFace *IExec = 0;
 

@@ -92,15 +92,6 @@ FUNCTION:
 	 * there are any nulls in the word.
 	 */
 
-        /* Put the address of the constants in
-	 * r11 (we'll overwrite it when we load 0x8080...)
-	 * This uses a relocation to patch the source register to
-	 * be one of r0, r2, or r13 depending on the small data
-	 * section into which fun_constants gets located
-	 */
-        lis r11,fun_constants@ha
-        addi r11,r11, fun_constants@l
-
         /* r3 will be used for returning length, so lets move src
 	 * out of there to r10
 	 */
@@ -111,14 +102,21 @@ FUNCTION:
 	 */
         andi. r3,r3,0x7
 
-        /* Load the 0x01010101 constant */
-        evldd r12,0(r11)
+        /* Build the 0x01010101 constant in both halves of r12.  It is
+	 * not loaded from memory: evldd needs an address that is a
+	 * multiple of 8, and data is not sure to be loaded at one
+	 */
+        lis r12,0x0101
+        ori r12,r12,0x0101
+        evmergelo r12,r12,r12
 
         /* Clear r0 out */
         evsplati r0,0
 
-        /* Load the 0x80808080 constant */
-        evldd r11,8(r11)
+        /* Build the 0x80808080 constant in both halves of r11 */
+        lis r11,0x8080
+        ori r11,r11,0x8080
+        evmergelo r11,r11,r11
 
         /* get (the word alignment of r10) * 8 to shift a mask by the
 	 * number of bytes which are unused by r10
@@ -358,14 +356,3 @@ finish2:
         blr
 
         .size FUNCTION, .-FUNCTION
-
-/* Data section */
-        .sect ".data", "aw"
-        .align 4
-        .type fun_constants, @object
-        .size fun_constants, 16
-fun_constants:
-        .long 0x01010101
-        .long 0x01010101
-        .long 0x80808080
-        .long 0x80808080
