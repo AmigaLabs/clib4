@@ -7,7 +7,7 @@
 #endif /* _STDIO_HEADERS_H */
 
 int
-fsetpos(FILE *stream, fpos_t *pos) {
+fsetpos(FILE *stream, const fpos_t *pos) {
     int result = EOF;
     struct _clib4 *__clib4 = __CLIB4;
 

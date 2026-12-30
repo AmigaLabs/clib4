@@ -151,7 +151,7 @@ extern int fseek(FILE *stream, long int offset, int wherefrom);
 extern long int ftell(FILE *stream);
 extern void rewind(FILE *stream);
 extern int fgetpos(FILE *stream, fpos_t *pos);
-extern int fsetpos(FILE *stream, fpos_t *pos);
+extern int fsetpos(FILE *stream, const fpos_t *pos);
 
 /****************************************************************************/
 
