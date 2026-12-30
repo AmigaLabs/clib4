@@ -18,12 +18,17 @@ mbsnrtowcs(wchar_t *wcs, const char **src, size_t n, size_t wn, mbstate_t *st) {
     size_t cnt = 0;
     size_t l;
     wchar_t wc;
+    mbstate_t count_state;
 
     if (st == NULL)
         st = &__clib4->wide_status->_mbsrtowcs_state;
 
-    if (wcs == NULL)
+    /* Counting leaves the caller's conversion state as it is, see mbsrtowcs() */
+    if (wcs == NULL) {
+        count_state = *st;
+        st = &count_state;
         wn = (size_t) -1;
+    }
 
     while (cnt < wn && n > 0) {
         l = mbrtowc(&wc, s, n, st);

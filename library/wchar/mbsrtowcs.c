@@ -20,15 +20,21 @@ mbsrtowcs(wchar_t *ws, const char **src, size_t wn, mbstate_t *st) {
     size_t cnt = 0;
     size_t l;
     wchar_t wc;
+    mbstate_t count_state;
 
     ENTER();
 
     if (st == NULL)
         st = &__clib4->wide_status->_mbsrtowcs_state;
 
-    /* Without a destination the characters are counted, with no limit */
-    if (ws == NULL)
+    /* Without a destination the characters are counted, with no limit.
+       Counting works on a copy of the conversion state: the call that
+       converts the same string afterwards starts from the same state */
+    if (ws == NULL) {
+        count_state = *st;
+        st = &count_state;
         wn = (size_t) -1;
+    }
 
     while (cnt < wn) {
         /* The string ends with a null character, which also ends every
