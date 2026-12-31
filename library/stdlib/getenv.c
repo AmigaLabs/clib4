@@ -13,7 +13,7 @@ getenv_r(struct _clib4 *__clib4, const char *name, int *offset) {
     char ***p_environ = &__clib4->__environment;
     register int len;
     register char **p;
-    const char *c;
+    char *c;
 
     ENTER();
 
@@ -35,14 +35,15 @@ getenv_r(struct _clib4 *__clib4, const char *name, int *offset) {
         goto out;
     }
 
+    /* No variable has a '=' in its name: "NAME=x" is not NAME */
+    if (strchr(name, '=') != NULL) {
+        SHOWMSG("a name cannot contain '='");
+        goto out;
+    }
+
     MutexObtain(__clib4->__environment_lock);
 
-    c = name;
-    len = 0;
-    while (*c && *c != '=') {
-        c++;
-        len++;
-    }
+    len = strlen(name);
 
     for (p = *p_environ; *p; ++p) {
         if (!strncmp (*p, name, len)) {
