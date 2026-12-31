@@ -46,8 +46,18 @@
 
 int __pthread_init_func(void);
 void __pthread_exit_func(void);
-void __attribute__((constructor, used)) __pthread_init();
-void __attribute__((destructor, used)) __pthread_exit();
+/*
+ * Before the constructors of libstdc++ (GCC 13 and newer give that of iostream
+ * the priority 90) and of the program, and after their destructors: with
+ * -athread=pthread they take a mutex already. The priorities up to 100 are for
+ * the implementation, which this library is a part of.
+ */
+#define PTHREAD_INIT_PRIORITY 50
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wprio-ctor-dtor"
+void __attribute__((constructor(PTHREAD_INIT_PRIORITY), used)) __pthread_init();
+void __attribute__((destructor(PTHREAD_INIT_PRIORITY), used)) __pthread_exit();
+#pragma GCC diagnostic pop
 
 struct MinList join_list;
 ThreadInfo threads[PTHREAD_THREADS_MAX];
