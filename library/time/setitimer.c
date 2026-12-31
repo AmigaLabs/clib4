@@ -133,6 +133,10 @@ itimer_create(struct _clib4 *__clib4, const struct itimerval *value) {
             NP_Start,       itimer_real_task,
             NP_Child,       TRUE,
             NP_UserData,    node,
+            /* The timer process uses no path. Without this, DOS gives it a
+               lock on the caller's current directory, which stays until the
+               timer ends, and that directory cannot be deleted meanwhile. */
+            NP_CurrentDir,  ZERO,
             NP_Output,      output,
             NP_CloseOutput, output != ZERO,
             TAG_END);
