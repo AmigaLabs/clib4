@@ -27,7 +27,7 @@ void __classic_cabs(complex double a1) {
 
 /* float cabsf(complex float) */
 void __classic_cabsf(complex float a1) {
-    CLASSIC_RETURN_FPR((cabsf)(a1));
+    CLASSIC_RETURN_FPR_FLOAT((cabsf)(a1));
 }
 
 /* long double cabsl(complex long double) */
@@ -42,7 +42,7 @@ void __classic_cimag(complex double a1) {
 
 /* float cimagf(complex float) */
 void __classic_cimagf(complex float a1) {
-    CLASSIC_RETURN_FPR((cimagf)(a1));
+    CLASSIC_RETURN_FPR_FLOAT((cimagf)(a1));
 }
 
 /* long double cimagl(complex long double) */
@@ -57,7 +57,7 @@ void __classic_creal(complex double a1) {
 
 /* float crealf(complex float) */
 void __classic_crealf(complex float a1) {
-    CLASSIC_RETURN_FPR((crealf)(a1));
+    CLASSIC_RETURN_FPR_FLOAT((crealf)(a1));
 }
 
 /* long double creall(complex long double) */
@@ -139,7 +139,7 @@ void __classic_sincos(double * a2, double * a3) {
 
 /* void sincosf(float, float *, float *) */
 void __classic_sincosf(float * a2, float * a3) {
-    (sincosf)((float) CLASSIC_FPR(1), a2, a3);
+    (sincosf)(CLASSIC_FPR_FLOAT(1), a2, a3);
 }
 
 /* void sincosl(double, double *, double *) */
@@ -154,7 +154,7 @@ void __classic_exp10(void) {
 
 /* float exp10f(float) */
 void __classic_exp10f(void) {
-    CLASSIC_RETURN_FPR((exp10f)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((exp10f)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* long double exp10l(long double) */
@@ -219,7 +219,7 @@ void __classic_pow10(void) {
 
 /* float pow10f(float) */
 void __classic_pow10f(void) {
-    CLASSIC_RETURN_FPR((pow10f)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((pow10f)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* long double pow10l(long double) */
@@ -264,12 +264,12 @@ void __classic_y0(void) {
 
 /* float j0f(float) */
 void __classic_j0f(void) {
-    CLASSIC_RETURN_FPR((j0f)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((j0f)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float y0f(float) */
 void __classic_y0f(void) {
-    CLASSIC_RETURN_FPR((y0f)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((y0f)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* double j1(double) */
@@ -284,12 +284,12 @@ void __classic_y1(void) {
 
 /* float j1f(float) */
 void __classic_j1f(void) {
-    CLASSIC_RETURN_FPR((j1f)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((j1f)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float y1f(float) */
 void __classic_y1f(void) {
-    CLASSIC_RETURN_FPR((y1f)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((y1f)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* double jn(int, double) */
@@ -304,17 +304,17 @@ void __classic_yn(int a1) {
 
 /* float jnf(int, float) */
 void __classic_jnf(int a1) {
-    CLASSIC_RETURN_FPR((jnf)(a1, (float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((jnf)(a1, CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float ynf(int, float) */
 void __classic_ynf(int a1) {
-    CLASSIC_RETURN_FPR((ynf)(a1, (float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((ynf)(a1, CLASSIC_FPR_FLOAT(1)));
 }
 
 /* int __fpclassify_float(float) */
 int __classic___fpclassify_float(void) {
-    return (__fpclassify_float)((float) CLASSIC_FPR(1));
+    return (__fpclassify_float)(CLASSIC_FPR_FLOAT(1));
 }
 
 /* int __fpclassify_double(double) */
@@ -329,7 +329,7 @@ int __classic___fpclassify_long_double(void) {
 
 /* int __signbit_float(float) */
 int __classic___signbit_float(void) {
-    return (__signbit_float)((float) CLASSIC_FPR(1));
+    return (__signbit_float)(CLASSIC_FPR_FLOAT(1));
 }
 
 /* int __signbit_double(double) */
@@ -344,207 +344,207 @@ int __classic___signbit_long_double(void) {
 
 /* float acosf(float) */
 void __classic_acosf(void) {
-    CLASSIC_RETURN_FPR((acosf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((acosf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float asinf(float) */
 void __classic_asinf(void) {
-    CLASSIC_RETURN_FPR((asinf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((asinf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float atanf(float) */
 void __classic_atanf(void) {
-    CLASSIC_RETURN_FPR((atanf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((atanf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float atan2f(float, float) */
 void __classic_atan2f(void) {
-    CLASSIC_RETURN_FPR((atan2f)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2)));
+    CLASSIC_RETURN_FPR_FLOAT((atan2f)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2)));
 }
 
 /* float ceilf(float) */
 void __classic_ceilf(void) {
-    CLASSIC_RETURN_FPR((ceilf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((ceilf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float cosf(float) */
 void __classic_cosf(void) {
-    CLASSIC_RETURN_FPR((cosf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((cosf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float coshf(float) */
 void __classic_coshf(void) {
-    CLASSIC_RETURN_FPR((coshf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((coshf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float expf(float) */
 void __classic_expf(void) {
-    CLASSIC_RETURN_FPR((expf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((expf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float fabsf(float) */
 void __classic_fabsf(void) {
-    CLASSIC_RETURN_FPR((fabsf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((fabsf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float floorf(float) */
 void __classic_floorf(void) {
-    CLASSIC_RETURN_FPR((floorf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((floorf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float fmodf(float, float) */
 void __classic_fmodf(void) {
-    CLASSIC_RETURN_FPR((fmodf)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2)));
+    CLASSIC_RETURN_FPR_FLOAT((fmodf)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2)));
 }
 
 /* float frexpf(float, int *) */
 void __classic_frexpf(int * a2) {
-    CLASSIC_RETURN_FPR((frexpf)((float) CLASSIC_FPR(1), a2));
+    CLASSIC_RETURN_FPR_FLOAT((frexpf)(CLASSIC_FPR_FLOAT(1), a2));
 }
 
 /* float ldexpf(float, int) */
 void __classic_ldexpf(int a2) {
-    CLASSIC_RETURN_FPR((ldexpf)((float) CLASSIC_FPR(1), a2));
+    CLASSIC_RETURN_FPR_FLOAT((ldexpf)(CLASSIC_FPR_FLOAT(1), a2));
 }
 
 /* float logf(float) */
 void __classic_logf(void) {
-    CLASSIC_RETURN_FPR((logf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((logf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float log10f(float) */
 void __classic_log10f(void) {
-    CLASSIC_RETURN_FPR((log10f)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((log10f)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float modff(float, float *) */
 void __classic_modff(float * a2) {
-    CLASSIC_RETURN_FPR((modff)((float) CLASSIC_FPR(1), a2));
+    CLASSIC_RETURN_FPR_FLOAT((modff)(CLASSIC_FPR_FLOAT(1), a2));
 }
 
 /* float powf(float, float) */
 void __classic_powf(void) {
-    CLASSIC_RETURN_FPR((powf)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2)));
+    CLASSIC_RETURN_FPR_FLOAT((powf)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2)));
 }
 
 /* float sinf(float) */
 void __classic_sinf(void) {
-    CLASSIC_RETURN_FPR((sinf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((sinf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float sinhf(float) */
 void __classic_sinhf(void) {
-    CLASSIC_RETURN_FPR((sinhf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((sinhf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float sqrtf(float) */
 void __classic_sqrtf(void) {
-    CLASSIC_RETURN_FPR((sqrtf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((sqrtf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float tanf(float) */
 void __classic_tanf(void) {
-    CLASSIC_RETURN_FPR((tanf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((tanf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float tanhf(float) */
 void __classic_tanhf(void) {
-    CLASSIC_RETURN_FPR((tanhf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((tanhf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float acoshf(float) */
 void __classic_acoshf(void) {
-    CLASSIC_RETURN_FPR((acoshf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((acoshf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float asinhf(float) */
 void __classic_asinhf(void) {
-    CLASSIC_RETURN_FPR((asinhf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((asinhf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float atanhf(float) */
 void __classic_atanhf(void) {
-    CLASSIC_RETURN_FPR((atanhf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((atanhf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float cbrtf(float) */
 void __classic_cbrtf(void) {
-    CLASSIC_RETURN_FPR((cbrtf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((cbrtf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float copysignf(float, float) */
 void __classic_copysignf(void) {
-    CLASSIC_RETURN_FPR((copysignf)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2)));
+    CLASSIC_RETURN_FPR_FLOAT((copysignf)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2)));
 }
 
 /* float erfcf(float) */
 void __classic_erfcf(void) {
-    CLASSIC_RETURN_FPR((erfcf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((erfcf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float erff(float) */
 void __classic_erff(void) {
-    CLASSIC_RETURN_FPR((erff)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((erff)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float expm1f(float) */
 void __classic_expm1f(void) {
-    CLASSIC_RETURN_FPR((expm1f)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((expm1f)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float fdimf(float, float) */
 void __classic_fdimf(void) {
-    CLASSIC_RETURN_FPR((fdimf)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2)));
+    CLASSIC_RETURN_FPR_FLOAT((fdimf)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2)));
 }
 
 /* float fmaf(float, float, float) */
 void __classic_fmaf(void) {
-    CLASSIC_RETURN_FPR((fmaf)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2), (float) CLASSIC_FPR(3)));
+    CLASSIC_RETURN_FPR_FLOAT((fmaf)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2), CLASSIC_FPR_FLOAT(3)));
 }
 
 /* float fmaxf(float, float) */
 void __classic_fmaxf(void) {
-    CLASSIC_RETURN_FPR((fmaxf)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2)));
+    CLASSIC_RETURN_FPR_FLOAT((fmaxf)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2)));
 }
 
 /* float fminf(float, float) */
 void __classic_fminf(void) {
-    CLASSIC_RETURN_FPR((fminf)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2)));
+    CLASSIC_RETURN_FPR_FLOAT((fminf)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2)));
 }
 
 /* float hypotf(float, float) */
 void __classic_hypotf(void) {
-    CLASSIC_RETURN_FPR((hypotf)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2)));
+    CLASSIC_RETURN_FPR_FLOAT((hypotf)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2)));
 }
 
 /* float lgammaf(float) */
 void __classic_lgammaf(void) {
-    CLASSIC_RETURN_FPR((lgammaf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((lgammaf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float log1pf(float) */
 void __classic_log1pf(void) {
-    CLASSIC_RETURN_FPR((log1pf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((log1pf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float logbf(float) */
 void __classic_logbf(void) {
-    CLASSIC_RETURN_FPR((logbf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((logbf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* long long int llrintf(float) */
 long long int __classic_llrintf(void) {
-    return (llrintf)((float) CLASSIC_FPR(1));
+    return (llrintf)(CLASSIC_FPR_FLOAT(1));
 }
 
 /* long int lrintf(float) */
 long int __classic_lrintf(void) {
-    return (lrintf)((float) CLASSIC_FPR(1));
+    return (lrintf)(CLASSIC_FPR_FLOAT(1));
 }
 
 /* long int lroundf(float) */
 long int __classic_lroundf(void) {
-    return (lroundf)((float) CLASSIC_FPR(1));
+    return (lroundf)(CLASSIC_FPR_FLOAT(1));
 }
 
 /* long long int llround(double) */
@@ -554,72 +554,72 @@ long long int __classic_llround(void) {
 
 /* long long int llroundf(float) */
 long long int __classic_llroundf(void) {
-    return (llroundf)((float) CLASSIC_FPR(1));
+    return (llroundf)(CLASSIC_FPR_FLOAT(1));
 }
 
 /* float nanf(const char *) */
 void __classic_nanf(const char * a1) {
-    CLASSIC_RETURN_FPR((nanf)(a1));
+    CLASSIC_RETURN_FPR_FLOAT((nanf)(a1));
 }
 
 /* float nearbyintf(float) */
 void __classic_nearbyintf(void) {
-    CLASSIC_RETURN_FPR((nearbyintf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((nearbyintf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float nextafterf(float, float) */
 void __classic_nextafterf(void) {
-    CLASSIC_RETURN_FPR((nextafterf)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2)));
+    CLASSIC_RETURN_FPR_FLOAT((nextafterf)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2)));
 }
 
 /* float nexttowardf(float, long double) */
 void __classic_nexttowardf(void) {
-    CLASSIC_RETURN_FPR((nexttowardf)((float) CLASSIC_FPR(1), CLASSIC_FPR(2)));
+    CLASSIC_RETURN_FPR_FLOAT((nexttowardf)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR(2)));
 }
 
 /* float remainderf(float, float) */
 void __classic_remainderf(void) {
-    CLASSIC_RETURN_FPR((remainderf)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2)));
+    CLASSIC_RETURN_FPR_FLOAT((remainderf)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2)));
 }
 
 /* float remquof(float, float, int *) */
 void __classic_remquof(int * a3) {
-    CLASSIC_RETURN_FPR((remquof)((float) CLASSIC_FPR(1), (float) CLASSIC_FPR(2), a3));
+    CLASSIC_RETURN_FPR_FLOAT((remquof)(CLASSIC_FPR_FLOAT(1), CLASSIC_FPR_FLOAT(2), a3));
 }
 
 /* float rintf(float) */
 void __classic_rintf(void) {
-    CLASSIC_RETURN_FPR((rintf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((rintf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float roundf(float) */
 void __classic_roundf(void) {
-    CLASSIC_RETURN_FPR((roundf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((roundf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float scalblnf(float, long int) */
 void __classic_scalblnf(long int a2) {
-    CLASSIC_RETURN_FPR((scalblnf)((float) CLASSIC_FPR(1), a2));
+    CLASSIC_RETURN_FPR_FLOAT((scalblnf)(CLASSIC_FPR_FLOAT(1), a2));
 }
 
 /* float scalbnf(float, int) */
 void __classic_scalbnf(int a2) {
-    CLASSIC_RETURN_FPR((scalbnf)((float) CLASSIC_FPR(1), a2));
+    CLASSIC_RETURN_FPR_FLOAT((scalbnf)(CLASSIC_FPR_FLOAT(1), a2));
 }
 
 /* float tgammaf(float) */
 void __classic_tgammaf(void) {
-    CLASSIC_RETURN_FPR((tgammaf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((tgammaf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* float truncf(float) */
 void __classic_truncf(void) {
-    CLASSIC_RETURN_FPR((truncf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((truncf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* int ilogbf(float) */
 int __classic_ilogbf(void) {
-    return (ilogbf)((float) CLASSIC_FPR(1));
+    return (ilogbf)(CLASSIC_FPR_FLOAT(1));
 }
 
 /* int finite(double) */
@@ -789,7 +789,7 @@ int __classic_ilogb(void) {
 
 /* float exp2f(float) */
 void __classic_exp2f(void) {
-    CLASSIC_RETURN_FPR((exp2f)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((exp2f)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* double exp2(double) */
@@ -809,7 +809,7 @@ void __classic_log2(void) {
 
 /* float log2f(float) */
 void __classic_log2f(void) {
-    CLASSIC_RETURN_FPR((log2f)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((log2f)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* long double log2l(long double) */
@@ -1209,12 +1209,12 @@ void __classic_strtold(const char * a1, char ** a2) {
 
 /* float strtof(const char *, char **) */
 void __classic_strtof(const char * a1, char ** a2) {
-    CLASSIC_RETURN_FPR((strtof)(a1, a2));
+    CLASSIC_RETURN_FPR_FLOAT((strtof)(a1, a2));
 }
 
 /* float atoff(const char *) */
 void __classic_atoff(const char * a1) {
-    CLASSIC_RETURN_FPR((atoff)(a1));
+    CLASSIC_RETURN_FPR_FLOAT((atoff)(a1));
 }
 
 /* char * ecvt(double, int, int *, int *) */
@@ -1244,7 +1244,7 @@ void __classic_wcstod(const wchar_t * a1, wchar_t ** a2) {
 
 /* float wcstof(const wchar_t *, wchar_t **) */
 void __classic_wcstof(const wchar_t * a1, wchar_t ** a2) {
-    CLASSIC_RETURN_FPR((wcstof)(a1, a2));
+    CLASSIC_RETURN_FPR_FLOAT((wcstof)(a1, a2));
 }
 
 /* int vfwscanf(FILE *, const wchar_t *, __va_list_tag *) */
@@ -1327,7 +1327,7 @@ int __classic___isnan(void) {
 
 /* int __isnanf(float) */
 int __classic___isnanf(void) {
-    return (__isnanf)((float) CLASSIC_FPR(1));
+    return (__isnanf)(CLASSIC_FPR_FLOAT(1));
 }
 
 /* int __isnanl(long double) */
@@ -1342,7 +1342,7 @@ int __classic___isinf(void) {
 
 /* int __isinff(float) */
 int __classic___isinff(void) {
-    return (__isinff)((float) CLASSIC_FPR(1));
+    return (__isinff)(CLASSIC_FPR_FLOAT(1));
 }
 
 /* int __isinfl(long double) */
@@ -1357,7 +1357,7 @@ int __classic___isnormal(void) {
 
 /* int __isnormalf(float) */
 int __classic___isnormalf(void) {
-    return (__isnormalf)((float) CLASSIC_FPR(1));
+    return (__isnormalf)(CLASSIC_FPR_FLOAT(1));
 }
 
 /* int __isnormall(long double) */
@@ -1372,7 +1372,7 @@ int __classic___isfinite_double(void) {
 
 /* int __isfinite_float(float) */
 int __classic___isfinite_float(void) {
-    return (__isfinite_float)((float) CLASSIC_FPR(1));
+    return (__isfinite_float)(CLASSIC_FPR_FLOAT(1));
 }
 
 /* int __isfinite_long_double(long double) */
@@ -1382,7 +1382,7 @@ int __classic___isfinite_long_double(void) {
 
 /* float strtof_l(const char *, char **, locale_t) */
 void __classic_strtof_l(const char * a1, char ** a2, locale_t a3) {
-    CLASSIC_RETURN_FPR((strtof_l)(a1, a2, a3));
+    CLASSIC_RETURN_FPR_FLOAT((strtof_l)(a1, a2, a3));
 }
 
 /* double strtod_l(const char *, char **, locale_t) */
@@ -1397,7 +1397,7 @@ void __classic_roundeven(void) {
 
 /* float roundevenf(float) */
 void __classic_roundevenf(void) {
-    CLASSIC_RETURN_FPR((roundevenf)((float) CLASSIC_FPR(1)));
+    CLASSIC_RETURN_FPR_FLOAT((roundevenf)(CLASSIC_FPR_FLOAT(1)));
 }
 
 /* long double roundevenl(long double) */
