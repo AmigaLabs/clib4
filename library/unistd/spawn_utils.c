@@ -185,7 +185,7 @@ build_fd_inherit_spec(struct _clib4 *__clib4, int fhin, int fhout, int fherr)
             continue;
         if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_SOCKET))
             continue;
-        if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY | FDF_PATH_ONLY))
+        if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY) || FLAG_IS_SET(fd->fd_Flags, FDF_PATH_ONLY))
             continue;
         if (fd->fd_Action != __fd_hook_entry)
             continue;
@@ -224,7 +224,7 @@ build_fd_inherit_spec(struct _clib4 *__clib4, int fhin, int fhout, int fherr)
             continue;
         if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_SOCKET))
             continue;
-        if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY | FDF_PATH_ONLY))
+        if (FLAG_IS_SET(fd->fd_Flags, FDF_IS_DIRECTORY) || FLAG_IS_SET(fd->fd_Flags, FDF_PATH_ONLY))
             continue;
         if (fd->fd_Action != __fd_hook_entry)
             continue;
@@ -256,7 +256,7 @@ build_fd_inherit_spec(struct _clib4 *__clib4, int fhin, int fhout, int fherr)
             written = snprintf(out + used, required - used, "%d:%lu:%s;", i,
                                (unsigned long) fd->fd_Flags, alias_token);
             if (written < 0 || (size_t) written >= (required - used)) {
-                free(out);
+                FreeVec(out);
                 return NULL;
             }
             continue;
@@ -273,7 +273,7 @@ build_fd_inherit_spec(struct _clib4 *__clib4, int fhin, int fhout, int fherr)
                                (unsigned long) child_handle);
             if (written < 0 || (size_t) written >= (required - used)) {
                 Close(child_handle);
-                free(out);
+                FreeVec(out);
                 return NULL;
             }
         }
