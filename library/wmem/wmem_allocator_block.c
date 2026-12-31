@@ -1463,6 +1463,31 @@ wmem_block_dump(void *private_data) {
                 (unsigned long) jumbo_bytes);
 }
 
+/* For mallinfo2(), with the memory lock held. */
+static void
+wmem_block_info(void *private_data, struct mallinfo2 *info) {
+    wmem_block_allocator_t *allocator = (wmem_block_allocator_t *) private_data;
+    wmem_block_hdr_t *block;
+
+    for (block = allocator->block_list; block != NULL; block = block->next) {
+        wmem_block_chunk_t *chunk = WMEM_BLOCK_TO_CHUNK(block);
+
+        if (chunk->jumbo) {
+            info->hblks++;
+            info->hblkhd += WMEM_BLOCK_HEADER_SIZE + chunk->len;
+            continue;
+        }
+        info->arena += WMEM_BLOCK_SIZE;
+        for (; chunk != NULL; chunk = WMEM_CHUNK_NEXT(chunk)) {
+            if (!chunk->used) {
+                info->ordblks++;
+                info->fordblks += chunk->len;
+            }
+        }
+    }
+    info->uordblks = info->arena - info->fordblks;
+}
+
 static void
 wmem_block_allocator_cleanup(void *private_data) {
     /* wmem guarantees that free_all() is called directly before this, so
@@ -1490,6 +1515,7 @@ wmem_block_allocator_init(wmem_allocator_t *allocator) {
     allocator->gc = &wmem_block_gc;
     allocator->cleanup = &wmem_block_allocator_cleanup;
     allocator->dump = &wmem_block_dump;
+    allocator->info = &wmem_block_info;
 
     allocator->private_data = (void *) block_allocator;
 

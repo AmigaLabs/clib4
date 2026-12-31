@@ -1400,6 +1400,8 @@ struct Clib4IFace {
     int (* siginterrupt) (int sig, int flag);                                                                                                        /* 4540 */
     const char * (* __get_ctype_table) (void);                                                                                                       /* 4544 */
     APTR (* __reap_start_thread) (APTR entry, const struct TagItem *tags);                                                                            /* 4548 */
+    struct mallinfo (* mallinfo) (void);                                                                                                              /* 4552 */
+    struct mallinfo2 (* mallinfo2) (void);                                                                                                            /* 4556 */
 };
 
 #if defined(__arm__)

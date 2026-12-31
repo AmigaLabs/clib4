@@ -304,6 +304,30 @@ wmem_block_fast_dump(void *private_data) {
     DebugPrintF("[clib4 dump] note: block_fast reuses nothing inside a block, per-allocation walk not possible\n");
 }
 
+/* For mallinfo2(), with the memory lock held. */
+static void
+wmem_block_fast_info(void *private_data, struct mallinfo2 *info) {
+    wmem_block_fast_allocator_t *allocator = (wmem_block_fast_allocator_t *) private_data;
+    wmem_block_fast_hdr_t *block;
+    wmem_block_fast_jumbo_t *jumbo;
+
+    /* Nothing inside a block is used again, so only its end is free. */
+    for (block = allocator->block_list; block != NULL; block = block->next) {
+        size_t taken = block->pos - (uintptr_t) block;
+
+        info->arena += WMEM_BLOCK_SIZE;
+        if (taken < WMEM_BLOCK_SIZE) {
+            info->ordblks++;
+            info->fordblks += WMEM_BLOCK_SIZE - taken;
+        }
+    }
+    for (jumbo = allocator->jumbo_list; jumbo != NULL; jumbo = jumbo->next) {
+        info->hblks++;
+        info->hblkhd += jumbo->size;
+    }
+    info->uordblks = info->arena - info->fordblks;
+}
+
 static void
 wmem_block_fast_allocator_cleanup(void *private_data) {
     wmem_block_fast_allocator_t *allocator = (wmem_block_fast_allocator_t *) private_data;
@@ -332,6 +356,7 @@ wmem_block_fast_allocator_init(wmem_allocator_t *allocator) {
     allocator->gc = &wmem_block_fast_gc;
     allocator->cleanup = &wmem_block_fast_allocator_cleanup;
     allocator->dump = &wmem_block_fast_dump;
+    allocator->info = &wmem_block_fast_info;
 
     allocator->private_data = (void *) block_allocator;
 

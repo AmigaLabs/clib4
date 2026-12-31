@@ -221,6 +221,18 @@ wmem_simple_dump(void *private_data) {
                 (long) allocator->count, (unsigned long) total, (long) allocator->size);
 }
 
+/* For mallinfo2(), with the memory lock held. */
+static void
+wmem_simple_info(void *private_data, struct mallinfo2 *info) {
+    wmem_simple_allocator_t *allocator = (wmem_simple_allocator_t *) private_data;
+    int i;
+
+    /* Each allocation comes from the system by itself. */
+    for (i = 0; i < allocator->count; i++)
+        info->arena += allocator->sizes[i];
+    info->uordblks = info->arena;
+}
+
 static void
 wmem_simple_allocator_cleanup(void *private_data) {
     wmem_simple_allocator_t *allocator;
@@ -248,6 +260,7 @@ wmem_simple_allocator_init(wmem_allocator_t *allocator) {
     allocator->gc = &wmem_simple_gc;
     allocator->cleanup = &wmem_simple_allocator_cleanup;
     allocator->dump = &wmem_simple_dump;
+    allocator->info = &wmem_simple_info;
 
     allocator->private_data = (void *) simple_allocator;
 

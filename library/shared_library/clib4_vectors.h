@@ -1229,5 +1229,8 @@ static void *CLIB4_VECTORS[] = {
         /* a program's thread, started as one of its thread group */
         (void *) (__reap_start_thread),                   /* 4548 */
 
+        (void *) (mallinfo),                              /* 4552 */
+        (void *) (mallinfo2),                             /* 4556 */
+
         (void *)-1
 };
