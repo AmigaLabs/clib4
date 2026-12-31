@@ -225,7 +225,13 @@ static int fmt_fp(struct _clib4 *__clib4, Out *f, long double y, int w, int p, i
 
     if (!isfinite(y)) {
         char *s = (t & 32) ? "inf" : "INF";
+#ifdef __SPE__
+        /* An SPE compare takes a NaN for a number, so y != y is never
+           true: isnan() looks at the bits */
+        if (isnan(y)) s = (t & 32) ? "nan" : "NAN";
+#else
         if (y != y) s = (t & 32) ? "nan" : "NAN";
+#endif
         pad(__clib4, f, ' ', w, 3 + pl, fl & ~ZERO_PAD);
         out(__clib4, f, prefix, pl);
         out(__clib4, f, s, 3);
