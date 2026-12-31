@@ -99,6 +99,7 @@
 #endif /* _STDLIB_CONSTRUCTOR_H */
 
 #include "reap.h"
+#include "../usergroup/group_list.h"
 
 /* This is variable defines where to start to bind unix local ports using inet addresses */
 struct UnixSocket {
@@ -876,6 +877,8 @@ BPTR libExpunge(struct LibraryManagerInterface *Self) {
         return result;
     }
 
+    __group_lists_exit();
+
     struct Clib4Resource *res = (APTR) IExec->OpenResource(RESOURCE_NAME);
     if (res) {
         IExec->ObtainSemaphore(&res->semaphore);
@@ -1358,6 +1361,8 @@ struct Clib4Library *libInit(struct Clib4Library *libBase, BPTR seglist, struct 
             goto out;
         }
     }
+
+    __group_lists_init();
 
 #ifdef ARIAOS4
     __reap_init();

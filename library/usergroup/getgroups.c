@@ -6,6 +6,10 @@
 #include "usergroup_headers.h"
 #endif /* _USERGROUP_HEADERS_H */
 
+#include <limits.h>
+
+#include "group_list.h"
+
 /* The most groups read from usergroup.library in one call. */
 #define MAX_GROUPS 256
 
@@ -33,18 +37,18 @@ int getgroups(int ngroups, gid_t *groups) {
         goto out;
     }
 
-    /* Without usergroup.library there is no supplementary group list. */
-    if (!__ensure_usergroup_library(__CLIB4)) {
-        result = 0;
-        goto out;
-    }
-
     {
         /* POSIX: a size of 0 asks for the number of groups and leaves the
            array alone; a smaller size than that number is EINVAL. So the
            whole list is read first, into a buffer of our own. */
         LONG all[MAX_GROUPS];
-        int count = __getgroups(MAX_GROUPS, all);
+        gid_t own[NGROUPS_MAX];
+        int count = __get_group_list(__CLIB4, own);
+        BOOL is_own = (BOOL) (count >= 0);
+
+        /* None set by the program: the one of usergroup.library. Without it there is none. */
+        if (!is_own)
+            count = __ensure_usergroup_library(__CLIB4) ? __getgroups(MAX_GROUPS, all) : 0;
 
         if (count < 0)
             goto out;
@@ -60,7 +64,7 @@ int getgroups(int ngroups, gid_t *groups) {
             }
 
             for (i = 0; i < count; i++)
-                groups[i] = (gid_t) all[i];
+                groups[i] = is_own ? own[i] : (gid_t) all[i];
         }
 
         result = count;

@@ -10,6 +10,8 @@
 #include "stdlib_constructor.h"
 #endif /* _STDLIB_CONSTRUCTOR_H */
 
+#include "group_list.h"
+
 /****************************************************************************/
 
 /* Pointer to errno, length == sizeof(long) */
@@ -20,6 +22,8 @@
 void usergroup_exit(void) {
 	ENTER();
     struct _clib4 *__clib4 = __CLIB4;
+
+	__forget_group_list(__clib4);
 
 	if (__clib4->__IUserGroup != NULL) {
 		DropInterface((struct Interface *)__clib4->__IUserGroup);
@@ -192,6 +196,9 @@ void usergroup_init(void) {
     struct _clib4 *__clib4 = __CLIB4;
 
 	ENTER();
+
+	/* One left by a program that never ended properly, at the same address */
+	__forget_group_list(__clib4);
 
 	/* Not being able to open usergroup.library is not a fatal condition:
 	 * see __ensure_usergroup_library() above. */
