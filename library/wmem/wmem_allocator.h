@@ -17,6 +17,7 @@
 
 #include "wmem_core.h"
 
+#include <malloc.h>
 #include <string.h>
 
 __BEGIN_DECLS
@@ -41,6 +42,9 @@ struct _wmem_allocator_t {
      * every OS block / chunk / allocation on the serial port via
      * DebugPrintF(). May be NULL. See wmem_dump_allocator(). */
     void  (*dump)(void *private_data);
+
+    /* Adds up what the allocator has, for mallinfo2(). 'info' is all zero. */
+    void  (*info)(void *private_data, struct mallinfo2 *info);
 
     /* Callback List */
     struct _wmem_user_cb_container_t *callbacks;

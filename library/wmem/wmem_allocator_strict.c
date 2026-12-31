@@ -245,6 +245,18 @@ wmem_strict_dump(void *private_data) {
                 (unsigned long) count, (unsigned long) total);
 }
 
+/* For mallinfo2(), with the memory lock held. */
+static void
+wmem_strict_info(void *private_data, struct mallinfo2 *info) {
+    wmem_strict_allocator_t *allocator = (wmem_strict_allocator_t *) private_data;
+    wmem_strict_allocator_block_t *block;
+
+    /* Each allocation comes from the system by itself, with its canaries. */
+    for (block = allocator->blocks; block != NULL; block = block->next)
+        info->arena += block->total_size;
+    info->uordblks = info->arena;
+}
+
 static size_t
 wmem_strict_size(void *private_data, const void *ptr) {
     wmem_strict_allocator_t *allocator = (wmem_strict_allocator_t *) private_data;
@@ -267,6 +279,7 @@ wmem_strict_allocator_init(wmem_allocator_t *allocator) {
     allocator->gc = &wmem_strict_gc;
     allocator->cleanup = &wmem_strict_allocator_cleanup;
     allocator->dump = &wmem_strict_dump;
+    allocator->info = &wmem_strict_info;
 
     allocator->private_data = (void *) strict_allocator;
 
