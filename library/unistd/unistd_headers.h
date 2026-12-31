@@ -19,7 +19,7 @@
 extern int __set_current_path(const char * path_name);
 extern int __strip_double_slash(char * file_name,int len);
 extern size_t __normalize_absolute_unix_path_name(const char *name, size_t len, char *out);
-extern int __time_delay(ULONG timercmd, struct timeval *tv, BOOL *by_alarm);
+extern int __time_delay(ULONG timercmd, struct timeval *tv, BOOL *by_alarm, BOOL *by_break);
 extern long __pathconf(struct MsgPort *port,int name);
 extern int itimer_real_task(void);
 extern void killitimer(void);
