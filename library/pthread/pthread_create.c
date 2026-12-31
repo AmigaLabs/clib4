@@ -527,9 +527,9 @@ pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(voi
 
     /* An earlier thread in this slot may still be leaving: its process id
      * must not be lost before that process is gone (see exit). */
-    if (__pthread_unparented_pids[threadnew] != 0) {
-        __pthread_process_gone(__pthread_unparented_pids[threadnew], 2 * TICKS_PER_SECOND);
-        __pthread_unparented_pids[threadnew] = 0;
+    if (__pthread_unparented_pids[slot] != 0) {
+        __pthread_process_gone(__pthread_unparented_pids[slot], 2 * TICKS_PER_SECOND);
+        __pthread_unparented_pids[slot] = 0;
     }
 
     D(("pthread_create: slot %d reserved (task %p)\n", slot, inf->task));
