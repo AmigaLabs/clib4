@@ -17,10 +17,13 @@
 
 extern struct TimeRequest *TimeReq;
 
-/* Returns 0, ENOMEM, or EINTR when a SIGALRM (*by_alarm set, if given), a
- * signal from kill() that ran a handler, or a ^C ended the delay early. */
+/* Returns 0, ENOMEM, or EINTR when a SIGALRM (*by_alarm set, if given) or a
+ * signal from kill() that ran a handler ended the delay early. A ^C also ends
+ * it early, with 0 and *by_break set (if given): it is posted again for the
+ * caller's __check_abort_f(), which runs the SIGINT handler, so only the
+ * caller can tell whether a handler ran. */
 int
-__time_delay(ULONG timercmd, struct timeval *tv, BOOL *by_alarm) {
+__time_delay(ULONG timercmd, struct timeval *tv, BOOL *by_alarm, BOOL *by_break) {
     ENTER();
     ULONG wait_mask, kill_wake;
     int result = 0;
@@ -34,6 +37,8 @@ __time_delay(ULONG timercmd, struct timeval *tv, BOOL *by_alarm) {
 
     if (by_alarm != NULL)
         *by_alarm = FALSE;
+    if (by_break != NULL)
+        *by_break = FALSE;
 
     /* kill() from another program rings kill_wake (main process only) */
     kill_wake = __kill_wake_mask(__clib4);
@@ -111,6 +116,8 @@ __time_delay(ULONG timercmd, struct timeval *tv, BOOL *by_alarm) {
          * break the execution
          */
         SetSignal(SIGBREAKF_CTRL_C, SIGBREAKF_CTRL_C);
+        if (by_break != NULL)
+            *by_break = TRUE;
     }
 
     SHOWVALUE(timeRequest->Time.Seconds);
