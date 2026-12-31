@@ -48,7 +48,17 @@
  * refer to only the __CTOR_END__ symbol in sh/crtend.o and the __DTOR_LIST__
  * symbol in sh/crtbegin.o, where they are defined.  */
 
+#ifdef __SPE__
+/*
+ * .ctors is the first section of a program's writable segment, and the loader places
+ * that segment by its start. On a multiple of 8, the doubles in .data and .bss
+ * stay on the 8 byte boundaries the linker gave them, which SPE's evldd and
+ * evstdd need: an alignment exception is not emulated.
+ */
+static void (*__CTOR_LIST__[1])(void) __attribute__((section(".ctors"), aligned(8))) = { (void *)~0 };
+#else
 static void (*__CTOR_LIST__[1])(void) __attribute__((section(".ctors"))) = { (void *)~0 };
+#endif
 static void (*__DTOR_LIST__[1])(void) __attribute__((section(".dtors"))) = { (void *)~0 };
 
 /* ===== BEGIN EH FRAME SUPPORT ===== */
