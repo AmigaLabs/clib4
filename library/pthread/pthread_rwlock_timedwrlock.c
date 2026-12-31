@@ -51,6 +51,10 @@ pthread_rwlock_timedwrlock(pthread_rwlock_t *lock, const struct timespec *abstim
 
     pthread_testcancel();
 
+    // as pthread_rwlock_wrlock() says: waiting for itself would take it twice
+    if (!SemaphoreIsInvalid(lock->semaphore) && SemaphoreIsMine(lock->semaphore))
+        return EDEADLK;
+
     result = pthread_rwlock_trywrlock(lock);
     if (result != EBUSY)
         return result;

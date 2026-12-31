@@ -48,6 +48,10 @@ pthread_rwlock_trywrlock(pthread_rwlock_t *lock) {
     if (SemaphoreIsInvalid(lock->semaphore))
         _pthread_rwlock_lazy_init(lock);
 
+    // the semaphore nests for its owner, the write lock does not
+    if (SemaphoreIsMine(lock->semaphore))
+        return EBUSY;
+
     ret = AttemptSemaphore(lock->semaphore);
 
     return (ret == TRUE) ? 0 : EBUSY;
