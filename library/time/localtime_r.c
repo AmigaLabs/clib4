@@ -30,7 +30,7 @@ localtime_r(const time_t *t, struct tm *tm_ptr) {
      * the offset at that time, summer time included.
      */
     {
-        ULONG amiga_seconds = (ULONG)(*t) > UNIX_TIME_OFFSET ? (ULONG)(*t) - UNIX_TIME_OFFSET : 0;
+        long long amiga_seconds = (long long) (*t) - UNIX_TIME_OFFSET;
         int isdst = -1;
         const char *zone = NULL;
 
