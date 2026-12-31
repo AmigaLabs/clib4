@@ -78,8 +78,10 @@ main(void) {
         free(all[i]);
     after = mallinfo2();
     show("all freed", &after);
+    /* A block that is kept for later is free but for its header, which counts as used:
+     * with small blocks (256 KB on ARiAOS4) more than one can be there. */
     if (!fast)
-        check(used(&after) == used(&before), "nothing is left");
+        check(used(&after) < used(&before) + 512, "nothing is left");
 
     old = mallinfo();
     after = mallinfo2();
