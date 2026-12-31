@@ -191,7 +191,7 @@ def bridge(name, ret, params):
             fpr += 1
             if fpr > MAX_FPR_ARGS:
                 sys.exit("%s: more than %d floating point arguments" % (name, MAX_FPR_ARGS))
-            args.append(("(float) " if k == "F" else "") + "CLASSIC_FPR(%d)" % fpr)
+            args.append(("CLASSIC_FPR_FLOAT(%d)" if k == "F" else "CLASSIC_FPR(%d)") % fpr)
         elif k == "V":
             formals.append("va_list " + a)
             copies.append(a)
@@ -208,9 +208,11 @@ def bridge(name, ret, params):
         rtype = "void"
     else:
         rtype = ret
+    # A float goes back in the format of a double, converted by its bits
+    fpr_return = "CLASSIC_RETURN_FPR_FLOAT" if rkind == "F" else "CLASSIC_RETURN_FPR"
     if not copies:
         if rkind in ("F", "D"):
-            body = "    CLASSIC_RETURN_FPR(%s);" % call
+            body = "    %s(%s);" % (fpr_return, call)
         elif rkind == "void":
             body = "    %s;" % call
         else:
@@ -222,7 +224,9 @@ def bridge(name, ret, params):
             lines.append("    va_list ap%s;" % n)
         if rkind not in ("void", "F", "D"):
             lines.append("    %s r;" % ret)
-        elif rkind in ("F", "D"):
+        elif rkind == "F":
+            lines.append("    float r;")
+        elif rkind == "D":
             lines.append("    double r;")
         for a in copies:
             lines.append("    CLASSIC_VA_COPY(ap%s, %s);" % (a[1:], a))
@@ -233,7 +237,7 @@ def bridge(name, ret, params):
         for a in copies:
             lines.append("    va_end(ap%s);" % a[1:])
         if rkind in ("F", "D"):
-            lines.append("    CLASSIC_RETURN_FPR(r);")
+            lines.append("    %s(r);" % fpr_return)
         elif rkind != "void":
             lines.append("    return r;")
         body = "\n".join(lines)

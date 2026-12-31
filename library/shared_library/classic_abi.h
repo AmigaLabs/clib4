@@ -180,6 +180,88 @@ extern void __classic_lfd_f1(double d);
     (__builtin_expect(__classic_fprs_direct, 1) ?               \
      __classic_get_fpr(__classic_context(), n) : __classic_stfd(n))
 
+/*
+ * A float in a classic register has the format of a double.  SPE's
+ * conversions between the two (efscfd, efdcfs) take an infinity, a NaN
+ * or a denormal for a number, and give the largest float or zero, so
+ * those values are converted by their bits.  Every other value goes
+ * through the cast, which is exact for a double that holds a float.
+ */
+static inline float
+__classic_double_to_float(double d) {
+    union { uint32 w[2]; double d; } in;
+    union { uint32 w; float f; } out;
+    uint32 sign, exponent, high;
+
+    in.d = d;
+    sign = in.w[0] & 0x80000000;
+    exponent = (in.w[0] >> 20) & 0x7ff;
+    /* The 23 bits of a float's fraction */
+    high = ((in.w[0] & 0x000fffff) << 3) | (in.w[1] >> 29);
+
+    if (exponent == 0x7ff) {
+        /* Infinity or NaN: a NaN keeps its payload, and stays a NaN */
+        out.w = sign | 0x7f800000 | high;
+        if (high == 0 && ((in.w[0] & 0x000fffff) != 0 || in.w[1] != 0))
+            out.w |= 0x00400000;
+        return out.f;
+    }
+    if (exponent == 0) {
+        /* Zero, or a double too small for a float */
+        out.w = sign;
+        return out.f;
+    }
+    if (exponent < 1023 - 126) {
+        /* A denormal float: its fraction with the leading 1, shifted down */
+        uint32 shift = (1023 - 126) - exponent;
+
+        out.w = sign | (shift < 24 ? (0x00800000 | high) >> shift : 0);
+        return out.f;
+    }
+    return (float) d;
+}
+
+static inline double
+__classic_float_to_double(float f) {
+    union { uint32 w; float f; } in;
+    union { uint32 w[2]; double d; } out;
+    uint32 sign, exponent, fraction;
+
+    in.f = f;
+    sign = in.w & 0x80000000;
+    exponent = (in.w >> 23) & 0xff;
+    fraction = in.w & 0x007fffff;
+
+    if (exponent == 0xff) {
+        /* Infinity or NaN, with its payload */
+        out.w[0] = sign | 0x7ff00000 | (fraction >> 3);
+        out.w[1] = fraction << 29;
+        return out.d;
+    }
+    if (exponent == 0) {
+        int e = 1023 - 126;
+
+        if (fraction == 0) {
+            out.w[0] = sign;
+            out.w[1] = 0;
+            return out.d;
+        }
+        /* A denormal float is a normal double: find its leading 1 */
+        while ((fraction & 0x00800000) == 0) {
+            fraction <<= 1;
+            e--;
+        }
+        fraction &= 0x007fffff;
+        out.w[0] = sign | ((uint32) e << 20) | (fraction >> 3);
+        out.w[1] = fraction << 29;
+        return out.d;
+    }
+    return (double) f;
+}
+
+/* The classic caller's register fN, which holds a float */
+#define CLASSIC_FPR_FLOAT(n) __classic_double_to_float(CLASSIC_FPR(n))
+
 /* Return v to the classic caller, in f1 */
 #define CLASSIC_RETURN_FPR(v) do {                              \
     double __classic_v = (v);                                   \
@@ -188,6 +270,9 @@ extern void __classic_lfd_f1(double d);
     else                                                        \
         __classic_lfd_f1(__classic_v);                          \
 } while (0)
+
+/* Return the float v to the classic caller, in f1 */
+#define CLASSIC_RETURN_FPR_FLOAT(v) CLASSIC_RETURN_FPR(__classic_float_to_double(v))
 
 /* The System V ABI's va_list, which SPE code uses too */
 struct __classic_va_list {
