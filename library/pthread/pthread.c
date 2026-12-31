@@ -49,15 +49,27 @@ void __pthread_exit_func(void);
 /*
  * Before the constructors of libstdc++ (GCC 13 and newer give that of iostream
  * the priority 90) and of the program, and after their destructors: with
- * -athread=pthread they take a mutex already. The priorities up to 100 are for
- * the implementation, which this library is a part of.
+ * -athread=pthread they take a mutex already.
  */
-#define PTHREAD_INIT_PRIORITY 50
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wprio-ctor-dtor"
-void __attribute__((constructor(PTHREAD_INIT_PRIORITY), used)) __pthread_init();
-void __attribute__((destructor(PTHREAD_INIT_PRIORITY), used)) __pthread_exit();
-#pragma GCC diagnostic pop
+#if defined(__arm__) || defined(__aarch64__)
+/*
+ * No priority on ARM: programs are linked with ld -r, which leaves
+ * .init_array.00050 a section of its own. crtbegin.o walks .init_array only,
+ * and would never run a constructor with a priority.
+ */
+void __attribute__((constructor, used)) __pthread_init();
+void __attribute__((destructor, used)) __pthread_exit();
+#else
+/*
+ * constructor(50) and destructor(50), put in their sections by hand: GCC 6, the
+ * SPE compiler, warns about these priorities and has no option to turn that off.
+ * 65485 is 65535 - 50.
+ */
+void __pthread_init(void);
+void __pthread_exit(void);
+static void (*__pthread_ctor)(void) __attribute__((used, section(".ctors.65485"))) = __pthread_init;
+static void (*__pthread_dtor)(void) __attribute__((used, section(".dtors.65485"))) = __pthread_exit;
+#endif
 
 struct MinList join_list;
 ThreadInfo threads[PTHREAD_THREADS_MAX];
