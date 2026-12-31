@@ -54,7 +54,6 @@ static void timespec_sub(struct timespec *ts1, const struct timespec *ts2, const
 int
 pthread_mutex_timedlock(pthread_mutex_t *mutex, const struct timespec *abstime) {
     int result;
-    struct _clib4 *__clib4 = __CLIB4;
 
     if (mutex == NULL)
         return EINVAL;
@@ -95,26 +94,52 @@ pthread_mutex_timedlock(pthread_mutex_t *mutex, const struct timespec *abstime) 
         return ETIMEDOUT;
     }
 
-    MutexObtain(timerMutex);
+    /*
+     * The timer has to signal the thread that waits, so it is the thread's own
+     * (see _pthread_cond_timedwait()). One for the whole program signalled the
+     * task that opened it, the main thread: every other one waited forever.
+     */
+    ThreadInfo *inf = GetCurrentThreadInfo();
+    struct TimeRequest *timerIO;
+    uint32 sigMask;
 
-    uint32 sigMask = 1L << timedTimerPort->mp_SigBit;
+    if (inf == NULL) {
+        /* A task that is no thread of ours: look again every tick */
+        for (;;) {
+            Delay(1);
+            result = pthread_mutex_trylock(mutex);
+            if (result != EBUSY)
+                return result;
+            clock_gettime(CLOCK_REALTIME, &starttime);
+            timespec_sub(&timeout, &normabs, &starttime);
+            if (timeout.tv_sec < 0 || (timeout.tv_sec == 0 && timeout.tv_nsec <= 0))
+                return ETIMEDOUT;
+        }
+    }
 
-    timedTimerIO->Request.io_Command = TR_ADDREQUEST;
-    timedTimerIO->Request.io_Flags = 0;
-    TIMESPEC_TO_OLD_TIMEVAL(&timedTimerIO->Time, &timeout);
+    timerIO = &inf->timerIO;
+    if (!inf->timerOpen) {
+        if (!OpenTimerDevice((struct IORequest *) timerIO, &inf->timerPort, FindTask(NULL)))
+            return EINVAL;
+        inf->timerOpen = TRUE;
+    }
+    sigMask = 1L << inf->timerPort.mp_SigBit;
+
+    timerIO->Request.io_Command = TR_ADDREQUEST;
+    timerIO->Request.io_Flags = 0;
+    TIMESPEC_TO_OLD_TIMEVAL(&timerIO->Time, &timeout);
 
     SetSignal(0, sigMask);
-    SendIO((struct IORequest *) timedTimerIO);
+    while (GetMsg(&inf->timerPort)) { /* drain */ }
+    SendIO((struct IORequest *) timerIO);
 
     result = MutexAttemptWithSignal(mutex->mutex, sigMask);
 
-    // Abort timer if we got the lock
-    if (!(result & sigMask)) {
-        AbortIO((struct IORequest *) timedTimerIO);
-        WaitIO((struct IORequest *) timedTimerIO);
-    }
-
-    MutexRelease(timerMutex);
+    if (!CheckIO((struct IORequest *) timerIO))
+        AbortIO((struct IORequest *) timerIO);
+    WaitIO((struct IORequest *) timerIO);
+    /* See the comment in _pthread_cond_timedwait() */
+    timerIO->Request.io_Flags |= IOF_QUICK;
 
     if (result & sigMask) {
         result = ETIMEDOUT;

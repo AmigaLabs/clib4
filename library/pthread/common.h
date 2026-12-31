@@ -165,9 +165,6 @@ extern uint32 __pthread_unparented_pids[PTHREAD_THREADS_MAX];
 BOOL __pthread_process_gone(uint32 pid, ULONG max_ticks);
 extern APTR tls_sem;
 extern TLSKey tlskeys[PTHREAD_KEYS_MAX];
-extern APTR timerMutex;
-extern struct TimeRequest *timedTimerIO;
-extern struct MsgPort *timedTimerPort;
 
 int SemaphoreIsInvalid(struct SignalSemaphore *sem);
 int SemaphoreIsMine(struct SignalSemaphore *sem);
