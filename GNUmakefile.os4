@@ -53,6 +53,7 @@ AR := ppc-amigaos-ar -q
 LD := ppc-amigaos-ld
 RANLIB := ppc-amigaos-ranlib
 STRIP := ppc-amigaos-strip
+READELF := ppc-amigaos-readelf
 RANLIB := ppc-amigaos-ranlib
 HOST_CXX := g++
 SDK_INCLUDE ?= $(abspath $(addsuffix ../ppc-amigaos/SDK/include/,$(dir $(shell which $(word 1,$(CC))))))
@@ -437,6 +438,9 @@ else
 clib4.library: clib4.library.debug
 	cp $(BUILD_DIR)/$< $(BUILD_DIR)/$@
 	$(STRIP) -R.comment -R.sdata2 --strip-unneeded-rel-relocs $(BUILD_DIR)/$@
+ifdef SPE
+	$(SPE_CHECK_DATA_ALIGNMENT)
+endif
 endif
 
 ##############################################################################
@@ -597,6 +601,21 @@ endif
 
 compile-tests:
 	$(MAKE) -C "$(LIB_ROOT)/test_programs" CC="$(CC)" CXX="$(CXX)" COPY="$(COPY)" DELETE="$(DELETE)" MAKEDIR="$(MAKEDIR)"
+
+# SPE's evldd and evstdd need their doubles on 8 byte boundaries, and an
+# alignment exception is not emulated.  The sections are aligned within the
+# file, but the loader places a writable segment by its start: if that is not
+# a multiple of 8, every double in .data and .bss is 4 bytes off at run time.
+# Fail the build rather than ship such a library.
+define SPE_CHECK_DATA_ALIGNMENT
+@for addr in `$(READELF) -lW $(BUILD_DIR)/$@ | awk '$$1 == "LOAD" && $$7 ~ /W/ { print $$3 }'`; do \
+	if [ $$(( $$addr % 8 )) -ne 0 ]; then \
+		echo "$@: the writable segment starts at $$addr, which is not a multiple of 8:" \
+			"SPE code would fault on its doubles" >&2; \
+		exit 1; \
+	fi; \
+done
+endef
 
 # Regenerate the classic ABI entry points of the SPE library from its
 # vector table (see library/shared_library/classic_abi.h).  Run it with
