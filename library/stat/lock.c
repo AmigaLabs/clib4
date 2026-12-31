@@ -183,3 +183,54 @@ __is_soft_link(const char *name) {
 
     return (BOOL) (link_length > 0);
 }
+
+/*
+ * TRUE if the last component of 'name' (an AmigaDOS name) is a soft link,
+ * whether or not its target exists. It is looked up relative to a lock on
+ * the directory that holds it, without following it: LockTags() then fails
+ * with ERROR_IS_SOFT_LINK. mkdir() and open() ask this. Needs dos.library 53.117 (LK_ResolveSL); with an
+ * older one the answer is always FALSE.
+ */
+BOOL
+__names_soft_link(const char *name) {
+    struct Library *dos_base = (struct Library *) IDOS->Data.LibBase;
+    const char *base = (const char *) FilePart((STRPTR) name);
+    size_t dir_len = (size_t) (base - name);
+    char dir_name[PATH_MAX];
+    BPTR dir = BZERO;
+    BPTR old_dir = BZERO;
+    BPTR lock;
+    LONG error;
+
+    if (dos_base->lib_Version < 53 || (dos_base->lib_Version == 53 && dos_base->lib_Revision < 117))
+        return FALSE;
+
+    if (base[0] == '\0' || dir_len >= sizeof(dir_name))
+        return FALSE;
+
+    if (dir_len > 0) {
+        memcpy(dir_name, name, dir_len);
+        dir_name[dir_len] = '\0';
+
+        dir = Lock((STRPTR) dir_name, SHARED_LOCK);
+        if (dir == BZERO)
+            return FALSE;
+
+        old_dir = SetCurrentDir(dir);
+    }
+
+    lock = LockTags(LK_Name, base, LK_Mode, SHARED_LOCK, LK_ResolveSL, FALSE, TAG_DONE);
+    error = IoErr();
+
+    if (dir != BZERO) {
+        SetCurrentDir(old_dir);
+        UnLock(dir);
+    }
+
+    if (lock != BZERO) {
+        UnLock(lock);
+        return FALSE;
+    }
+
+    return (BOOL) (error == ERROR_IS_SOFT_LINK);
+}

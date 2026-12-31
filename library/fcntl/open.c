@@ -125,6 +125,16 @@ __open_r(struct _clib4 *__clib4, const char *path_name, int open_flag, ... /* mo
         }
     }
 
+    /* POSIX: O_CREAT with O_EXCL fails for a soft link, whatever it points to,
+       and O_NOFOLLOW never opens one. Open() would follow it. */
+    if ((FLAG_IS_SET(open_flag, O_CREAT | O_EXCL) || FLAG_IS_SET(open_flag, O_NOFOLLOW)) &&
+        __names_soft_link(path_name)) {
+        SHOWMSG("the name is a soft link");
+
+        __set_errno(FLAG_IS_SET(open_flag, O_CREAT | O_EXCL) ? EEXIST : ELOOP);
+        goto out;
+    }
+
     if (Strnicmp(path_name, "PIPE:", 5) == SAME && FLAG_IS_SET(open_flag, O_CREAT)) {
         open_mode = MODE_NEWFILE;
     }
