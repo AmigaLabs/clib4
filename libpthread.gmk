@@ -127,10 +127,6 @@ PTHREAD_LIB := \
 SOURCES_SHARED = $(addprefix $(OUT_SHARED)/, $(PTHREAD_LIB))
 SOURCES_STATIC = $(addprefix $(OUT_STATIC)/, $(PTHREAD_LIB))
 
-# Only used if CLIB4_LOCK_CHECK is set, but part of each program with threads: small, not fast
-$(OUT_STATIC)/pthread/lock_%.o : CFLAGS += -Os
-$(OUT_SHARED)/pthread/lock_%.o : CFLAGS += -Os
-
 # Dependencies to rebuild if the library version changes
 
 $(OUT_STATIC)/%.o : CFLAGS += $(LARGEDATA)
