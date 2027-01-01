@@ -46,6 +46,11 @@ struct _wmem_allocator_t {
     /* Adds up what the allocator has, for mallinfo2(). 'info' is all zero. */
     void  (*info)(void *private_data, struct mallinfo2 *info);
 
+    /* An error in the program was found and reported: it ends as soon as the lock is free. */
+    bool failed;
+    /* What CLIB4_LEAK_CHECK keeps (stdlib/leak_check.c), or NULL. */
+    void *leaks;
+
     /* Callback List */
     struct _wmem_user_cb_container_t *callbacks;
 

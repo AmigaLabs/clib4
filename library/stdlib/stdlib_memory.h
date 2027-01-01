@@ -46,6 +46,17 @@ extern void __memory_lock(struct _clib4 *__clib4);
 extern void __memory_unlock(struct _clib4 *__clib4);
 extern wmem_allocator_t *__get_wmem_allocator(struct _clib4 *__clib4);
 
+/* What CLIB4_LEAK_CHECK notes, with the lock held (stdlib/leak_check.c) */
+extern void __leak_check_add(wmem_allocator_t *allocator, const void *data, size_t size);
+extern void __leak_check_remove(wmem_allocator_t *allocator, const void *data);
+/* From libOpen and libClose: it begins when the library is ready, looks at the files and for pointers while there are any, and reports
+ * before the allocator goes. */
+extern void __leak_check_start(struct _clib4 *__clib4);
+extern void __leak_check_files(struct _clib4 *__clib4);
+/* All allocations by their callers */
+extern void __leak_check_show(struct _clib4 *__clib4);
+extern void __leak_check_end(struct _clib4 *__clib4);
+
 extern void __free_r(struct _clib4 *__clib4, void *ptr);
 
 #endif /* _STDLIB_MEMORY_H */

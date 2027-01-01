@@ -26,6 +26,7 @@
 #include "wmem_allocator_block.h"
 #include "wmem_allocator_block_fast.h"
 #include "wmem_allocator_strict.h"
+#include "wmem_allocator_guard.h"
 
 // #define ULTRA_MEMORY_DEBUG
 #ifdef ULTRA_MEMORY_DEBUG
@@ -481,6 +482,8 @@ wmem_allocator_type_name(const wmem_allocator_type_t type) {
         case WMEM_ALLOCATOR_BLOCK:      return "block";
         case WMEM_ALLOCATOR_BLOCK_FAST: return "block_fast";
         case WMEM_ALLOCATOR_STRICT:     return "strict";
+        case WMEM_ALLOCATOR_GUARD:      return "guard";
+        case WMEM_ALLOCATOR_GUARD_BEFORE: return "guard, before";
         default:                        return "unknown";
     }
 }
@@ -547,6 +550,8 @@ wmem_allocator_new(const wmem_allocator_type_t type) {
     allocator->type = real_type;
     allocator->callbacks = NULL;
     allocator->in_scope = true;
+    allocator->failed = false;
+    allocator->leaks = NULL;
 
     switch (real_type) {
         case WMEM_ALLOCATOR_SIMPLE:
@@ -560,6 +565,14 @@ wmem_allocator_new(const wmem_allocator_type_t type) {
             break;
         case WMEM_ALLOCATOR_STRICT:
             wmem_strict_allocator_init(allocator);
+            break;
+        case WMEM_ALLOCATOR_GUARD:
+        case WMEM_ALLOCATOR_GUARD_BEFORE:
+            wmem_guard_allocator_init(allocator);
+            if (allocator->private_data == NULL) {
+                allocator->type = WMEM_ALLOCATOR_BLOCK;
+                wmem_block_allocator_init(allocator);
+            }
             break;
         default:
             break;

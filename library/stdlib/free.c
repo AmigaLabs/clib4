@@ -29,9 +29,18 @@ __free_r(struct _clib4 *__clib4, void *ptr) {
 		return;
 	}
 
-    wmem_free(allocator, ptr);
+	if (__clib4_unlikely(allocator->leaks != NULL))
+		__leak_check_remove(allocator, ptr);
+	wmem_free(allocator, ptr);
 
 	__memory_unlock(__clib4);
+
+	/* Not with the lock held: other threads need it to end */
+	if (__clib4_unlikely(allocator->failed)) {
+		/* Once: the end of the program frees more */
+		allocator->failed = false;
+		abort();
+	}
 }
 
 void

@@ -69,8 +69,32 @@ At moment you can use:
 | 2     | WMEM_ALLOCATOR_BLOCK      |
 | 3     | WMEM_ALLOCATOR_STRICT     |
 | 4     | WMEM_ALLOCATOR_BLOCK_FAST |
+| 5     | WMEM_ALLOCATOR_GUARD      |
+| 6     | WMEM_ALLOCATOR_GUARD_BEFORE |
 
 The default one is `WMEM_ALLOCATOR_BLOCK`. `WMEM_ALLOCATOR_SIMPLE` can crash on some situation. Please refer to `wmem/wmem_core.h` for all details. 
+
+#### Finding memory errors
+
+`CLIB4_MEMORY_ALLOCATOR=5` gives each allocation pages of its own, which end at a page that the MMU keeps closed. A
+program that reads or writes behind an allocation, or uses memory it has freed, stops at that very instruction; before the
+system's crash report, clib4 says on the error output and the serial port which memory it was and who allocated and freed
+it. Memory freed twice, a pointer that `malloc()` did not return, and writes that are too close to the allocation for
+the MMU to see (found when it is freed) are reported in the same way, and the program ends with `abort()`. No new build is
+needed, but only programs that are not stripped show the names of their functions.
+
+`6` has the closed page before the allocation instead.
+
+- Each allocation takes at least 8 KB, and freed memory stays closed until there are 32 MB of it (`CLIB4_MEMORY_KEEP`, in MB).
+- The closed page begins at a multiple of 16 bytes: reading up to 15 bytes behind an allocation is not noticed.
+- Only what goes through `malloc()` is guarded, not variables. On ARM there is no report before the crash.
+
+`CLIB4_LEAK_CHECK=1` works with all allocators. At the end it reports memory that was not freed and to which no pointer is
+left in the data of the program, by the place that allocated it; files and sockets that are still
+open; and signals that were not freed. Memory that only a local variable of `main()` points to when the program calls `exit()`
+counts as lost, and so does what only the data of a shared object points to. With it `malloc_dump()` also shows who made the allocations.
+
+Set these variables for the one program only, with `Set` in its Shell, as all programs see them in `ENV:`.
 
 To enable memory debug set `MEMORY_DEBUG` to 1 in `wmem_core.h` or pass it in GNUMakefile when compiling
 

@@ -62,6 +62,8 @@ __malloc_aligned_r(struct _clib4 *__clib4, size_t size, int32_t alignment) {
 
     if (!result)
         __set_errno_r(__clib4, ENOMEM);
+    else if (__clib4_unlikely(allocator->leaks != NULL))
+        __leak_check_add(allocator, result, size);
 
     __memory_unlock(__clib4);
 
