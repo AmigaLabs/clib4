@@ -49,8 +49,13 @@ typedef unsigned char sa_family_t;
 #define	SOCK_RDM		4	/* reliably-delivered message */
 #define	SOCK_SEQPACKET	5	/* sequenced packet stream */
 
+/*
+ * Flags that may be OR'ed into the type argument of socket() and
+ * socketpair(), and passed to accept4() (POSIX.1-2024). Their bits are
+ * those of O_CLOEXEC and O_NONBLOCK, clear of every socket type.
+ */
 #ifndef SOCK_CLOEXEC
-#define SOCK_CLOEXEC   0    /* for now set bot to 0 */
+#define SOCK_CLOEXEC   O_CLOEXEC
 #define SOCK_NONBLOCK  O_NONBLOCK
 #endif
 
@@ -308,6 +313,7 @@ enum
 };
 
 extern int accept(int sockfd,struct sockaddr *cliaddr,socklen_t *addrlen);
+extern int accept4(int sockfd, struct sockaddr *cliaddr, socklen_t *addrlen, int flags);
 extern int bind(int socket, const struct sockaddr *address, socklen_t address_len);
 extern int connect(int socket, const struct sockaddr *address, socklen_t address_len);
 extern int getpeername(int socket, struct sockaddr *address, socklen_t *address_len);

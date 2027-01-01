@@ -1402,6 +1402,7 @@ struct Clib4IFace {
     APTR (* __reap_start_thread) (APTR entry, const struct TagItem *tags);                                                                            /* 4548 */
     struct mallinfo (* mallinfo) (void);                                                                                                              /* 4552 */
     struct mallinfo2 (* mallinfo2) (void);                                                                                                            /* 4556 */
+    int (* accept4) (int sockfd, struct sockaddr *cliaddr, socklen_t *addrlen, int flags);                                                            /* 4560 */
 };
 
 #if defined(__arm__)
