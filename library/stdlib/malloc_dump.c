@@ -26,6 +26,7 @@ malloc_dump(void) {
     __memory_lock(__clib4);
 
     wmem_dump_allocator(__get_wmem_allocator(__clib4));
+    __leak_check_show(__clib4);
 
     __memory_unlock(__clib4);
 }

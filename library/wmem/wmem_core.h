@@ -60,13 +60,19 @@ typedef enum _wmem_allocator_type_t {
                 memory usage via things like canaries and scrubbing freed
                 memory. Valgrind is the better choice on platforms that support
                 it. */
-    WMEM_ALLOCATOR_BLOCK_FAST /**< A block allocator like WMEM_ALLOCATOR_BLOCK
+    WMEM_ALLOCATOR_BLOCK_FAST, /**< A block allocator like WMEM_ALLOCATOR_BLOCK
                 but even faster by tracking absolutely minimal metadata and
                 never reusing space freed inside a block. Only allocations of
                 128 KB or more, which get memory of their own, are given back
                 by 'free'. Useful only for very short-lived scopes where
                 there's no reason to free individual allocations because
                 the next free_all is always just around the corner. */
+    WMEM_ALLOCATOR_GUARD, /**< For finding memory errors: each allocation has
+                pages of its own and ends at a closed one, freed memory stays
+                closed for a while. An access outside stops the program
+                there. See guard_heap.h. */
+    WMEM_ALLOCATOR_GUARD_BEFORE /**< The same with the closed page before the
+                allocation. */
 } wmem_allocator_type_t;
 
 /** Allocate the requested amount of memory in the given pool.

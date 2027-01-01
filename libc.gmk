@@ -158,6 +158,7 @@ C_POSIX := \
 	posix/globfree.o \
 	posix/basename.o \
 	debug/backtrace.o \
+	debug/report.o \
 	debug/backtrace_symbols.o \
 	debug/backtrace_symbols_fd.o \
 	posix/dirname.o \
@@ -548,6 +549,8 @@ C_STDLIB := \
 	stdlib/main.o \
 	stdlib/malloc.o \
 	stdlib/mallinfo.o \
+	stdlib/leak_check.o \
+	stdlib/leak_table.o \
 	stdlib/malloc_dump.o \
 	stdlib/malloc_usable_size.o \
 	stdlib/mblen.o \
@@ -972,6 +975,8 @@ C_WMEM := \
     wmem/wmem_allocator_block.o \
     wmem/wmem_allocator_block_fast.o \
     wmem/wmem_allocator_simple.o \
+    wmem/wmem_allocator_guard.o \
+    wmem/guard_heap.o \
     wmem/wmem_allocator_strict.o \
     wmem/wmem_array.o \
     wmem/wmem_core.o \

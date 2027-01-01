@@ -88,6 +88,7 @@
 #include "clib4.h"
 #include "uuid.h"
 
+#include "stdlib_memory.h"
 #include "interface.h"
 #ifdef __SPE__
 #include "classic_abi.h"
@@ -747,6 +748,10 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
                     __clib4->__wof_mem_allocator_type = WMEM_ALLOCATOR_STRICT;
                 else if (!IUtility->Stricmp(envbuf, "4"))
                     __clib4->__wof_mem_allocator_type = WMEM_ALLOCATOR_BLOCK_FAST;
+                else if (!IUtility->Stricmp(envbuf, "5"))
+                    __clib4->__wof_mem_allocator_type = WMEM_ALLOCATOR_GUARD;
+                else if (!IUtility->Stricmp(envbuf, "6"))
+                    __clib4->__wof_mem_allocator_type = WMEM_ALLOCATOR_GUARD_BEFORE;
                 // else leave the default one
             }
 
@@ -807,6 +812,9 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
 
             /* Count the main task's CPU time (clock(), getrusage()) */
             __cpu_clock_start(&__clib4->__cpu_main);
+
+            /* From here on all allocations are the program's */
+            __leak_check_start(__clib4);
 
             /* At this point exe is fully initialized */
             __clib4->__fully_initialized = TRUE;
@@ -1014,6 +1022,8 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
             __clib4->randfd[1] = -1;
         }
 
+        __leak_check_files(__clib4);
+
         /* Always call clib4 internal cleanup functions, in the reverse
          * order of clib4_init(). These include stdlib_memory_exit (frees
          * per-process memory mutex), stdio_exit, __pthread_exit, etc.
@@ -1082,6 +1092,8 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
             }
         }
         IExec->ReleaseSemaphore(&res->mapLock);
+
+        __leak_check_end(__clib4);
 
         /*
          * Destroy this process' wmem allocator. Everything the program
