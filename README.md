@@ -222,6 +222,19 @@ To use `debug` functions you have to explicitly pass `DEBUG=true` to GNUMakefile
 debug functions will be enabled
 If you want debug information in a non-debug build of the library you can pass `STABS=-g` to GNUMakefile.
 
+### Profiler
+
+`CLIB4_PROFILE=<file>` shows where a program spends its CPU time, without building it anew. 250 times a second
+(`CLIB4_PROFILE_RATE`, at most 2000) a process of clib4 looks at the stack of each thread that has used CPU time since the last
+look. At the end of the program the file has a line for each stack, with its time in microseconds:
+
+    main;main;parse;next_word 181330
+    threads;worker;compress 92114
+
+`flamegraph.pl` and speedscope.app read it. A program must not be stripped, or it shows offsets instead of names. Time
+in which a program waits is not in it. PowerPC only. All programs that see the variable write to the same file: use `Set` in
+the Shell of the one program, not `SetEnv`.
+
 ### Misc
 
 Clib4 now supports opening directories with open() and opendir() functions. There are also new other functions that are

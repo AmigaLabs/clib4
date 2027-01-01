@@ -88,6 +88,7 @@
 #include "clib4.h"
 #include "uuid.h"
 
+#include "debug/sampler.h"
 #include "interface.h"
 #ifdef __SPE__
 #include "classic_abi.h"
@@ -807,6 +808,7 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
 
             /* Count the main task's CPU time (clock(), getrusage()) */
             __cpu_clock_start(&__clib4->__cpu_main);
+            __sampler_start(__clib4);
 
             /* At this point exe is fully initialized */
             __clib4->__fully_initialized = TRUE;
@@ -1013,6 +1015,8 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
             close(__clib4->randfd[1]);
             __clib4->randfd[1] = -1;
         }
+
+        __sampler_end(__clib4);
 
         /* Always call clib4 internal cleanup functions, in the reverse
          * order of clib4_init(). These include stdlib_memory_exit (frees
