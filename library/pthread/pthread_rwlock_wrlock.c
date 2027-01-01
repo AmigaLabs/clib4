@@ -51,6 +51,8 @@ pthread_rwlock_wrlock(pthread_rwlock_t *lock) {
     if (SemaphoreIsMine(lock->semaphore))
         return EDEADLK;
 
+    LOCK_CHECK(__lock_check_taken(lock, LO_RWLOCK, __builtin_return_address(0)));
+
     if (!AttemptSemaphore(lock->semaphore))
         _pthread_obtain_sema((struct SignalSemaphore *) lock->semaphore, SM_EXCLUSIVE);
 

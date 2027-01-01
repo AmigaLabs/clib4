@@ -55,5 +55,8 @@ pthread_rwlock_timedrdlock(pthread_rwlock_t *lock, const struct timespec *abstim
     if (result != EBUSY)
         return result;
 
-    return _pthread_obtain_sema_timed((struct SignalSemaphore *)lock->semaphore, abstime, SM_SHARED);
+    result = _pthread_obtain_sema_timed((struct SignalSemaphore *)lock->semaphore, abstime, SM_SHARED);
+    if (result == 0)
+        LOCK_CHECK(__lock_check_taken(lock, LO_RWLOCK | LO_READ | LO_TRY, __builtin_return_address(0)));
+    return result;
 }

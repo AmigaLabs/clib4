@@ -160,6 +160,10 @@ Clib4 now contain also libauto with almost all OS4 components. We'll try to keep
 Clib4 now contain a native pthread implementation with some functions are not present in the pthread.library.  
 All mutex* function now use OS4 Mutexes instead of Semaphores
 
+To look for deadlocks in a program with threads, set the env variable `CLIB4_LOCK_CHECK` to 1 before you start it:
+libpthread then reports locks that are taken in different orders, also if the deadlock did not happen, and other wrong
+uses of them. With 2 the program stops with `abort()` at the first report. See `library/pthread/README.md`.
+
 ### librt
 
 aio* functions are present, and they are in librt (like on linux). Pthreads are needed to use all aio* functions

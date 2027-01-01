@@ -48,6 +48,9 @@ pthread_mutex_unlock(pthread_mutex_t *mutex) {
             return EINVAL;
     }
 
+    LOCK_CHECK(__lock_check_released(mutex, MutexIsMine(mutex) ? LO_MINE : MUTEX_KIND(mutex) == PTHREAD_MUTEX_NORMAL ? LO_FREES : 0,
+                                      __builtin_return_address(0)));
+
 	if (MUTEX_KIND(mutex) != PTHREAD_MUTEX_NORMAL && !MutexIsMine(mutex))
 		return EPERM;
 

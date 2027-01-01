@@ -51,9 +51,13 @@ pthread_rwlock_unlock(pthread_rwlock_t *lock) {
     // this can be a leap of faith because we don't maintain a separate list of readers
     // held exclusively the count is positive, held shared it is positive
     // or negative depending on the system's exec: only 0 means free
-    if (((struct SignalSemaphore *)lock->semaphore)->ss_NestCount == 0)
+    if (((struct SignalSemaphore *)lock->semaphore)->ss_NestCount == 0) {
+        LOCK_CHECK(__lock_check_released(lock, LO_RWLOCK, __builtin_return_address(0)));
         return EPERM;
+    }
 
+    LOCK_CHECK(__lock_check_released(lock, LO_RWLOCK | LO_FREES | (SemaphoreIsMine(lock->semaphore) ? LO_MINE : 0),
+                                     __builtin_return_address(0)));
     ReleaseSemaphore(lock->semaphore);
 
     return 0;

@@ -46,9 +46,12 @@ pthread_rwlock_destroy(pthread_rwlock_t *lock) {
     if (SemaphoreIsInvalid(lock->semaphore))
         return 0;
 
+    LOCK_CHECK(__lock_check_destroy(lock, __builtin_return_address(0)));
+
     if (AttemptSemaphore(lock->semaphore) == FALSE)
         return EBUSY;
 
+    LOCK_CHECK(__lock_check_forget(lock));
     ReleaseSemaphore(lock->semaphore);
 	FreeSysObject(ASOT_SEMAPHORE,lock->semaphore);
     memset(lock, 0, sizeof(pthread_rwlock_t));

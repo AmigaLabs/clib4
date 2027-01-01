@@ -49,6 +49,8 @@ pthread_rwlock_tryrdlock(pthread_rwlock_t *lock) {
         _pthread_rwlock_lazy_init(lock);
 
     ret = AttemptSemaphoreShared(lock->semaphore);
+    if (ret == TRUE)
+        LOCK_CHECK(__lock_check_taken(lock, LO_RWLOCK | LO_READ | LO_TRY, __builtin_return_address(0)));
 
     return (ret == TRUE) ? 0 : EBUSY;
 }

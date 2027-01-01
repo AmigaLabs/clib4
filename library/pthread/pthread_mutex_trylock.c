@@ -55,6 +55,7 @@ pthread_mutex_trylock(pthread_mutex_t *mutex) {
 
     if (MutexAttempt(mutex->mutex)) {
         MutexTaken(mutex, mine);
+        LOCK_CHECK(__lock_check_taken(mutex, mine ? LO_TRY | LO_MINE : LO_TRY, __builtin_return_address(0)));
         return 0;
     }
 
