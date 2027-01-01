@@ -53,6 +53,8 @@ pthread_rwlock_trywrlock(pthread_rwlock_t *lock) {
         return EBUSY;
 
     ret = AttemptSemaphore(lock->semaphore);
+    if (ret == TRUE)
+        LOCK_CHECK(__lock_check_taken(lock, LO_RWLOCK | LO_TRY, __builtin_return_address(0)));
 
     return (ret == TRUE) ? 0 : EBUSY;
 }

@@ -145,6 +145,7 @@ pthread_mutex_timedlock(pthread_mutex_t *mutex, const struct timespec *abstime) 
         result = ETIMEDOUT;
     } else {
         MutexTaken(mutex, FALSE);
+        LOCK_CHECK(__lock_check_taken(mutex, LO_TRY, __builtin_return_address(0)));
         result = 0;
     }
 

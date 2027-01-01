@@ -93,6 +93,8 @@ pthread_mutex_lock(pthread_mutex_t *mutex) {
 		return EDEADLK;
 	}
 
+    LOCK_CHECK(__lock_check_taken(mutex, (MUTEX_KIND(mutex) == PTHREAD_MUTEX_NORMAL ? LO_HANGS : 0) | (mine ? LO_MINE : 0),
+                                   __builtin_return_address(0)));
     SHOWMSG("MutexObtain");
     if (!MutexAttempt(mutex->mutex))
         obtain_mutex(mutex->mutex);

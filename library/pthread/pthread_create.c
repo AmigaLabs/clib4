@@ -264,6 +264,8 @@ ThreadBody(ThreadInfo *inf) {
         D(("StarterFunc: thread %s timers killed\n", inf->name));
     }
 
+    LOCK_CHECK(__lock_check_thread_end(inf));
+
     return 0;
 }
 

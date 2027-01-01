@@ -45,6 +45,8 @@ pthread_rwlock_init(pthread_rwlock_t *lock, const pthread_rwlockattr_t *attr) {
         return EINVAL;
 	}
 
+    LOCK_CHECK(__lock_check_forget(lock));
+
 	lock->semaphore = AllocSysObjectTags(ASOT_SEMAPHORE,TAG_END);
 	if (!lock->semaphore)
 		return ENOMEM;

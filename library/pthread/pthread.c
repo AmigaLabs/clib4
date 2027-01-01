@@ -131,6 +131,7 @@ _pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr, BOO
         return ENOMEM;
     }
 
+    LOCK_CHECK(__lock_check_forget(mutex));
 	mutex->owner = NULL;
     mutex->incond = 0;
     /* The exec mutex goes in last: a thread that finds it there uses the
@@ -718,6 +719,7 @@ int __pthread_init_func(void) {
 
 
     set_tls_register(inf);
+    __lock_check_init();
 
     /* Mark all threads as IDLE */
     for (i = PTHREAD_FIRST_THREAD_SLOT; i < PTHREAD_THREADS_MAX; i++) {
@@ -933,6 +935,7 @@ void __pthread_exit_func(void) {
     }
 
     __pthread_exit_over();
+    __lock_check_exit();
     if (__pthread_library_has_threads()) {
         __CLIB4->__thread_wait_hook = NULL;
     }

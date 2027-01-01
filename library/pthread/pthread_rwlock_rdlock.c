@@ -55,6 +55,8 @@ pthread_rwlock_rdlock(pthread_rwlock_t *lock) {
         return EDEADLK;
     */
 
+    LOCK_CHECK(__lock_check_taken(lock, LO_RWLOCK | LO_READ, __builtin_return_address(0)));
+
     /* With the write lock already its own, it nests, as before */
     if (SemaphoreIsMine(lock->semaphore))
         ObtainSemaphoreShared(lock->semaphore);

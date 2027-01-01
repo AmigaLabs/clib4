@@ -5,6 +5,7 @@
 
 #include "pthread.h"
 #include <sys/time.h>
+#include "lock_order.h"
 
 #define TLS_REGISTER "r2"
 
@@ -242,6 +243,18 @@ int _pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const 
 int _pthread_cond_broadcast(pthread_cond_t *cond, BOOL onlyfirst);
 
 extern int _pthread_concur;
+
+/* The lock order checker (lock_check.c): CLIB4_LOCK_CHECK, 0 if it is off */
+extern int __pthread_lock_check;
+#define LOCK_CHECK(call) do { if (__builtin_expect(__pthread_lock_check, 0)) call; } while (0)
+void __lock_check_init(void);
+void __lock_check_exit(void);
+/* The LO_ flags are those of lock_order.h; caller is the return address of the pthread function. */
+void __lock_check_taken(const void *lock, unsigned flags, void *caller);
+void __lock_check_released(const void *lock, unsigned flags, void *caller);
+void __lock_check_destroy(const void *lock, void *caller);
+void __lock_check_forget(const void *lock);
+void __lock_check_thread_end(const ThreadInfo *inf);
 
 void set_tls_register(ThreadInfo *ti);
 ThreadInfo *get_tls_register(void);
