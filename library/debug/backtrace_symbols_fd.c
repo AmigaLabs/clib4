@@ -46,9 +46,9 @@ backtrace_symbols_fd(void *const *buffer, int size, int fd) {
                             max_len,
                             "%p %s+0x%lx [%s]\n",
                             buffer[i],
-                            symbol->Name ? symbol->Name : "???",
+                            symbol->SourceFunctionName ? symbol->SourceFunctionName : symbol->Name ? symbol->Name : "???",
                             symbol->Offset,
-                            symbol->SourceFileName ? symbol->SourceFileName : ""
+                            symbol->SourceFunctionName && symbol->Name ? symbol->Name : symbol->SourceFileName ? symbol->SourceFileName : ""
                     );
                     break;
                 default:
