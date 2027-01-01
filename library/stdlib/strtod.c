@@ -971,9 +971,15 @@ strtod_l(const char *__restrict s00, char **__restrict se, locale_t loc) {
     }
 #ifdef Avoid_Underflow
     if (scale) {
+#ifdef __SPE__
+        /* SPE's multiplication gives 0 where a denormal is due. scalbn()
+           builds the result from the bits. */
+        dval(rv) = scalbn(dval(rv), -2 * _P);
+#else
         dword0(rv0) = Exp_1 - 2 * _P * Exp_msk1;
         dword1(rv0) = 0;
         dval(rv) *= dval(rv0);
+#endif /* __SPE__ */
 #ifndef NO_ERRNO
         /* try to avoid the bug of testing an 8087 register value */
         if ((dword0(rv) & Exp_mask) == 0)
@@ -1036,9 +1042,105 @@ isdenormf(float f) {
     return (u.i & 0x7f800000) == 0;
 }
 
+#ifdef __SPE__
+/*
+ * SPE's conversion from double to float saturates: it gives FLT_MAX for
+ * infinity and for a value that is too large, and 0 where a denormal is due.
+ * This one works on the bit pattern, with integer operations only, and rounds
+ * to nearest, ties to even. 'val' is not a NaN.
+ */
+static float
+double_to_float(double val) {
+    union {
+        double d;
+        uint64_t i;
+    } in;
+    union {
+        float f;
+        uint32_t i;
+    } out;
+    uint64_t mantissa, rest, half;
+    uint32_t sign, result;
+    int exponent, shift;
+
+    in.d = val;
+    sign = (uint32_t) (in.i >> 32) & 0x80000000U;
+    exponent = (int) ((in.i >> 52) & 0x7ff);
+    mantissa = in.i & 0x000fffffffffffffULL;
+
+    if (exponent == 0x7ff) {
+        result = 0x7f800000U;
+    } else if (exponent == 0 && mantissa == 0) {
+        result = 0;
+    } else {
+        if (exponent == 0) {
+            /* A denormal double: far below the smallest float, but its bits decide nothing else either. */
+            exponent = 1;
+            while ((mantissa & (1ULL << 52)) == 0) {
+                mantissa <<= 1;
+                exponent--;
+            }
+        } else {
+            mantissa |= 1ULL << 52;
+        }
+
+        /* The value is mantissa * 2^(exponent - 1075), with 53 bits in the
+           mantissa. A float keeps 24 of them, fewer below its normal range. */
+        exponent -= 1023 - 127;
+        shift = 53 - 24;
+        if (exponent <= 0) {
+            shift += 1 - exponent;
+            exponent = 0;
+        }
+
+        if (exponent >= 255) {
+            result = 0x7f800000U;
+        } else if (shift >= 55) {
+            result = 0;
+        } else {
+            half = 1ULL << (shift - 1);
+            rest = mantissa & ((half << 1) - 1);
+            mantissa >>= shift;
+            if (rest > half || (rest == half && (mantissa & 1) != 0))
+                mantissa++;
+
+            /* A carry out of the mantissa moves into the exponent by itself. */
+            result = ((uint32_t) exponent << 23) + (uint32_t) mantissa;
+            if (exponent > 0)
+                result -= 0x00800000U;
+            if (result > 0x7f800000U)
+                result = 0x7f800000U;
+        }
+    }
+
+    out.i = sign | result;
+    return out.f;
+}
+
+static float
+strtof_result(double val) {
+    union {
+        float f;
+        uint32_t i;
+    } u;
+
+    if (isnan(val))
+        return signbit(val) ? -nanf("") : nanf("");
+    u.f = double_to_float(val);
+#ifndef NO_ERRNO
+    if (((u.i & 0x7fffffffU) == 0x7f800000U && !isinf(val)) || (isdenormf(u.f) && !isdenorm(val)))
+        __set_errno(ERANGE);
+#endif
+    return u.f;
+}
+#endif /* __SPE__ */
+
 float
 strtof_l(const char *__restrict s00, char **__restrict se, locale_t loc) {
     double val = strtod_l(s00, se, loc);
+#ifdef __SPE__
+    return strtof_result(val);
+#else
     if (isnan(val))
         return signbit(val) ? -nanf("") : nanf("");
     float retval = (float) val;
@@ -1047,12 +1149,16 @@ strtof_l(const char *__restrict s00, char **__restrict se, locale_t loc) {
         __set_errno(ERANGE);
 #endif
     return retval;
+#endif /* __SPE__ */
 }
 
 float
 strtof(const char *__restrict s00, char **__restrict se) {
     struct _clib4 *__clib4 = __CLIB4;
     double val = strtod_l(s00, se, __clib4->_current_locale);
+#ifdef __SPE__
+    return strtof_result(val);
+#else
     if (isnan(val))
         return signbit(val) ? -nanf("") : nanf("");
     float retval = (float) val;
@@ -1061,4 +1167,5 @@ strtof(const char *__restrict s00, char **__restrict se) {
         __set_errno(ERANGE);
 #endif
     return retval;
+#endif /* __SPE__ */
 }
