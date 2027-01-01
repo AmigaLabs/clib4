@@ -6,6 +6,55 @@
 #include "math_headers.h"
 #endif /* _MATH_HEADERS_H */
 
+#ifdef __SPE__
+
+/*
+ * SPE arithmetic has no infinity, NaN or denormal: an operation with one of
+ * them as operand or result gives a saturated number or zero. This version
+ * works on the bits alone.
+ */
+float nextafterf(float x, float y) {
+    int32_t hx, hy, ix, iy;
+
+    GET_FLOAT_WORD(hx, x);
+    GET_FLOAT_WORD(hy, y);
+    ix = hx & 0x7fffffff;        /* |x| */
+    iy = hy & 0x7fffffff;        /* |y| */
+
+    if (ix > 0x7f800000) {       /* x is nan */
+        SET_FLOAT_WORD(x, hx | 0x00400000);
+        return x;
+    }
+    if (iy > 0x7f800000) {       /* y is nan */
+        SET_FLOAT_WORD(y, hy | 0x00400000);
+        return y;
+    }
+    if (hx == hy || (ix == 0 && iy == 0))
+        return y;                /* x=y, return y */
+    if (ix == 0) {                /* x == 0 */
+        SET_FLOAT_WORD(x, (hy & 0x80000000) | 1);/* return +-minsubnormal */
+        return x;
+    }
+    if (hx >= 0) {                /* x > 0 */
+        if (hx > hy) {                /* x > y, x -= ulp */
+            hx -= 1;
+        } else {                /* x < y, x += ulp */
+            hx += 1;
+        }
+    } else {                /* x < 0 */
+        if (hy >= 0 || hx > hy) {            /* x < y, x -= ulp */
+            hx -= 1;
+        } else {                /* x > y, x += ulp */
+            hx += 1;
+        }
+    }
+    /* One step past the largest number is the infinity, by its bits too */
+    SET_FLOAT_WORD(x, hx);
+    return x;
+}
+
+#else
+
 float nextafterf(float x, float y) {
     volatile float t;
     int32_t hx, hy, ix, iy;
@@ -49,3 +98,5 @@ float nextafterf(float x, float y) {
     SET_FLOAT_WORD(x, hx);
     return x;
 }
+
+#endif /* __SPE__ */
