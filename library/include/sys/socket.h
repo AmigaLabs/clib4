@@ -339,6 +339,21 @@ extern int socketpair (int domain, int type, int protocol, int fds[2]);
  #pragma default-align
 #endif
 
+#if __USE_FORTIFY_LEVEL > 0
+#include <sys/fortify.h>
+#ifdef __fortify_function
+extern ssize_t __recv_chk(int __fd, void *__buffer, size_t __n, size_t __room, int __flags);
+extern ssize_t __recvfrom_chk(int __fd, void *__buffer, size_t __n, size_t __room, int __flags, struct sockaddr *__address, socklen_t *__length);
+
+__fortify_function ssize_t recv(int __fd, void *__buffer, size_t __n, int __flags) {
+    return __recv_chk(__fd, __buffer, __n, __fortify_room(__buffer), __flags);
+}
+__fortify_function ssize_t recvfrom(int __fd, void *__buffer, size_t __n, int __flags, struct sockaddr *__address, socklen_t *__length) {
+    return __recvfrom_chk(__fd, __buffer, __n, __fortify_room(__buffer), __flags, __address, __length);
+}
+#endif /* __fortify_function */
+#endif /* __USE_FORTIFY_LEVEL */
+
 __END_DECLS
 
 #endif /* _SYS_SOCKET_H */

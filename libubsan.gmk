@@ -1,0 +1,51 @@
+#
+# $Id: libubsan.gmk,v 1.0 2026-12-31 12:00:00 clib4devs Exp $
+#
+
+ifndef SPE
+    OUT_STATIC := $(BUILD_DIR)/obj/libubsan
+    OUT_SHARED := $(BUILD_DIR)/obj.shared/libubsan
+else
+    OUT_STATIC := $(BUILD_DIR)/obj/soft-float/libubsan
+    OUT_SHARED := $(BUILD_DIR)/obj.shared/soft-float/libubsan
+endif
+
+ifeq ($(SHARED),yes)
+    LIBS += $(OUTPUT_LIB)/libubsan.so
+endif
+ifeq ($(STATIC),yes)
+    LIBS += $(OUTPUT_LIB)/libubsan.a
+endif
+
+UBSAN_LIB := \
+	ubsan/ubsan_format.o \
+	ubsan/ubsan_handlers.o \
+	ubsan/ubsan_report.o \
+	ubsan/ubsan_system.o \
+	ubsan/ubsan_vptr.o
+
+SOURCES_SHARED = $(addprefix $(OUT_SHARED)/, $(UBSAN_LIB))
+SOURCES_STATIC = $(addprefix $(OUT_STATIC)/, $(UBSAN_LIB))
+
+$(OUT_STATIC)/%.o : CFLAGS += $(LARGEDATA)
+$(OUT_SHARED)/%.o : CFLAGS += $(PIC) $(LARGEDATA)
+
+ifdef SPE
+$(OUT_STATIC)/%.o : $(LIB_DIR)/%.c
+	$(VERBOSE)$(COMPILE_SPE)
+
+$(OUT_SHARED)/%.o : $(LIB_DIR)/%.c
+	$(VERBOSE)$(COMPILE_SHARED_SPE)
+else
+$(OUT_STATIC)/%.o : $(LIB_DIR)/%.c
+	$(VERBOSE)$(COMPILE)
+
+$(OUT_SHARED)/%.o : $(LIB_DIR)/%.c
+	$(VERBOSE)$(COMPILE_SHARED)
+endif
+
+$(OUTPUT_LIB)/libubsan.a : $(SOURCES_STATIC)
+	$(VERBOSE)$(MAKELIB)
+
+$(OUTPUT_LIB)/libubsan.so :$(OUTPUT_LIB)/libc.so $(SOURCES_SHARED)
+	$(VERBOSE)$(MAKESHARED)

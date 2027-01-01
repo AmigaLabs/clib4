@@ -269,6 +269,17 @@ extern ssize_t pwrite64(int fd, const void *buf, size_t nbytes, off64_t offset);
 
 #define WAIT_CHILD 1
 
+#if __USE_FORTIFY_LEVEL > 0
+#include <sys/fortify.h>
+#ifdef __fortify_function
+extern char *__getcwd_chk(char *__buffer, size_t __n, size_t __room);
+
+__fortify_function char *getcwd(char *__buffer, size_t __n) {
+    return __getcwd_chk(__buffer, __n, __fortify_string_room(__buffer));
+}
+#endif /* __fortify_function */
+#endif /* __USE_FORTIFY_LEVEL */
+
 __END_DECLS
 
 #endif /* _UNISTD_H */

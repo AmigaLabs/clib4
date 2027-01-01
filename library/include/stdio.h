@@ -345,6 +345,33 @@ extern int vsscanf(const char *s, const char *format, va_list arg);
 extern int vscanf(const char *format, va_list arg);
 extern int snprintf(char *s, size_t size, const char *format, ...);
 
+#if __USE_FORTIFY_LEVEL > 0
+#include <sys/fortify.h>
+#ifdef __fortify_function
+extern char *__fgets_chk(char *__s, size_t __room, int __n, FILE *__stream);
+extern size_t __fread_chk(void *__s, size_t __room, size_t __size, size_t __count, FILE *__stream);
+
+__fortify_function int sprintf(char *__s, const char *__format, ...) {
+    return __builtin___sprintf_chk(__s, __USE_FORTIFY_LEVEL - 1, __fortify_string_room(__s), __format, __builtin_va_arg_pack());
+}
+__fortify_function int snprintf(char *__s, size_t __n, const char *__format, ...) {
+    return __builtin___snprintf_chk(__s, __n, __USE_FORTIFY_LEVEL - 1, __fortify_string_room(__s), __format, __builtin_va_arg_pack());
+}
+__fortify_function int vsprintf(char *__s, const char *__format, va_list __arg) {
+    return __builtin___vsprintf_chk(__s, __USE_FORTIFY_LEVEL - 1, __fortify_string_room(__s), __format, __arg);
+}
+__fortify_function int vsnprintf(char *__s, size_t __n, const char *__format, va_list __arg) {
+    return __builtin___vsnprintf_chk(__s, __n, __USE_FORTIFY_LEVEL - 1, __fortify_string_room(__s), __format, __arg);
+}
+__fortify_function char *fgets(char *__s, int __n, FILE *__stream) {
+    return __fgets_chk(__s, __fortify_string_room(__s), __n, __stream);
+}
+__fortify_function size_t fread(void *__s, size_t __size, size_t __count, FILE *__stream) {
+    return __fread_chk(__s, __fortify_room(__s), __size, __count, __stream);
+}
+#endif /* __fortify_function */
+#endif /* __USE_FORTIFY_LEVEL */
+
 __END_DECLS
 
 #endif /* _STDIO_H */

@@ -313,6 +313,7 @@ include libc.gmk
 include libm.gmk
 include libamiga.gmk
 include libdebug.gmk
+include libubsan.gmk
 include libpthread.gmk
 include libcrypt.gmk
 include librt.gmk
@@ -642,6 +643,7 @@ ifdef SPE
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/soft-float/libm.a $(INSTALL_PREFIX)/lib/baserel/libm.a
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/soft-float/libprofile.a $(INSTALL_PREFIX)/lib/baserel/libprofile.a
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/soft-float/librt.a $(INSTALL_PREFIX)/lib/baserel/librt.a
+	$(MAKELINK) $(INSTALL_PREFIX)/lib/soft-float/libubsan.a $(INSTALL_PREFIX)/lib/baserel/libubsan.a
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/soft-float/crt0.o $(INSTALL_PREFIX)/lib/baserel/crt0.o
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/soft-float/crtend.o $(INSTALL_PREFIX)/lib/baserel/crtend.o
 else
@@ -652,6 +654,7 @@ else
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/libm.a $(INSTALL_PREFIX)/lib/baserel/libm.a
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/libprofile.a $(INSTALL_PREFIX)/lib/baserel/libprofile.a
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/librt.a $(INSTALL_PREFIX)/lib/baserel/librt.a
+	$(MAKELINK) $(INSTALL_PREFIX)/lib/libubsan.a $(INSTALL_PREFIX)/lib/baserel/libubsan.a
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/crt0.o $(INSTALL_PREFIX)/lib/baserel/crt0.o
 	$(MAKELINK) $(INSTALL_PREFIX)/lib/crtend.o $(INSTALL_PREFIX)/lib/baserel/crtend.o
 endif
