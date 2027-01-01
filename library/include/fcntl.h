@@ -80,6 +80,17 @@ extern ssize_t read(int file_descriptor, void * buffer, size_t num_bytes);
 extern ssize_t write(int file_descriptor, const void * buffer, size_t num_bytes);
 extern int fcntl(int file_descriptor, int cmd, ... /* int arg */ );
 
+#if __USE_FORTIFY_LEVEL > 0
+#include <sys/fortify.h>
+#ifdef __fortify_function
+extern ssize_t __read_chk(int __fd, void *__buffer, size_t __n, size_t __room);
+
+__fortify_function ssize_t read(int __fd, void *__buffer, size_t __n) {
+    return __read_chk(__fd, __buffer, __n, __fortify_room(__buffer));
+}
+#endif /* __fortify_function */
+#endif /* __USE_FORTIFY_LEVEL */
+
 __END_DECLS
 
 #endif /* _FCNTL_H */

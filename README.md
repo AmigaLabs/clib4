@@ -222,6 +222,43 @@ To use `debug` functions you have to explicitly pass `DEBUG=true` to GNUMakefile
 debug functions will be enabled
 If you want debug information in a non-debug build of the library you can pass `STABS=-g` to GNUMakefile.
 
+### Finding errors in programs
+
+**libubsan**: a program compiled and linked with `-fsanitize=undefined` (GCC 6 to 15, C and C++) says on the standard error
+output where it does what C does not define, and goes on:
+
+```
+main.c:12:9: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+```
+
+Each place is reported once. Without the library, `-fsanitize=undefined -fsanitize-undefined-trap-on-error` (also
+`-fsanitize-trap=undefined` in newer versions) stops the program without a word. `UBSAN_OPTIONS` has settings, separated by `:`
+
+| Option             | Default | Meaning                                                       |
+|--------------------|---------|---------------------------------------------------------------|
+| `halt_on_error`    | 0       | 1: the first report ends the program                          |
+| `exitcode`         | 1       | what the program returns then                                 |
+| `print_stacktrace` | 0       | 1: the calls that led to the place follow (see `execinfo.h`)  |
+
+With `-fno-sanitize-recover=undefined` every report ends the program. Limits: other options of GCC's library are ignored;
+`-static` and `-static-libubsan` do not link, as GCC then wants a file `libsanitizer.spec` (the library is linked statically
+anyway); the other sanitizers (`address`, `thread`, `leak`) do not exist here; names of C++ templates in the reports of
+`-fsanitize=vptr` are in the form of the linker (`c++filt -t` translates them); GCC 6 sometimes names the type of an array
+where it means that of its elements. Code compiled by clang is not supported.
+
+**_FORTIFY_SOURCE**: with `-O1` or more and `-D_FORTIFY_SOURCE=1` or `2`, calls that write to a buffer whose size the
+compiler knows check it: the copying, filling and appending functions of `string.h` (but not `strlcpy()` and `strlcat()`),
+`sprintf()`, `snprintf()`, `vsprintf()`, `vsnprintf()`, `fgets()`, `fread()`, `read()`, `recv()`, `recvfrom()` and
+`getcwd()`. One that would write too much prints `*** buffer overflow detected ***: terminated` and calls `abort()`. With 2,
+the functions for strings may not write over the end of a member of a structure either; higher values are as 2. `%n` is
+allowed in every format. Functions for wide characters are not checked, and there are no checks with clang.
+
+**-finstrument-functions**: programs compiled with it can be linked. `__cyg_profile_func_enter()` and
+`__cyg_profile_func_exit()` do nothing until the program defines its own.
+
+All of this is linked into the program, so it runs with any clib4.library that the program could use before. It is not
+tested on ARM. The tests are in `test_programs/ubsan`, `test_programs/fortify` and `test_programs/profile/instrument*.c`.
+
 ### Misc
 
 Clib4 now supports opening directories with open() and opendir() functions. There are also new other functions that are

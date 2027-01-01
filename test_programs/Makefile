@@ -103,6 +103,13 @@ misc/start: misc/start.cpp | builddir
 		echo "$(BUILDDIR)/$@ is up to date"; \
 	fi
 
+# What these are about are the flags. With -O1 the size of more objects is known
+ubsan/ubsan_array ubsan/ubsan_c ubsan/ubsan_cpp: CFLAGS += -O1 -fsanitize=undefined
+ubsan/ubsan_c: CFLAGS += -fsanitize=float-divide-by-zero -fsanitize=float-cast-overflow
+ubsan/ubsan_direct: LIBS += -lubsan
+fortify/fortify fortify/fortify_abort fortify/fortify_cpp: CFLAGS += -O2 -D_FORTIFY_SOURCE=2
+profile/instrument profile/instrument_own: CFLAGS += -finstrument-functions
+
 # Include dependency files
 -include $(patsubst %.c,$(DEPDIR)/%.d,$(C_SOURCES))
 -include $(patsubst %.cpp,$(DEPDIR)/%.d,$(CXX_SOURCES))

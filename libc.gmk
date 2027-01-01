@@ -1058,6 +1058,11 @@ C_LIB := \
 	time/tzname.o \
 	unistd/getopt.o \
 	unistd/getopt_long.o \
+	fortify/chk_fail.o \
+	fortify/stdio_chk.o \
+	fortify/string_chk.o \
+	fortify/unistd_chk.o \
+	profile/cyg_profile.o \
 	socket/in6addr_any.o \
 	socket/in6addr_loopback.o
 
