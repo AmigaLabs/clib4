@@ -1232,5 +1232,7 @@ static void *CLIB4_VECTORS[] = {
         (void *) (mallinfo),                              /* 4552 */
         (void *) (mallinfo2),                             /* 4556 */
 
+        (void *) (accept4),                               /* 4560 */
+
         (void *)-1
 };

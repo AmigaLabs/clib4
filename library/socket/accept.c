@@ -8,8 +8,10 @@
 
 #include <sys/ioctl.h>
 
-int
-accept(int sockfd, struct sockaddr *cliaddr, socklen_t *addrlen) {
+/* accept() and accept4(): 'flags' is SOCK_NONBLOCK and/or SOCK_CLOEXEC,
+   for the new descriptor. */
+static int
+accept_with_flags(int sockfd, struct sockaddr *cliaddr, socklen_t *addrlen, int flags) {
     APTR lock = NULL;
     struct fd *fd = NULL;
     struct fd *new_fd;
@@ -80,10 +82,15 @@ accept(int sockfd, struct sockaddr *cliaddr, socklen_t *addrlen) {
      * consistent, which is what makes fcntl() usable on it afterwards.
      */
     {
-        int off = 0;
+        /* accept4() with SOCK_NONBLOCK asks for a non-blocking socket. */
+        int on = (flags & SOCK_NONBLOCK) ? 1 : 0;
 
-        if (__IoctlSocket(new_socket_fd, FIONBIO, &off) < 0)
-            SHOWMSG("could not clear non-blocking mode on accepted socket");
+        if (__IoctlSocket(new_socket_fd, FIONBIO, &on) < 0) {
+            SHOWMSG("could not set the blocking mode of the accepted socket");
+
+            if (on)
+                goto out;
+        }
     }
 
     /* OK, back to work: we'll need to manipulate the file
@@ -112,6 +119,12 @@ accept(int sockfd, struct sockaddr *cliaddr, socklen_t *addrlen) {
     __initialize_fd(new_fd, __socket_hook_entry, (BPTR) new_socket_fd,
                     FDF_IN_USE | FDF_IS_SOCKET | FDF_READ | FDF_WRITE, lock);
 
+    if (flags & SOCK_NONBLOCK)
+        SET_FLAG(new_fd->fd_Flags, FDF_NON_BLOCKING);
+
+    if (flags & SOCK_CLOEXEC)
+        SET_FLAG(new_fd->fd_Flags, FDF_CLOEXEC);
+
     lock = NULL;
 
     result = new_fd_slot_number;
@@ -134,4 +147,21 @@ out:
 
     RETURN(result);
     return (result);
+}
+
+int
+accept(int sockfd, struct sockaddr *cliaddr, socklen_t *addrlen) {
+    return accept_with_flags(sockfd, cliaddr, addrlen, 0);
+}
+
+/* POSIX.1-2024: accept() that sets SOCK_NONBLOCK and SOCK_CLOEXEC on the new
+   socket in the same call; any other flag is EINVAL. */
+int
+accept4(int sockfd, struct sockaddr *cliaddr, socklen_t *addrlen, int flags) {
+    if ((flags & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) != 0) {
+        __set_errno(EINVAL);
+        return ERROR;
+    }
+
+    return accept_with_flags(sockfd, cliaddr, addrlen, flags);
 }
