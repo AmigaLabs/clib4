@@ -181,7 +181,11 @@ __cpu_clock_stop(struct __cpu_clock *cc) {
     cc->total += read_timebase() - cc->launched;
     cc->switches++;
     cc->counting = FALSE;
-    __sampler_remove((struct _clib4 *) ((struct Process *) task)->pr_UID, task);
+
+    /* A thread that opened and closed the library itself has no program
+       state left here. */
+    if (((struct Process *) task)->pr_UID != 0)
+        __sampler_remove((struct _clib4 *) ((struct Process *) task)->pr_UID, task);
 }
 
 /* The calling task's record, if it is counted. */
