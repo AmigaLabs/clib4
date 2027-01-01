@@ -12,6 +12,8 @@
 
 #include <exec/execbase.h>
 
+#include "debug/sampler.h"
+
 /*
  * CPU time of the tasks of a program: clock(), times(), getrusage(),
  * CLOCK_PROCESS_CPUTIME_ID and CLOCK_THREAD_CPUTIME_ID.
@@ -154,6 +156,7 @@ __cpu_clock_start(struct __cpu_clock *cc) {
     cc->counting = TRUE;
     /* Exec may change other flags of a task: set these two atomically */
     __atomic_fetch_or(&task->tc_Flags, TF_LAUNCH | TF_SWITCH, __ATOMIC_SEQ_CST);
+    __sampler_add(__clib4, task, cc);
 
     return TRUE;
 }
@@ -178,6 +181,7 @@ __cpu_clock_stop(struct __cpu_clock *cc) {
     cc->total += read_timebase() - cc->launched;
     cc->switches++;
     cc->counting = FALSE;
+    __sampler_remove((struct _clib4 *) ((struct Process *) task)->pr_UID, task);
 }
 
 /* The calling task's record, if it is counted. */

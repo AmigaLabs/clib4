@@ -6,10 +6,11 @@ CFLAGS   = -std=c99 -g -O1 -Wall -Wextra -Werror
 SANITIZE = -fsanitize=address,undefined -fno-sanitize-recover=all
 SECONDS  = 60
 OUT      = build
-TESTS    = guard_heap leak_table
+TESTS    = guard_heap leak_table sample_table
 
 guard_heap_SOURCE = ../../library/wmem/guard_heap.c
 leak_table_SOURCE = ../../library/stdlib/leak_table.c
+sample_table_SOURCE = ../../library/debug/sample_table.c
 
 test: $(TESTS:%=run-%)
 fuzz: $(TESTS:%=fuzz-%)

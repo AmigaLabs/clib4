@@ -287,6 +287,19 @@ allowed in every format. Functions for wide characters are not checked, and ther
 All of this is linked into the program, so it runs with any clib4.library that the program could use before. It is not
 tested on ARM. The tests are in `test_programs/ubsan`, `test_programs/fortify` and `test_programs/profile/instrument*.c`.
 
+### Profiler
+
+`CLIB4_PROFILE=<file>` shows where a program spends its CPU time, without building it anew. 250 times a second
+(`CLIB4_PROFILE_RATE`, at most 2000) a process of clib4 looks at the stack of each thread that has used CPU time since the last
+look. At the end of the program the file has a line for each stack, with its time in microseconds:
+
+    main;main;parse;next_word 181330
+    threads;worker;compress 92114
+
+`flamegraph.pl` and speedscope.app read it. A program must not be stripped, or it shows offsets instead of names. Time
+in which a program waits is not in it. PowerPC only. All programs that see the variable write to the same file: use `Set` in
+the Shell of the one program, not `SetEnv`.
+
 ### Misc
 
 Clib4 now supports opening directories with open() and opendir() functions. There are also new other functions that are

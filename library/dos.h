@@ -872,6 +872,9 @@ struct _clib4 {
     char __dirname_buf[PATH_MAX];
     /* Kept last so that no existing field changes offset. */
     char __execfullname_buf[PATH_MAX];
+    /* The sampling profiler while it runs (debug/sampler.c). Kept last so
+     * that no existing field changes offset. */
+    void *__sampler;
 };
 
 /* The ticks in CC, the record of a task that is not running now: read again

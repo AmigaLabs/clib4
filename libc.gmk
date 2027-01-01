@@ -159,6 +159,8 @@ C_POSIX := \
 	posix/basename.o \
 	debug/backtrace.o \
 	debug/report.o \
+	debug/sampler.o \
+	debug/sample_table.o \
 	debug/backtrace_symbols.o \
 	debug/backtrace_symbols_fd.o \
 	posix/dirname.o \

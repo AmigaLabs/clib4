@@ -89,6 +89,7 @@
 #include "uuid.h"
 
 #include "stdlib_memory.h"
+#include "debug/sampler.h"
 #include "interface.h"
 #ifdef __SPE__
 #include "classic_abi.h"
@@ -812,6 +813,7 @@ struct Clib4Library *libOpen(struct LibraryManagerInterface *Self, uint32 versio
 
             /* Count the main task's CPU time (clock(), getrusage()) */
             __cpu_clock_start(&__clib4->__cpu_main);
+            __sampler_start(__clib4);
 
             /* From here on all allocations are the program's */
             __leak_check_start(__clib4);
@@ -1022,6 +1024,7 @@ BPTR libClose(struct LibraryManagerInterface *Self) {
             __clib4->randfd[1] = -1;
         }
 
+        __sampler_end(__clib4);
         __leak_check_files(__clib4);
 
         /* Always call clib4 internal cleanup functions, in the reverse
